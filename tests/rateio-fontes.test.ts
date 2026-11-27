@@ -424,3 +424,11 @@ describe("fatura Neoenergia (Coelba/Celpe)", () => {
     expect(coelba.injetada["2026-09"]).toBeCloseTo(757514.8, 1);
   });
 });
+
+import { chavesDeInstalacao } from "@/modules/rateio/grid";
+describe("lista de desligadas", () => {
+  it("acha as instalações pela coluna ou, sem cabeçalho, pelos números longos", () => {
+    expect(chavesDeInstalacao([["Nome", "Instalação"], ["A", "4.111.222.333-02"], ["B", "7991337028"]])).toEqual(["411122233302", "7991337028"]);
+    expect(chavesDeInstalacao([["7.111.222.333-79"], ["texto"], ["12"]])).toEqual(["711122233379"]);
+  });
+});
