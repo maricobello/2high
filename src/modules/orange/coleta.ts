@@ -268,13 +268,13 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
       // rateio automático: UCs do rateio + Relatório Gerencial + dados da usina (Gestão de Usinas)
       const per = periodoDoPainel(g.painel);
       const arqUcs = indice.arquivos.find((a) => a.tipo === "ucs" && a.usina === u.nome);
-      if (!per) g.rateioErro = g.painelErro ? `sem dados da usina (${g.painelErro})` : "sem contratada/injetada da usina na Gestão de Usinas";
+      if (!per) g.rateioErro = g.painelErro ? `sem dados da usina (${g.painelErro})` : "sem injeção registrada da usina no Orange nos últimos 12 meses";
       else if (!arqUcs) g.rateioErro = "sem a lista de UCs do rateio";
       else {
         try {
           const abas = await lerXlsx(new Uint8Array(await storage().read(arqUcs.chave)).buffer);
           if (linhas.length) abas.push(...(await lerXlsx(new Uint8Array(await planilhaGerencial(u.nome, competencia, linhas)).buffer)));
-          const usina = usinaDasPlanilhas(abas, { nome: u.nome, distribuidora: u.distribuidora, inicio: inicio12, fim: competencia, meses: per.meses, contratadaPeriodo: per.contratada, injetadaPeriodo: per.injetada, geradaPeriodo: per.gerada });
+          const usina = usinaDasPlanilhas(abas, { nome: u.nome, distribuidora: u.distribuidora, inicio: per.inicio, fim: per.fim, meses: per.meses, contratadaPeriodo: per.contratada, injetadaPeriodo: per.injetada, geradaPeriodo: per.gerada });
           if (!usina) throw new Error("não montou a usina a partir das planilhas");
           const { resumo, planilha } = await rateioAutomatico(usina);
           const nome = `${nomeSeguro(u.nome)}_rateio_${competencia}.xlsx`;

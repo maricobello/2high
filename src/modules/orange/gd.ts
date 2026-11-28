@@ -352,17 +352,42 @@ export async function filtroGestao(c: ClienteOrange): Promise<FiltroGestao> {
   return f;
 }
 
-/** Dados do período (contratada, injetada, gerada, meses) a partir do bloco Energia da Gestão de Usinas. */
-export function periodoDoPainel(painel: Record<string, number | string> | undefined): { contratada: number; injetada: number; gerada: number; meses: number } | null {
+export interface PeriodoUsina {
+  /** AAAA-MM do primeiro e do último mês com injeção registrada. */
+  inicio: string;
+  fim: string;
+  /** Meses com injeção registrada no Orange (os demais não têm fatura da usina lida). */
+  meses: number;
+  /** kWh nos meses considerados. */
+  injetada: number;
+  gerada: number;
+  /** Energia estimada do contrato nos meses considerados (usada como contratada). */
+  contratada: number;
+  fonteContratada: "estimada";
+}
+
+/**
+ * Período da usina a partir do bloco Energia da Gestão de Usinas, em kWh, só com os meses em que
+ * o Orange tem injeção registrada (meses sem fatura da usina lida aparecem com zero e distorceriam
+ * a média). Os totais "Energia…Total" da tela vêm em MWh; aqui usamos as séries mensais em kWh.
+ */
+export function periodoDoPainel(painel: Record<string, number | string> | undefined): PeriodoUsina | null {
   if (!painel) return null;
-  const valor = (re: RegExp, nao?: RegExp) => {
-    const ks = Object.keys(painel).filter((k) => re.test(k) && !(nao && nao.test(k)));
-    const k = ks.find((x) => typeof painel[x] === "number") ?? ks[0];
-    return k == null ? 0 : numeroOrange(painel[k]);
-  };
-  const meses = Number(painel["serie:meses"]) || 12;
-  const contratada = valor(/contratad/i);
-  const injetada = valor(/^serie:injetada$/i) || valor(/injetada/i, /contratad|compens|balan|serie:/i);
-  const gerada = valor(/^serie:gera[cç][aã]o realizada$/i) || valor(/gera[cç][aã]o.?realizada|geracaorealizada/i, /serie:/i);
-  return contratada > 0 && injetada > 0 ? { contratada, injetada, gerada, meses } : null;
+  const meses: { comp: string; inj: number; est: number }[] = [];
+  for (const [k, v] of Object.entries(painel)) {
+    const m = /^Resumo\.(\d{2})\/(\d{4})\.Injetada$/.exec(k);
+    if (!m) continue;
+    const inj = numeroOrange(v);
+    if (inj <= 0) continue;
+    meses.push({ comp: `${m[2]}-${m[1]}`, inj, est: numeroOrange(painel[`Resumo.${m[1]}/${m[2]}.Estimada`]) });
+  }
+  if (!meses.length) return null;
+  meses.sort((a, b) => a.comp.localeCompare(b.comp));
+  const injetada = meses.reduce((a, x) => a + x.inj, 0);
+  const contratada = meses.reduce((a, x) => a + x.est, 0);
+  // geração só vem somada no período: proporcional à estimada dos meses considerados
+  const geradaPeriodo = numeroOrange(painel["serie:Geração realizada"]);
+  const estimadaPeriodo = numeroOrange(painel["Resumo.PERÍODO.Estimada"]) || numeroOrange(painel["serie:Geração estimada"]);
+  const gerada = geradaPeriodo > 0 && estimadaPeriodo > 0 ? (geradaPeriodo * contratada) / estimadaPeriodo : injetada;
+  return { inicio: meses[0].comp, fim: meses[meses.length - 1].comp, meses: meses.length, injetada, gerada: Math.round(gerada), contratada, fonteContratada: "estimada" };
 }

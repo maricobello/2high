@@ -199,7 +199,10 @@ describe("tela Gestão de Usinas de GD", () => {
 describe("rateio automático na coleta", () => {
   it("lê o período do bloco Energia", async () => {
     const { periodoDoPainel } = await import("@/modules/orange/gd");
-    expect(periodoDoPainel({ EnergiaInjetadaContratada: 120000, "serie:Injetada": 90000, "serie:Geração realizada": 95000, "serie:meses": 12 })).toEqual({ contratada: 120000, injetada: 90000, gerada: 95000, meses: 12 });
+    // dados reais (Pajeú I): injeção só em 4 dos 12 meses; totais da tela em MWh
+    const per = periodoDoPainel({ EnergiaInjetadaTotal: 1835.344, "Resumo.01/2026.Injetada": 461889, "Resumo.01/2026.Estimada": 358419, "Resumo.02/2026.Injetada": 0, "Resumo.02/2026.Estimada": 323733, "Resumo.06/2026.Injetada": 355738, "Resumo.06/2026.Estimada": 346857, "Resumo.08/2026.Injetada": 480283, "Resumo.08/2026.Estimada": 358419, "Resumo.09/2026.Injetada": 537434, "Resumo.09/2026.Estimada": 346857, "Resumo.PERÍODO.Estimada": 4273178, "serie:Geração realizada": 5352742 });
+    expect(per).toMatchObject({ inicio: "2026-01", fim: "2026-09", meses: 4, injetada: 1835344, contratada: 1410552 });
+    expect(per!.gerada).toBe(Math.round((5352742 * 1410552) / 4273178));
     expect(periodoDoPainel({ Nome: 1 })).toBeNull();
   });
 
@@ -213,7 +216,7 @@ describe("rateio automático na coleta", () => {
         : c.startsWith("/unidaderateiogd") ? resp(UCS)
         : c.startsWith("/gestaousinagd/resumo") ? resp({ data: { Nr_Status: 2 } })
         : c.startsWith("/GestaoUsinaGD/GetClientesUsina") ? resp({ data: [{ Id: 7, Titulo: "TIM" }] })
-        : c.startsWith("/GestaoUsinaGD/Filtrar") ? resp({ success: true, data: { EnergiaInjetadaContratada: 72000, MainChart: { Category: Array(12).fill("x"), Series: { Injetada: Array(12).fill({ Value: 5000 }), "Geração realizada": Array(12).fill({ Value: 5200 }) } } } })
+        : c.startsWith("/GestaoUsinaGD/Filtrar") ? resp({ success: true, data: { Resumo: Object.fromEntries(["01","02","03","04","05","06","07","08","09","10","11","12"].map((m) => [`${m}/2026`, { Injetada: 5000, Estimada: 6000 }])) } })
         : resp(LISTA),
     } as unknown as ClienteOrange;
     const ind = await coletar(null, "2026-10", { cliente });
