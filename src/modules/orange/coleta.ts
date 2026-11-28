@@ -186,6 +186,7 @@ export async function emParalelo<T>(itens: T[], n: number, prazo: number, fn: (t
 }
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const SEM_UCS = "sem a lista de UCs do rateio";
 
 export async function coletar(config: ConfigColeta | null, competencia = competenciaAnterior(), opcoes: OpcoesColeta = {}): Promise<IndiceColeta> {
   const inicio = Date.now();
@@ -202,12 +203,15 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
     ucsFeitas: opcoes.refazerUcs ? [] : (mesma?.ucsFeitas ?? []),
   };
 
-  const usinas = filtrarUsinas(await listarUsinas(c), config?.filtroUsinas);
+  // usinas da TIM primeiro (foco do rateio); depois as demais
+  const usinas = filtrarUsinas(await listarUsinas(c), config?.filtroUsinas).sort((a, b) => Number(/\bTIM\b/i.test(b.nome)) - Number(/\bTIM\b/i.test(a.nome)));
   indice.usinas = usinas.length;
   if (!usinas.length) indice.erros.push("Nenhuma usina de GD visível para este usuário no Orange.");
 
   // 1) UCs do rateio: uma planilha por usina (até metade do tempo; o resto continua na próxima)
   let bancoFora = false;
+  /** UCs baixadas nesta rodada (mesmo que o banco esteja fora e não guarde). */
+  const baixadasAgora = new Set<number>();
   const feitas = new Set(indice.ucsFeitas);
   const faltamUcs = usinas.filter((u) => !feitas.has(u.id));
   const lotes: UsinaGd[][] = [];
@@ -222,6 +226,7 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
     }
     await emParalelo(lote, 8, Number.POSITIVE_INFINITY, async (u) => {
       const daUsina = ucs.filter((x) => x.usinaId === u.id);
+      baixadasAgora.add(u.id);
       if (daUsina.length && !bancoFora) {
         const nome = `${nomeSeguro(u.nome)}_ucs_${competencia}.xlsx`;
         const chave = `orange/coletas/${competencia}/${nome}`;
@@ -241,8 +246,17 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
   indice.pendentesUcs = usinas.filter((u) => !ucsOk.has(u.id)).length;
 
   // 2) Relatório Gerencial: só o que ainda não está ok, várias usinas ao mesmo tempo
-  const ok = new Set((indice.gerencial ?? []).filter((g) => g.status === "ok").map((g) => g.usinaId));
-  const faltam = usinas.filter((u) => !ok.has(u.id));
+  // só depois que as UCs da usina foram baixadas; refaz quem ficou sem rateio por falta da lista de UCs
+  const porId = new Map((indice.gerencial ?? []).map((g) => [g.usinaId, g]));
+  const comArquivoUcs = new Set(indice.arquivos.filter((a) => a.tipo === "ucs").map((a) => a.usina));
+  const pronta = (u: UsinaGd) => {
+    const g = porId.get(u.id);
+    if (!g || g.status !== "ok") return false;
+    return !(!g.rateio && g.rateioErro === SEM_UCS && comArquivoUcs.has(u.nome));
+  };
+  const temUcs = (u: UsinaGd) => ucsOk.has(u.id) || baixadasAgora.has(u.id);
+  const faltam = usinas.filter((u) => temUcs(u) && !pronta(u));
+  const aguardandoUcs = usinas.filter((u) => !temUcs(u)).length;
   let filtro: FiltroGestao | null = null;
   let filtroErro = "";
   if (faltam.length) {
@@ -269,7 +283,7 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
       const per = periodoDoPainel(g.painel);
       const arqUcs = indice.arquivos.find((a) => a.tipo === "ucs" && a.usina === u.nome);
       if (!per) g.rateioErro = g.painelErro ? `sem dados da usina (${g.painelErro})` : "sem injeção registrada da usina no Orange nos últimos 12 meses";
-      else if (!arqUcs) g.rateioErro = "sem a lista de UCs do rateio";
+      else if (!arqUcs) g.rateioErro = SEM_UCS;
       else {
         try {
           const abas = await lerXlsx(new Uint8Array(await storage().read(arqUcs.chave)).buffer);
@@ -304,7 +318,7 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
       indice.erros.push(`${u.nome} · Relatório Gerencial: ${e instanceof Error ? e.message : "falha"}`);
     }
   });
-  indice.pendentes = faltam.length - lidas;
+  indice.pendentes = faltam.length - lidas + aguardandoUcs;
   if (bancoFora) indice.erros.push(`Dados baixados do Orange, mas não guardados: o banco do site está fora do ar. No Rateio GD, use "Buscar no Orange", que busca na hora sem o banco.`);
 
   // 3) receitas extras, se houver
