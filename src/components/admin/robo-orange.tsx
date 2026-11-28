@@ -52,25 +52,41 @@ export function RoboOrange() {
       .catch(() => {});
   }, []);
 
+  /** Roda a coleta e continua sozinha, rodada após rodada (cada uma ~1 min), até zerar as pendências. */
   async function coletarAgora(refazerUcs = false) {
     setOcupado("coleta");
-    setAviso("Coletando no Orange… pode levar até 1 minuto.");
+    setAviso("Coletando no Orange… cada rodada leva até 1 minuto; pode deixar a página aberta.");
     try {
       const filtroUsinas = filtro.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
       await fetch("/api/admin/orange/coleta", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filtroUsinas }) });
-      const j = (await (await fetch("/api/admin/orange/coleta", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, refazerUcs }) })).json()) as { ok?: boolean; erro?: string; indice?: Indice; economia?: Economia };
-      if (j.ok && j.indice) {
+      let refazer = refazerUcs;
+      let anterior = Number.POSITIVE_INFINITY;
+      for (let rodada = 1; rodada <= 40; rodada++) {
+        const j = (await (await fetch("/api/admin/orange/coleta", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, refazerUcs: refazer }) })).json()) as { ok?: boolean; erro?: string; indice?: Indice; economia?: Economia };
+        refazer = false;
+        if (!j.ok || !j.indice) {
+          setAviso(`Não coletou: ${j.erro ?? "erro"}`);
+          return;
+        }
         setIndice(j.indice);
         setEconomia(j.economia ?? null);
         const ucs = j.indice.arquivos.filter((a) => a.tipo === "ucs").length;
-        const faltaUcs = j.indice.pendentesUcs ?? 0;
-        const faltaRel = j.indice.pendentes ?? 0;
-        setAviso(
-          `${ucs} planilha(s) de UCs prontas para o rateio. ${faltaUcs || faltaRel ? `Faltam ${faltaUcs ? `UCs de ${faltaUcs} usina(s)` : ""}${faltaUcs && faltaRel ? " e " : ""}${faltaRel ? `${faltaRel} usina(s) no Relatório Gerencial` : ""}: clique em Continuar (a coleta automática também continua sozinha).` : "Tudo coletado."}`,
-        );
-      } else setAviso(`Não coletou: ${j.erro ?? "erro"}`);
+        const rateios = (j.indice.gerencial ?? []).filter((g) => g.rateio).length;
+        const falta = (j.indice.pendentesUcs ?? 0) + (j.indice.pendentes ?? 0);
+        if (!falta) {
+          setAviso(`Tudo coletado: ${ucs} planilha(s) de UCs, ${rateios} rateio(s) pronto(s).`);
+          return;
+        }
+        // sem avanço entre duas rodadas: para e mostra, para não ficar em laço
+        if (falta >= anterior) {
+          setAviso(`Parou com ${falta} pendência(s) sem avançar (veja as falhas). ${rateios} rateio(s) pronto(s).`);
+          return;
+        }
+        anterior = falta;
+        setAviso(`Rodada ${rodada}: ${ucs} planilha(s) de UCs, ${rateios} rateio(s) pronto(s), faltam ${falta} pendência(s). Continuando…`);
+      }
     } catch {
-      setAviso("Não foi possível falar com o servidor.");
+      setAviso("A conexão caiu no meio da coleta. Clique em Continuar: ela retoma de onde parou.");
     } finally {
       setOcupado(null);
     }
