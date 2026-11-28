@@ -39,6 +39,13 @@ export interface ResumoRateioAuto {
   cargaContratoPct: number | null;
   saldoFinalAtualKwh: number;
   saldoFinalPropostoKwh: number;
+  /** O que o rateio proposto faz com cada UC. */
+  acoes: { manter: number; aumentar: number; reduzir: number; retirar: number; incluir: number };
+  /**
+   * Linha de corte pelo saldo: meses de consumo que o saldo de créditos da UC cobre. UCs retiradas
+   * têm saldo de pelo menos `retiradasAPartirDe` meses; as que ficam, no máximo `mantidasAte` meses.
+   */
+  corte: { retiradasAPartirDe: number | null; mantidasAte: number | null };
   /** Metodologia da planilha modelo. */
   planilha: {
     /** D6: contratada por mês (Estimada do Orange ÷ meses). */
@@ -113,6 +120,12 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
   const blob = await preencherModelo(u, resultado, [], p);
   const planilha = Buffer.from(await blob.arrayBuffer());
   const carga = cargaContrato(u, p.metaContrato);
+  const acoes = { manter: 0, aumentar: 0, reduzir: 0, retirar: 0, incluir: 0 };
+  for (const l of resultado.linhas) acoes[l.acao]++;
+  const mesesSaldo = (l: { saldoKwh: number; compensavelKwh: number }) => (l.compensavelKwh > 0 ? l.saldoKwh / l.compensavelKwh : Number.POSITIVE_INFINITY);
+  const retiradas = resultado.linhas.filter((l) => l.acao === "retirar" && l.saldoKwh > 0).map(mesesSaldo).filter(Number.isFinite);
+  const mantidas = resultado.linhas.filter((l) => l.acao !== "retirar" && l.pctProposto > 0).map(mesesSaldo).filter(Number.isFinite);
+  const r1 = (n: number) => Math.round(n * 10) / 10;
   const sug = sugerirMaximoPlanilha(u, resultado, p);
   const resumo: ResumoRateioAuto = {
     usina: u.nome,
@@ -125,6 +138,8 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
     cargaContratoPct: carga.cargaSobreContrato != null ? Math.round(carga.cargaSobreContrato * 1000) / 10 : null,
     saldoFinalAtualKwh: Math.round(resultado.atual.saldoFinal),
     saldoFinalPropostoKwh: Math.round(resultado.proposto.saldoFinal),
+    acoes,
+    corte: { retiradasAPartirDe: retiradas.length ? r1(Math.min(...retiradas)) : null, mantidasAte: mantidas.length ? r1(Math.max(...mantidas)) : null },
     planilha: {
       contratadaMesKwh: Math.round(carga.contratadaMes),
       injecaoMesKwh: Math.round(injecaoMensal(u)),

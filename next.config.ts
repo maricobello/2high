@@ -14,6 +14,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["highs"],
   outputFileTracingIncludes: {
     "/api/admin/orange/coleta": ["./node_modules/highs/build/**"],
+    "/api/admin/orange/rateio": ["./node_modules/highs/build/**"],
     "/api/cron/orange": ["./node_modules/highs/build/**"],
   },
   // CSS do Tailwind embutido no HTML: elimina a requisição que bloqueia a renderização

@@ -243,19 +243,80 @@ export function regrasGerencial(j: Obj): number[] {
 }
 
 /** Relatório Gerencial da usina na competência: totais de consumo, compensado e economia (e as linhas UC a UC). */
-export async function gerencialDaUsina(c: ClienteOrange, u: UsinaGd, competencia: string): Promise<GerencialUsina & { linhas: LinhaGerencial[] }> {
+export interface VersaoRelatorio {
+  id: string;
+  titulo: string;
+  aprovado: boolean;
+  aprovadoEm: string | null;
+  aprovadoPor: string | null;
+}
+
+/** Versões do Relatório Gerencial que a tela lista (aprovadas têm usuário de aprovação). */
+export function versoesRelatorio(j: Obj): VersaoRelatorio[] {
+  const d = (j.data ?? {}) as Obj;
+  const vs = Array.isArray(d.relatoriosGerencial) ? (d.relatoriosGerencial as Obj[]) : [];
+  return vs
+    .map((v) => ({
+      id: txt(v, "Id"),
+      titulo: txt(v, "Title", "Titulo"),
+      aprovado: v.Id_Usuario_Aprovacao != null && v.Id_Usuario_Aprovacao !== "",
+      aprovadoEm: txt(v, "Dt_UpdateDate_F") || null,
+      aprovadoPor: txt(v, "Tx_NomeUsuarioAprovacao") || null,
+    }))
+    .filter((v) => v.id);
+}
+
+async function clienteDaUsina(c: ClienteOrange, u: UsinaGd) {
+  const clientes = lista(await pedirJson(c, `/GestaoUsinaGD/GetClientesUsina/${u.id}`)).map((r) => ({ id: txt(r, "Id"), titulo: txt(r, "Titulo", "Tx_Nome") }));
+  return clientes.find((x) => /tim/i.test(x.titulo)) ?? clientes[0] ?? null;
+}
+
+/**
+ * Relatório Gerencial da usina na competência: totais de consumo, compensado e economia (e as linhas
+ * UC a UC). Com `soAprovado`, usa a versão aprovada mais recente (e devolve status "sem_aprovado" se
+ * não houver).
+ */
+export async function gerencialDaUsina(
+  c: ClienteOrange,
+  u: UsinaGd,
+  competencia: string,
+  opcoes: { soAprovado?: boolean } = {},
+): Promise<GerencialUsina & { linhas: LinhaGerencial[]; versao?: VersaoRelatorio | null }> {
   const ma = mesAno(competencia);
   const vazio = somarGerencial({});
   const base = { usinaId: u.id, usina: u.nome, competencia, cliente: "" };
   const resumo = await pedirJson(c, `/gestaousinagd/resumoprocessamentocompetencia?${new URLSearchParams({ id_usina: String(u.id), competencia: ma })}`);
   const st = (resumo.data as Obj | null)?.Nr_Status;
   if (st != null && Number(st) !== 2) return { ...base, status: "nao_processado", totais: vazio, linhas: [] };
-  const clientes = lista(await pedirJson(c, `/GestaoUsinaGD/GetClientesUsina/${u.id}`)).map((r) => ({ id: txt(r, "Id"), titulo: txt(r, "Titulo", "Tx_Nome") }));
-  const cli = clientes.find((x) => /tim/i.test(x.titulo)) ?? clientes[0];
+  const cli = await clienteDaUsina(c, u);
   if (!cli) return { ...base, status: "sem_dados", totais: vazio, linhas: [] };
-  const j = await pedirJson(c, `/GestaoUsinaGD/List?${new URLSearchParams({ ClienteId: cli.id, UsinaId: String(u.id), Competencia: ma })}`);
+  const params = { ClienteId: cli.id, UsinaId: String(u.id), Competencia: ma };
+  let j = await pedirJson(c, `/GestaoUsinaGD/List?${new URLSearchParams(params)}`);
+  let versao: VersaoRelatorio | null = null;
+  if (opcoes.soAprovado) {
+    const aprovadas = versoesRelatorio(j).filter((v) => v.aprovado);
+    versao = aprovadas.sort((a, b) => Number(b.id) - Number(a.id))[0] ?? null;
+    if (!versao) return { ...base, cliente: cli.titulo, status: "sem_dados", totais: vazio, linhas: [], versao: null };
+    j = await pedirJson(c, `/GestaoUsinaGD/List?${new URLSearchParams({ ...params, relatorioGerencialId: versao.id })}`);
+  }
   const totais = somarGerencial(j);
-  return { ...base, cliente: cli.titulo, status: totais.ucs ? "ok" : "sem_dados", totais, regras: regrasGerencial(j), somas: somasGerencial(j), linhas: linhasGerencial(j) };
+  return { ...base, cliente: cli.titulo, status: totais.ucs ? "ok" : "sem_dados", totais, regras: regrasGerencial(j), somas: somasGerencial(j), linhas: linhasGerencial(j), versao };
+}
+
+/** Competência mais recente (até `meses` para trás a partir de `ate`) com Relatório Gerencial aprovado. */
+export async function ultimoRelatorioAprovado(c: ClienteOrange, u: UsinaGd, ate: string, meses = 6) {
+  let [a, m] = ate.split("-").map(Number);
+  for (let i = 0; i < meses; i++) {
+    const comp = `${a}-${String(m).padStart(2, "0")}`;
+    const g = await gerencialDaUsina(c, u, comp, { soAprovado: true });
+    if (g.status === "ok" && g.versao) return g;
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      a -= 1;
+    }
+  }
+  return null;
 }
 
 async function excel() {

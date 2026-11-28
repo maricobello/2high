@@ -160,7 +160,7 @@ export function RoboOrange() {
       {teste && <p className="text-sm">{teste}</p>}
 
       <div className="rounded-xl border border-border p-4 text-sm">
-        <p className="font-medium">Coleta automática (todo mês, do dia 6 ao 12, 06:37 de Brasília)</p>
+        <p className="font-medium">Coleta em lote (opcional; para um rateio, use Rateio GD › Rateio ótimo de uma usina)</p>
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <label className="text-xs text-muted">
             Competência

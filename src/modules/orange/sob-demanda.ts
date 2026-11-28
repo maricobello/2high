@@ -1,0 +1,181 @@
+import "server-only";
+/**
+ * Rateio sob demanda de uma usina: busca no Orange as UCs do rateio, o Relatório Gerencial e o
+ * bloco Energia (Gestão de Usinas), roda o otimizador e devolve o resumo e as planilhas.
+ * Não grava nada no banco.
+ */
+import {
+  rateioAutomatico,
+  usinaDasPlanilhas,
+  type ResumoRateioAuto,
+} from "@/modules/rateio/automatico";
+import { lerXlsx } from "@/modules/rateio/xlsx";
+import type { ClienteOrange } from "./cliente";
+import {
+  filtroGestao,
+  gerencialDaUsina,
+  listarUsinas,
+  painelDaUsina,
+  periodoDoPainel,
+  planilhaGerencial,
+  planilhaUcs,
+  ucsDoRateio,
+  ultimoRelatorioAprovado,
+} from "./gd";
+
+export type RespostaRateio =
+  | { ok: false; erro: string }
+  | {
+      ok: true;
+      usina: string;
+      competencia: string;
+      resumo: ResumoRateioAuto;
+      avisos: string[];
+      arquivos: {
+        nome: string;
+        base64: string;
+        tipo: "rateio" | "ucs" | "relatorio";
+      }[];
+    };
+
+const nomeArq = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\w.-]+/g, "_")
+    .slice(0, 80);
+const buf = (b: Buffer) => new Uint8Array(b).buffer;
+const json = (x: RespostaRateio) => x;
+
+export async function rateioSobDemanda(
+  c: ClienteOrange,
+  usinaId: number,
+  pedida?: string,
+): Promise<RespostaRateio> {
+  const u = (await listarUsinas(c)).find((x) => x.id === usinaId);
+  if (!u)
+    return json({
+      ok: false,
+      erro: "Usina não encontrada no Orange para este usuário.",
+    });
+
+  const avisos: string[] = [];
+  // base: o último Relatório Gerencial aprovado da usina (ou a competência pedida)
+  const hoje = new Date();
+  const anterior = new Date(
+    Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - 1, 1),
+  );
+  const ate = `${anterior.getUTCFullYear()}-${String(anterior.getUTCMonth() + 1).padStart(2, "0")}`;
+  const aprovado = pedida
+    ? await gerencialDaUsina(c, u, pedida, { soAprovado: true })
+    : await ultimoRelatorioAprovado(c, u, ate);
+  const competencia =
+    aprovado?.status === "ok" ? aprovado.competencia : (pedida ?? ate);
+  if (aprovado?.status === "ok" && aprovado.versao)
+    avisos.unshift(
+      `Base: Relatório Gerencial aprovado de ${competencia.slice(5)}/${competencia.slice(0, 4)}${aprovado.versao.aprovadoEm ? ` (aprovado em ${aprovado.versao.aprovadoEm}${aprovado.versao.aprovadoPor ? ` por ${aprovado.versao.aprovadoPor}` : ""})` : ""}.`,
+    );
+  else
+    avisos.unshift(
+      `Nenhum Relatório Gerencial aprovado ${pedida ? `em ${pedida.slice(5)}/${pedida.slice(0, 4)}` : "nos últimos 6 meses"}: usada a versão atual de ${competencia.slice(5)}/${competencia.slice(0, 4)}.`,
+    );
+  const ucs = (await ucsDoRateio(c, [u], competencia)).filter(
+    (x) => x.usinaId === u.id,
+  );
+  if (!ucs.length)
+    return json({
+      ok: false,
+      erro: `O Orange não tem UCs no rateio da ${u.nome} em ${competencia.slice(5)}/${competencia.slice(0, 4)}.`,
+    });
+
+  const [ano, mes] = competencia.split("-").map(Number);
+  const ini = new Date(Date.UTC(ano, mes - 12, 1));
+  const inicio12 = `${ini.getUTCFullYear()}-${String(ini.getUTCMonth() + 1).padStart(2, "0")}`;
+  const [ger, painel] = await Promise.all([
+    (aprovado?.status === "ok"
+      ? Promise.resolve(aprovado)
+      : gerencialDaUsina(c, u, competencia)
+    ).catch((e) => {
+      avisos.push(
+        `Relatório Gerencial: ${e instanceof Error ? e.message : "falha"}`,
+      );
+      return null;
+    }),
+    filtroGestao(c)
+      .then((f) => painelDaUsina(c, u, inicio12, competencia, f))
+      .catch((e) => {
+        avisos.push(
+          `Gestão de Usinas: ${e instanceof Error ? e.message : "falha"}`,
+        );
+        return undefined;
+      }),
+  ]);
+  if (ger?.status === "nao_processado")
+    avisos.push(
+      `Relatório Gerencial de ${competencia.slice(5)}/${competencia.slice(0, 4)} ainda não processado no Orange: consumo estimado pelas UCs.`,
+    );
+
+  const per = periodoDoPainel(painel);
+  if (!per)
+    return json({
+      ok: false,
+      erro: "O Orange não tem injeção registrada dessa usina nos últimos 12 meses (bloco Energia da Gestão de Usinas).",
+    });
+
+  const arqUcs = await planilhaUcs(ucs);
+  const abas = await lerXlsx(buf(arqUcs));
+  const arqRel = ger?.linhas.length
+    ? await planilhaGerencial(u.nome, competencia, ger.linhas)
+    : null;
+  if (arqRel) abas.push(...(await lerXlsx(buf(arqRel))));
+  const usina = usinaDasPlanilhas(abas, {
+    nome: u.nome,
+    distribuidora: u.distribuidora,
+    inicio: per.inicio,
+    fim: per.fim,
+    meses: per.meses,
+    contratadaPeriodo: per.contratada,
+    injetadaPeriodo: per.injetada,
+    geradaPeriodo: per.gerada,
+  });
+  if (!usina)
+    return json({
+      ok: false,
+      erro: "Não foi possível montar a usina com os dados do Orange.",
+    });
+  if (per.meses < 12)
+    avisos.push(
+      `Injeção média calculada com ${per.meses} mês(es) que têm fatura da usina lida no Orange (${per.inicio.slice(5)}/${per.inicio.slice(0, 4)} a ${per.fim.slice(5)}/${per.fim.slice(0, 4)}).`,
+    );
+
+  const { resumo, planilha } = await rateioAutomatico(usina);
+  const base = nomeArq(u.nome);
+  return json({
+    ok: true,
+    usina: u.nome,
+    competencia,
+    resumo,
+    avisos: [...avisos, ...resumo.avisos],
+    arquivos: [
+      {
+        nome: `Rateio_${base}_${competencia}.xlsx`,
+        base64: planilha.toString("base64"),
+        tipo: "rateio" as const,
+      },
+      {
+        nome: `${base}_ucs_${competencia}.xlsx`,
+        base64: arqUcs.toString("base64"),
+        tipo: "ucs" as const,
+      },
+      ...(arqRel
+        ? [
+            {
+              nome: `${base}_relatorio_${competencia}.xlsx`,
+              base64: arqRel.toString("base64"),
+              tipo: "relatorio" as const,
+            },
+          ]
+        : []),
+    ],
+  });
+}

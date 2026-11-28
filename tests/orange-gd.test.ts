@@ -226,3 +226,73 @@ describe("rateio automático na coleta", () => {
     expect(ind.arquivos.some((a) => a.tipo === "rateio" && a.usina === "UFV IBITITA")).toBe(true);
   }, 60000);
 });
+
+describe("rateio sob demanda", () => {
+  it("busca só a usina escolhida no Orange e devolve o rateio ótimo com a planilha", async () => {
+    const { rateioSobDemanda } = await import("@/modules/orange/sob-demanda");
+    const chamadas: string[] = [];
+    const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { headers: { "content-type": "application/json" } });
+    const cliente = {
+      texto: async () => ({ url: "/GestaoUsinaGD/Index", status: 200, html: `<div data-main-form-filter data-url="/GestaoUsinaGD/Filtrar"></div>` }),
+      pedir: async (c: string, init: RequestInit = {}) => {
+        chamadas.push(c.split("?")[0]);
+        if (c.startsWith("/cadastrousinagd")) return resp(USINAS);
+        if (c.startsWith("/unidaderateiogd")) {
+          expect(JSON.parse(String(init.body)).usinaIds).toEqual([10]);
+          return resp(UCS);
+        }
+        if (c.startsWith("/gestaousinagd/resumo")) return resp({ data: { Nr_Status: 2 } });
+        if (c.startsWith("/GestaoUsinaGD/GetClientesUsina")) return resp({ data: [{ Id: 7, Titulo: "TIM" }] });
+        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: Object.fromEntries(["01", "02", "03"].map((m) => [`${m}/2026`, { Injetada: 5000, Estimada: 6000 }])) } });
+        return resp(LISTA);
+      },
+    } as unknown as ClienteOrange;
+    const r = await rateioSobDemanda(cliente, 10, "2026-10");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.resumo).toMatchObject({ ucs: 2, status: "Optimal" });
+    expect(r.arquivos.map((a) => a.tipo)).toEqual(["rateio", "ucs", "relatorio"]);
+    expect(r.avisos.join(" ")).toMatch(/3 mês/);
+    expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(1);
+    const outra = await rateioSobDemanda(cliente, 999, "2026-10");
+    expect(outra).toEqual({ ok: false, erro: "Usina não encontrada no Orange para este usuário." });
+  }, 60000);
+});
+
+describe("rateio a partir do último Relatório Gerencial aprovado", () => {
+  it("acha a competência aprovada mais recente e usa a versão aprovada", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T12:00:00Z"));
+    const { rateioSobDemanda } = await import("@/modules/orange/sob-demanda");
+    const pedidosList: string[] = [];
+    const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { headers: { "content-type": "application/json" } });
+    const cliente = {
+      texto: async () => ({ url: "/GestaoUsinaGD/Index", status: 200, html: `<div data-main-form-filter data-url="/GestaoUsinaGD/Filtrar"></div>` }),
+      pedir: async (c: string, init: RequestInit = {}) => {
+        if (c.startsWith("/cadastrousinagd")) return resp(USINAS);
+        if (c.startsWith("/unidaderateiogd")) {
+          expect(JSON.parse(String(init.body)).competencia).toBe("09/2026");
+          return resp(UCS);
+        }
+        if (c.startsWith("/gestaousinagd/resumo")) return resp({ data: { Nr_Status: 2 } });
+        if (c.startsWith("/GestaoUsinaGD/GetClientesUsina")) return resp({ data: [{ Id: 7, Titulo: "TIM" }] });
+        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: { "08/2026": { Injetada: 5000, Estimada: 6000 }, "09/2026": { Injetada: 5200, Estimada: 6000 } } } });
+        if (c.startsWith("/GestaoUsinaGD/List")) {
+          pedidosList.push(decodeURIComponent(c.split("?")[1]));
+          const setembro = c.includes("Competencia=09%2F2026");
+          const versoes = setembro ? [{ Id: 50, Title: "v1", Id_Usuario_Aprovacao: 3, Dt_UpdateDate_F: "05/10/2026", Tx_NomeUsuarioAprovacao: "Fulano" }, { Id: 51, Title: "v2", Id_Usuario_Aprovacao: null }] : [{ Id: 60, Title: "v1", Id_Usuario_Aprovacao: null }];
+          return resp({ data: { ...LISTA.data, relatoriosGerencial: versoes } });
+        }
+        return resp({});
+      },
+    } as unknown as ClienteOrange;
+    const r = await rateioSobDemanda(cliente, 10);
+    vi.useRealTimers();
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.competencia).toBe("2026-09");
+    expect(r.avisos[0]).toMatch(/aprovado de 09\/2026 \(aprovado em 05\/10\/2026 por Fulano\)/);
+    expect(pedidosList.some((q) => q.includes("relatorioGerencialId=50"))).toBe(true);
+    expect(r.resumo.acoes.manter + r.resumo.acoes.aumentar + r.resumo.acoes.reduzir + r.resumo.acoes.retirar).toBe(2);
+  }, 60000);
+});

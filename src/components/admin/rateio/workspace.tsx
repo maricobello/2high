@@ -36,6 +36,8 @@ import { exemplo } from "@/modules/rateio/exemplo";
 import { chavesDeInstalacao, importarSheets, parseCandidatas, parseUcs, textoParaGrid, usinaVazia, type Importacao, type ItemCalendario } from "@/modules/rateio/grid";
 import { norm } from "@/modules/rateio/normalize";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER, type ModeloLp } from "@/modules/rateio/otimizador";
+import { RoboOrange } from "@/components/admin/robo-orange";
+import { RateioSobDemanda } from "./sob-demanda";
 import { montarResumo, parecerPadrao } from "@/modules/rateio/parecer";
 import { PARAMETROS_PADRAO, type Alerta, type Candidata, type OtimizacaoResultado, type Parametros, type ResultadoProjeto, type ResultadoUsina, type Usina } from "@/modules/rateio/types";
 import { METODOLOGIA } from "@/modules/rateio/metodologia";
@@ -798,6 +800,14 @@ export function RateioWorkspace() {
       }}
     >
       <input ref={inputRef} type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.pdf,.png,.jpg,.jpeg,.webp" multiple hidden onChange={(e) => e.target.files && importar(e.target.files)} />
+
+      <RateioSobDemanda onAbrir={(files) => files.length && importar(files)} />
+      <details className="rounded-2xl border border-border bg-card p-4 text-sm">
+        <summary className="cursor-pointer text-muted">Conexão com o Orange (testar login, coleta em lote, diagnóstico)</summary>
+        <div className="mt-4">
+          <RoboOrange />
+        </div>
+      </details>
 
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
