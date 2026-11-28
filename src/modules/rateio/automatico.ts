@@ -5,8 +5,10 @@
  * resultado e a planilha modelo preenchida.
  */
 import highsLoader from "highs";
+import { cargaContrato } from "./contrato";
 import { analisarProjeto, injecaoMensal } from "./engine";
 import { importarSheets } from "./grid";
+import { sugerirMaximoPlanilha } from "./otimo-cobertura";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER } from "./otimizador";
 import { preencherModelo } from "./planilha-modelo";
 import { PARAMETROS_PADRAO, type Parametros, type ResultadoUsina, type Usina } from "./types";
@@ -33,9 +35,31 @@ export interface ResumoRateioAuto {
   compensadoAtualKwh: number;
   compensadoPropostoKwh: number;
   ganhoKwhAno: number;
+  /** Energia consumida ÷ contratada (E9 da planilha), %. */
   cargaContratoPct: number | null;
   saldoFinalAtualKwh: number;
   saldoFinalPropostoKwh: number;
+  /** Metodologia da planilha modelo. */
+  planilha: {
+    /** D6: contratada por mês (Estimada do Orange ÷ meses). */
+    contratadaMesKwh: number;
+    /** D8: injeção média. */
+    injecaoMesKwh: number;
+    /** D9: consumida por mês. */
+    consumidaMesKwh: number;
+    /** D10: compensável das UCs. */
+    compensavelMesKwh: number;
+    /** D11: saldo de créditos. */
+    saldoKwh: number;
+    /** D12: quantidade ideal de consumo a ser agregado (meta de 90% da contratada). */
+    agregarMesKwh: number;
+    /** M8: máximo compensável ótimo para as fórmulas da planilha. */
+    maximoCompensavel: number | null;
+    /** Compensação em 12 meses com o rateio da coluna N (fórmulas da planilha) e esse M8. */
+    compensadoPlanilhaKwh: number | null;
+    /** UCs em que o M8 atua (saldo × 30% > compensável). */
+    ucsAfetadasM8: number;
+  };
   avisos: string[];
 }
 
@@ -88,8 +112,8 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
   for (const v of resultado.validacoes ?? []) if (!v.ok && v.nivel === "erro") avisos.push(`${v.titulo}: ${v.detalhe}`);
   const blob = await preencherModelo(u, resultado, [], p);
   const planilha = Buffer.from(await blob.arrayBuffer());
-  const contr = u.energiaContratadaPeriodo > 0 && u.meses > 0 ? u.energiaContratadaPeriodo / u.meses : 0;
-  const compensavelMes = u.ucs.reduce((a, x) => a + x.compensavelKwh, 0);
+  const carga = cargaContrato(u, p.metaContrato);
+  const sug = sugerirMaximoPlanilha(u, resultado, p);
   const resumo: ResumoRateioAuto = {
     usina: u.nome,
     ucs: u.ucs.length,
@@ -98,9 +122,20 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
     compensadoAtualKwh: Math.round(resultado.atual.compensadoTotal),
     compensadoPropostoKwh: Math.round(resultado.proposto.compensadoTotal),
     ganhoKwhAno: Math.round(resultado.proposto.compensadoTotal - resultado.atual.compensadoTotal),
-    cargaContratoPct: contr > 0 ? Math.round((compensavelMes / contr) * 1000) / 10 : null,
+    cargaContratoPct: carga.cargaSobreContrato != null ? Math.round(carga.cargaSobreContrato * 1000) / 10 : null,
     saldoFinalAtualKwh: Math.round(resultado.atual.saldoFinal),
     saldoFinalPropostoKwh: Math.round(resultado.proposto.saldoFinal),
+    planilha: {
+      contratadaMesKwh: Math.round(carga.contratadaMes),
+      injecaoMesKwh: Math.round(injecaoMensal(u)),
+      consumidaMesKwh: Math.round(carga.consumidaKwh),
+      compensavelMesKwh: Math.round(carga.compensavelKwh),
+      saldoKwh: Math.round(carga.saldoKwh),
+      agregarMesKwh: Math.round(carga.espacoKwh),
+      maximoCompensavel: sug ? Math.round(sug.cobertura * 1000) / 1000 : null,
+      compensadoPlanilhaKwh: sug ? Math.round(sug.melhor.compensadoMedio) : null,
+      ucsAfetadasM8: sug?.ucsAfetadas ?? 0,
+    },
     avisos: avisos.slice(0, 5),
   };
   return { resultado, resumo, planilha };
