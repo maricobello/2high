@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
     "/api/admin/base/coleta": ["./node_modules/highs/build/**"],
     "/api/admin/base/rateio": ["./node_modules/highs/build/**"],
     "/api/cron/base": ["./node_modules/highs/build/**"],
+    // o memorial é lido do arquivo em docs/ na hora de mostrar
+    "/admin/rateio/memorial": ["./docs/memorial-de-calculo.md"],
   },
   // CSS do Tailwind embutido no HTML: elimina a requisição que bloqueia a renderização
   experimental: { inlineCss: true },
