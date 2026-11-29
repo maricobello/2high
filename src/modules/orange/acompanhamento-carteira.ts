@@ -77,7 +77,8 @@ export function totaisCarteira(itens: ItemCarteira[]): Carteira["totais"] {
  * Atualiza o acompanhamento das usinas com rateio guardado. Lê primeiro as que estão há mais tempo
  * sem atualizar; o que não couber no prazo fica para a próxima rodada (o resto mantém o valor anterior).
  */
-export async function atualizarCarteira(c: ClienteOrange, agora = new Date(), prazoMs = 45_000): Promise<Carteira> {
+// prazo para começar a ler uma usina; a que começa no fim ainda termina dentro dos 60 s da rota
+export async function atualizarCarteira(c: ClienteOrange, agora = new Date(), prazoMs = 38_000): Promise<Carteira> {
   const prazo = Date.now() + prazoMs;
   const ate = somaMeses(aaaamm(agora), -1);
   const inicio = somaMeses(ate, -11);

@@ -12,7 +12,7 @@ import {
   type ResumoRateioAuto,
 } from "@/modules/rateio/automatico";
 import { redigirParecerRateio } from "@/modules/llm/tasks/rateio";
-import { montarResumo, parecerPadrao } from "@/modules/rateio/parecer";
+import { montarResumo, parecerPadrao, type ResumoParecer } from "@/modules/rateio/parecer";
 import { lerXlsx } from "@/modules/rateio/xlsx";
 import type { ClienteOrange } from "./cliente";
 import type { RateioGuardado } from "./historico-rateios";
@@ -159,12 +159,35 @@ const nomeArq = (s: string) =>
 const buf = (b: Buffer) => new Uint8Array(b).buffer;
 const json = (x: RespostaRateio) => x;
 
+/** Tempo total do rateio sob demanda (a rota tem 60 s; o resto fica para guardar no banco e responder). */
+const ORCAMENTO_MS = 48_000;
+
+/** Parecer da IA dentro do prazo; sem tempo, falha ou demora, vale o texto padrão (os números são os mesmos). */
+export async function parecerNoPrazo(resumo: ResumoParecer, prazoMs: number): Promise<{ texto: string; fonte: "llm" | "template" }> {
+  const padrao = { texto: parecerPadrao(resumo), fonte: "template" as const };
+  if (prazoMs < 1500) return padrao;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      redigirParecerRateio(resumo).then((p) => (p.fonte === "llm" ? { texto: p.texto, fonte: "llm" as const } : padrao)),
+      new Promise<typeof padrao>((ok) => {
+        timer = setTimeout(() => ok(padrao), prazoMs);
+      }),
+    ]);
+  } catch {
+    return padrao;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function rateioSobDemanda(
   c: ClienteOrange,
   usinaId: number,
   pedida?: string,
   anteriores: RateioGuardado[] = [],
 ): Promise<RespostaRateio> {
+  const t0 = Date.now();
   const u = (await listarUsinas(c)).find((x) => x.id === usinaId);
   if (!u)
     return json({
@@ -264,10 +287,8 @@ export async function rateioSobDemanda(
   const { resumo, planilha, resultado, params } = await rateioAutomatico(usina);
   // parecer: só totais e apelidos vão para a IA; se demorar ou falhar, vale o texto padrão
   const resumoParecer = montarResumo(usina, resultado, params);
-  const parecer = await Promise.race([
-    redigirParecerRateio(resumoParecer).then((p) => ({ texto: p.texto, fonte: p.fonte === "llm" ? ("llm" as const) : ("template" as const) })),
-    new Promise<{ texto: string; fonte: "template" }>((ok) => setTimeout(() => ok({ texto: parecerPadrao(resumoParecer), fonte: "template" }), 15_000)),
-  ]);
+  // a IA só usa o tempo que sobrar do limite da função (busca no Orange + otimizador vêm antes)
+  const parecer = await parecerNoPrazo(resumoParecer, Math.min(12_000, ORCAMENTO_MS - (Date.now() - t0)));
   const mudancas = mudancasDoRateio(resultado);
   const economia = ger ? economiaDoGerencial(ger, aprovado?.status === "ok" && Boolean(aprovado.versao)) : null;
   const acompanhamento = acompanharAnterior(anteriores, u.id, competencia, painel);
