@@ -18,6 +18,7 @@ import type { ClienteOrange } from "./cliente";
 import type { RateioGuardado } from "./historico-rateios";
 import {
   compensadaDoPainel,
+  type GerencialUsina,
   filtroGestao,
   gerencialDaUsina,
   listarUsinas,
@@ -64,6 +65,8 @@ export interface EconomiaBase {
   faturaRecebidaRs: number;
   custoGdRs: number;
   economiaRs: number;
+  /** Total de cada coluna do relatório (nome da tela), para conferir com a linha TOTAL do Orange. */
+  colunas: { nome: string; campo: string; total: number }[];
 }
 
 export interface AcompanhamentoRateio {
@@ -80,13 +83,9 @@ export interface AcompanhamentoRateio {
   aderenciaPct: number | null;
 }
 
-/** Previsto do rateio anterior × compensado no Orange nos meses depois da base dele. */
-export function acompanharAnterior(anteriores: RateioGuardado[], usinaId: number, competencia: string, painel: Record<string, number | string> | undefined): AcompanhamentoRateio | null {
-  const ant = anteriores
-    .filter((h) => h.usinaId === usinaId && h.competencia < competencia && (h.compensadoMesPropostoKwh ?? 0) > 0)
-    .sort((a, b) => b.competencia.localeCompare(a.competencia) || b.em.localeCompare(a.em))[0];
-  if (!ant) return null;
-  const meses = compensadaDoPainel(painel).filter((m) => m.comp > ant.competencia && m.comp <= competencia);
+/** Previsto de um rateio guardado × compensado no Orange (bloco Energia) nos meses depois da base dele, até `ate`. */
+export function compararComOrange(ant: RateioGuardado, painel: Record<string, number | string> | undefined, ate: string): AcompanhamentoRateio {
+  const meses = compensadaDoPainel(painel).filter((m) => m.comp > ant.competencia && m.comp <= ate);
   const realizado = meses.length ? Math.round(meses.reduce((a, m) => a + m.kwh, 0) / meses.length) : null;
   const previsto = ant.compensadoMesPropostoKwh ?? 0;
   return {
@@ -98,6 +97,57 @@ export function acompanharAnterior(anteriores: RateioGuardado[], usinaId: number
     realizadoMesKwh: realizado,
     aderenciaPct: realizado != null && previsto > 0 ? Math.round((realizado / previsto) * 1000) / 10 : null,
   };
+}
+
+/** Rateio guardado mais recente da usina com previsão (opcionalmente só os de base anterior a `antesDe`). */
+export function ultimoComPrevisao(lista: RateioGuardado[], usinaId: number, antesDe?: string): RateioGuardado | undefined {
+  return lista
+    .filter((h) => h.usinaId === usinaId && (antesDe == null || h.competencia < antesDe) && (h.compensadoMesPropostoKwh ?? 0) > 0)
+    .sort((a, b) => b.competencia.localeCompare(a.competencia) || b.em.localeCompare(a.em))[0];
+}
+
+/** Previsto do rateio anterior × compensado no Orange nos meses depois da base dele. */
+export function acompanharAnterior(anteriores: RateioGuardado[], usinaId: number, competencia: string, painel: Record<string, number | string> | undefined): AcompanhamentoRateio | null {
+  const ant = ultimoComPrevisao(anteriores, usinaId, competencia);
+  return ant ? compararComOrange(ant, painel, competencia) : null;
+}
+
+/** Totais em R$ do Relatório Gerencial ("quanto nós economizou"). */
+export function economiaDoGerencial(ger: Pick<GerencialUsina, "status" | "competencia" | "totais" | "regras" | "somas">, aprovado: boolean): EconomiaBase | null {
+  if (ger.status !== "ok" || !ger.totais.ucs) return null;
+  const r0 = (n: number) => Math.round(n);
+  return {
+    competencia: ger.competencia,
+    aprovado,
+    modelo: (ger.regras ?? []).some((x) => x >= 40 && x <= 43) ? "tim" : "padrao",
+    consumoKwh: r0(ger.totais.consumoKwh),
+    compensadoKwh: r0(ger.totais.compensadoKwh),
+    custoCativoRs: r0(ger.totais.custoCativoRs),
+    faturaRecebidaRs: r0(ger.totais.faturaRecebidaRs),
+    custoGdRs: r0(ger.totais.custoGdRs),
+    economiaRs: r0(ger.totais.economiaRs),
+    colunas: colunasDoRelatorio(ger.somas),
+  };
+}
+
+/** Colunas em R$ e kWh do relatório, com o nome da tela do Orange, para conferir com a linha TOTAL. */
+const COLUNAS: [string, string][] = [
+  ["NrEnergiaTotalConsumida", "Consumo (kWh)"],
+  ["NrEnergiaCompensada", "Energia compensada (kWh)"],
+  ["NrSaldoMensal", "Saldo (kWh)"],
+  ["NrFaturaSimulada", "Fatura simulada (R$)"],
+  ["NrFaturaUsina", "Demanda / fatura da usina (R$)"],
+  ["Locacao", "Arrendamento (R$)"],
+  ["OperacaoManutencao", "O&M (R$)"],
+  ["AluguelTerreno", "Aluguel do terreno (R$)"],
+  ["NrValorConsumoMinimo", "Consumo mínimo (R$)"],
+  ["NrFaturaRecebida", "Fatura recebida (R$)"],
+  ["Nr_DespesaTotal_Final", "Despesa total GD (R$)"],
+  ["NrEconomiaUC", "Economia da UC (R$)"],
+];
+function colunasDoRelatorio(somas: Record<string, number> | undefined): { nome: string; campo: string; total: number }[] {
+  if (!somas) return [];
+  return COLUNAS.filter(([k]) => somas[k] != null && somas[k] !== 0).map(([k, nome]) => ({ nome, campo: k, total: Math.round(somas[k] * 100) / 100 }));
 }
 
 const nomeArq = (s: string) =>
@@ -219,21 +269,7 @@ export async function rateioSobDemanda(
     new Promise<{ texto: string; fonte: "template" }>((ok) => setTimeout(() => ok({ texto: parecerPadrao(resumoParecer), fonte: "template" }), 15_000)),
   ]);
   const mudancas = mudancasDoRateio(resultado);
-  const r0 = (n: number) => Math.round(n);
-  const economia: EconomiaBase | null =
-    ger?.status === "ok" && ger.totais.ucs
-      ? {
-          competencia: ger.competencia,
-          aprovado: aprovado?.status === "ok" && Boolean(aprovado.versao),
-          modelo: (ger.regras ?? []).some((x) => x >= 40 && x <= 43) ? "tim" : "padrao",
-          consumoKwh: r0(ger.totais.consumoKwh),
-          compensadoKwh: r0(ger.totais.compensadoKwh),
-          custoCativoRs: r0(ger.totais.custoCativoRs),
-          faturaRecebidaRs: r0(ger.totais.faturaRecebidaRs),
-          custoGdRs: r0(ger.totais.custoGdRs),
-          economiaRs: r0(ger.totais.economiaRs),
-        }
-      : null;
+  const economia = ger ? economiaDoGerencial(ger, aprovado?.status === "ok" && Boolean(aprovado.versao)) : null;
   const acompanhamento = acompanharAnterior(anteriores, u.id, competencia, painel);
   const base = nomeArq(u.nome);
   return json({

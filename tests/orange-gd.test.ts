@@ -357,3 +357,54 @@ describe("histórico de rateios", () => {
     expect(guardado.get(b!.chave)?.toString()).toBe("y");
   });
 });
+
+describe("acompanhamento da carteira", () => {
+  it("compara o último rateio de cada usina com o compensado no Orange e soma a economia", async () => {
+    guardado.clear();
+    const { atualizarCarteira, lerCarteira } = await import("@/modules/orange/acompanhamento-carteira");
+    const h = (usinaId: number, usina: string, competencia: string, em: string, previsto?: number) => ({ usinaId, usina, competencia, em, chave: em, ganhoKwhAno: 12000, ganhoRsAno: 10000, ucs: 2, status: "Optimal", cargaContratoPct: 80, retirar: 0, compensadoMesPropostoKwh: previsto, compensadoMesAtualKwh: previsto ? previsto - 500 : undefined });
+    // usina 10 tem dois rateios (vale o mais novo); a 20 não tem previsão (fica de fora)
+    const rateios = [h(10, "UFV IBITITA", "2026-08", "2026-09-10T10:00:00Z", 5000), h(10, "UFV IBITITA", "2026-06", "2026-07-10T10:00:00Z", 9999), h(20, "UFV ALTO DO PAJEU I", "2026-08", "2026-09-10T10:00:00Z")];
+    guardado.set("orange/rateios.json", Buffer.from(JSON.stringify(rateios)));
+    const pedidos: string[] = [];
+    const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { headers: { "content-type": "application/json" } });
+    const cliente = {
+      texto: async () => ({ url: "/GestaoUsinaGD/Index", status: 200, html: `<div data-main-form-filter data-url="/GestaoUsinaGD/Filtrar"></div>` }),
+      pedir: async (c: string, init: RequestInit = {}) => {
+        pedidos.push(`${init.method ?? "GET"} ${c.split("?")[0]}`);
+        if (c.startsWith("/cadastrousinagd")) return resp(USINAS);
+        if (c.startsWith("/gestaousinagd/resumo")) return resp({ data: { Nr_Status: 2 } });
+        if (c.startsWith("/GestaoUsinaGD/GetClientesUsina")) return resp({ data: [{ Id: 7, Titulo: "TIM" }] });
+        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: { "08/2026": { Injetada: 5000, Compensada: 4000 }, "09/2026": { Injetada: 5200, Compensada: 4900 }, "10/2026": { Injetada: 5100, Compensada: 5100 } } } });
+        if (c.startsWith("/GestaoUsinaGD/List")) return resp({ data: { ...LISTA.data, relatoriosGerencial: [{ Id: 70, Title: "v1", Id_Usuario_Aprovacao: 3, Dt_UpdateDate_F: "05/11/2026", Tx_NomeUsuarioAprovacao: "Fulano" }] } });
+        return resp({});
+      },
+    } as unknown as ClienteOrange;
+    const c = await atualizarCarteira(cliente, new Date("2026-11-15T12:00:00Z"));
+    expect(c.ate).toBe("2026-10");
+    expect(c.itens.map((i) => i.usinaId)).toEqual([10]);
+    const i = c.itens[0];
+    // base 08/2026: meses 09 e 10 → (4.900 + 5.100) ÷ 2 = 5.000 = 100% do previsto
+    expect(i.acompanhamento).toMatchObject({ base: "2026-08", previstoMesKwh: 5000, realizadoMesKwh: 5000, aderenciaPct: 100 });
+    expect(i.economia).toMatchObject({ competencia: "2026-10", aprovado: true, economiaRs: 650 });
+    expect(i.economia?.colunas.map((x) => x.campo)).toContain("NrEconomiaUC");
+    expect(c.totais).toMatchObject({ usinas: 1, ganhoRsAno: 10000, economiaRs: 650, aderenciaPct: 100 });
+    // só consultas: nada de criar, aprovar ou recalcular no Orange
+    expect(pedidos.some((p) => /abrircadeado|aprovarversao|criarversao|Recalcular|Importar|Salvar|Insert|Delete/i.test(p))).toBe(false);
+    expect(await lerCarteira()).toMatchObject({ ate: "2026-10", pendentes: 0 });
+  }, 60000);
+
+  it("sem tempo, guarda o que leu e deixa o resto na fila", async () => {
+    guardado.clear();
+    const { atualizarCarteira } = await import("@/modules/orange/acompanhamento-carteira");
+    guardado.set("orange/rateios.json", Buffer.from(JSON.stringify([{ usinaId: 10, usina: "UFV IBITITA", competencia: "2026-08", em: "2026-09-10T10:00:00Z", chave: "a", ganhoKwhAno: 1, ucs: 1, status: "Optimal", cargaContratoPct: null, retirar: 0, compensadoMesPropostoKwh: 100 }])));
+    const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { headers: { "content-type": "application/json" } });
+    const cliente = {
+      texto: async () => ({ url: "/GestaoUsinaGD/Index", status: 200, html: `<div data-main-form-filter data-url="/GestaoUsinaGD/Filtrar"></div>` }),
+      pedir: async (c: string) => resp(c.startsWith("/cadastrousinagd") ? USINAS : {}),
+    } as unknown as ClienteOrange;
+    const c = await atualizarCarteira(cliente, new Date("2026-11-15T12:00:00Z"), -1);
+    expect(c.pendentes).toBe(1);
+    expect(c.itens).toEqual([]);
+  });
+});

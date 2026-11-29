@@ -37,6 +37,7 @@ import { chavesDeInstalacao, importarSheets, parseCandidatas, parseUcs, textoPar
 import { norm } from "@/modules/rateio/normalize";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER, type ModeloLp } from "@/modules/rateio/otimizador";
 import { RoboOrange } from "@/components/admin/robo-orange";
+import { CarteiraAcompanhamento } from "./carteira";
 import { RateioSobDemanda } from "./sob-demanda";
 import { montarResumo, parecerPadrao } from "@/modules/rateio/parecer";
 import { PARAMETROS_PADRAO, type Alerta, type Candidata, type OtimizacaoResultado, type Parametros, type ResultadoProjeto, type ResultadoUsina, type Usina } from "@/modules/rateio/types";
@@ -830,6 +831,7 @@ export function RateioWorkspace() {
       <input ref={inputRef} type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.pdf,.png,.jpg,.jpeg,.webp" multiple hidden onChange={(e) => e.target.files && importar(e.target.files)} />
 
       <RateioSobDemanda onAbrir={(files) => files.length && importarDoRobo(files)} />
+      <CarteiraAcompanhamento />
       <details className="rounded-2xl border border-border bg-card p-4 text-sm">
         <summary className="cursor-pointer text-muted">Conexão com o Orange (testar login, coleta em lote, diagnóstico)</summary>
         <div className="mt-4">

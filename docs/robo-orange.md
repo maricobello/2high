@@ -18,6 +18,15 @@ O objetivo é fazer os rateios de GD da Replace (usinas da TIM e de outros clien
 4. O resultado também abre na ferramenta abaixo (gráficos e tabela completa). **Baixar planilha do rateio** entrega a planilha modelo preenchida.
 5. Cada rateio fica guardado no banco (`orange/rateios.json` e a planilha em `orange/coletas/AAAA-MM/`), com a previsão usada no acompanhamento do próximo.
 
+## Acompanhamento da carteira
+
+Fica logo abaixo, em **Rateio GD › Quanto os rateios bateram**. Lista as usinas que já tiveram rateio feito aqui e, ao clicar em **Atualizar**, lê no Orange (só consulta):
+
+- o bloco **Energia** dos últimos 12 meses, para comparar a compensação prevista no último rateio com a compensada nos meses fechados depois da base dele (aderência);
+- o último **Relatório Gerencial aprovado** (até 3 meses para trás), com a economia em R$.
+
+Os totais somam a carteira: aderência ponderada, economia do último relatório e ganho previsto em R$. O resultado fica em `orange/acompanhamento.json`. Se o tempo da rodada acabar, o resto fica na fila e o próximo **Atualizar** continua. Não há execução agendada; ela só será criada com autorização.
+
 ## Coleta em lote (opcional)
 
 Fica em **Rateio GD › Conexão com o Orange**. Não há mais agenda mensal: o rateio é feito sob demanda.

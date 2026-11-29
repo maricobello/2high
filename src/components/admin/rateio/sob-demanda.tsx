@@ -25,7 +25,7 @@ type Resumo = {
 };
 type Mudanca = { apelido: string; instalacao: string; acao: string; pctAtual: number; pctProposto: number; saldoKwh: number; compensavelKwh: number };
 type Arquivo = { nome: string; base64: string; tipo: string };
-type Economia = { competencia: string; aprovado: boolean; modelo: "tim" | "padrao"; consumoKwh: number; compensadoKwh: number; custoCativoRs: number; faturaRecebidaRs: number; custoGdRs: number; economiaRs: number };
+type Economia = { competencia: string; aprovado: boolean; modelo: "tim" | "padrao"; consumoKwh: number; compensadoKwh: number; custoCativoRs: number; faturaRecebidaRs: number; custoGdRs: number; economiaRs: number; colunas?: { nome: string; campo: string; total: number }[] };
 type Acompanhamento = { base: string; em: string; previstoMesKwh: number; semMudancaMesKwh: number | null; meses: { comp: string; kwh: number }[]; realizadoMesKwh: number | null; aderenciaPct: number | null };
 type Resposta = {
   ok?: boolean;
@@ -131,6 +131,16 @@ function EconomiaCard({ e }: { e: Economia | null }) {
             )}
             <Linha rotulo="Energia compensada" valor={`${kwh(e.compensadoKwh)} de ${kwh(e.consumoKwh)}`} />
           </dl>
+          {!!e.colunas?.length && (
+            <details className="mt-3 text-xs">
+              <summary className="cursor-pointer text-muted">Totais das colunas do relatório (para conferir com a linha TOTAL do Orange)</summary>
+              <dl className="mt-2">
+                {e.colunas.map((col) => (
+                  <Linha key={col.campo} rotulo={col.nome} valor={col.total.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} />
+                ))}
+              </dl>
+            </details>
+          )}
         </>
       ) : (
         <p className="mt-3 text-sm text-muted">O relatório da base não tem valores em R$ para esta usina.</p>
