@@ -296,3 +296,16 @@ describe("rateio a partir do último Relatório Gerencial aprovado", () => {
     expect(r.resumo.acoes.manter + r.resumo.acoes.aumentar + r.resumo.acoes.reduzir + r.resumo.acoes.retirar).toBe(2);
   }, 60000);
 });
+
+describe("histórico de rateios", () => {
+  it("guarda planilha e resumo e lista do mais novo para o mais velho", async () => {
+    guardado.clear();
+    const { guardarRateio, listarRateios } = await import("@/modules/orange/historico-rateios");
+    const resumo = { ganhoKwhAno: 1000, ucs: 10, status: "Optimal", cargaContratoPct: 95, acoes: { retirar: 2 } } as never;
+    const a = await guardarRateio(1, "UFV A", "2026-09", resumo, Buffer.from("x"));
+    const b = await guardarRateio(2, "UFV B", "2026-10", resumo, Buffer.from("y"));
+    expect(a?.chave).toMatch(/^orange\/coletas\/2026-09\/rateio_UFV_A_\d{14}\.xlsx$/);
+    expect((await listarRateios()).map((r) => r.usina)).toEqual(["UFV B", "UFV A"]);
+    expect(guardado.get(b!.chave)?.toString()).toBe("y");
+  });
+});

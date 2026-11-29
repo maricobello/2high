@@ -2,6 +2,7 @@ import { z } from "zod";
 import { errorResponse, json } from "@/lib/api";
 import { requireAdmin } from "@/modules/auth/admin";
 import { clienteLogado, ErroOrange } from "@/modules/orange/cliente";
+import { guardarRateio, listarRateios } from "@/modules/orange/historico-rateios";
 import { rateioSobDemanda } from "@/modules/orange/sob-demanda";
 
 export const runtime = "nodejs";
@@ -15,9 +16,23 @@ export async function POST(req: Request) {
   try {
     await requireAdmin();
     const { usinaId, competencia } = corpo.parse(await req.json());
-    return json(await rateioSobDemanda(await clienteLogado(), usinaId, competencia));
+    const r = await rateioSobDemanda(await clienteLogado(), usinaId, competencia);
+    if (!r.ok) return json(r);
+    const planilha = r.arquivos.find((a) => a.tipo === "rateio");
+    const guardado = planilha ? await guardarRateio(usinaId, r.usina, r.competencia, r.resumo, Buffer.from(planilha.base64, "base64")) : null;
+    return json({ ...r, guardado: Boolean(guardado) });
   } catch (err) {
     if (err instanceof ErroOrange) return json({ ok: false, erro: err.message });
+    return errorResponse(err);
+  }
+}
+
+/** Últimos rateios guardados (para baixar de novo). */
+export async function GET() {
+  try {
+    await requireAdmin();
+    return json({ ok: true, rateios: await listarRateios() });
+  } catch (err) {
     return errorResponse(err);
   }
 }

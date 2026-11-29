@@ -502,6 +502,17 @@ export function RateioWorkspace() {
     setEstado((e) => ({ ...e, usinas: e.usinas.map((u) => (u.id === id ? fn(u) : u)) }));
   }
 
+  /** Importação vinda do robô do Orange: sem perguntar, usa a usina de mesmo nome (ou cria) e os dados do cabeçalho. */
+  const doRobo = useRef(false);
+  async function importarDoRobo(files: File[]) {
+    doRobo.current = true;
+    try {
+      await importar(files);
+    } finally {
+      doRobo.current = false;
+    }
+  }
+
   async function importar(files: FileList | File[]) {
     const todos = [...files];
     // PDF (fatura da usina) e imagem (recorte do Orange) vão para a usina aberta
@@ -550,6 +561,23 @@ export function RateioWorkspace() {
         imp = importarSheets(sheets);
       }
       // UCs de usina: pergunta para qual usina vão (o nome dentro da planilha pode não ser o da usina certa)
+      if (imp.usinas.some((u) => u.ucs.length) && doRobo.current) {
+        const destino: Record<string, string> = {};
+        const usarDados: Record<string, boolean> = {};
+        for (const u of imp.usinas) {
+          const mesmo = estadoRef.current.usinas.find((x) => norm(x.nome) === norm(u.nome));
+          destino[u.id] = mesmo?.id ?? "nova";
+          usarDados[u.id] = true;
+        }
+        const { estado: novo, abrir } = mesclar(estadoRef.current, imp, null, { destino, usarDados });
+        estadoRef.current = novo;
+        setEstado(novo);
+        if (abrir) setAba(abrir);
+        const msgs = [`Rateio do Orange aberto: ${imp.usinas.filter((u) => u.ucs.length).map((u) => `${u.nome} (${u.ucs.length} UCs)`).join(", ")}.`];
+        setAvisos(msgs);
+        msgs.forEach((a) => registrar(a, "ok"));
+        return;
+      }
       if (imp.usinas.some((u) => u.ucs.length)) {
         setPendente({ imp, arquivos: lista.map((f) => f.name), alvo: alvoImport.current ?? (estadoRef.current.usinas.some((u) => u.id === aba) ? aba : null) });
         return;
@@ -801,7 +829,7 @@ export function RateioWorkspace() {
     >
       <input ref={inputRef} type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.pdf,.png,.jpg,.jpeg,.webp" multiple hidden onChange={(e) => e.target.files && importar(e.target.files)} />
 
-      <RateioSobDemanda onAbrir={(files) => files.length && importar(files)} />
+      <RateioSobDemanda onAbrir={(files) => files.length && importarDoRobo(files)} />
       <details className="rounded-2xl border border-border bg-card p-4 text-sm">
         <summary className="cursor-pointer text-muted">Conexão com o Orange (testar login, coleta em lote, diagnóstico)</summary>
         <div className="mt-4">

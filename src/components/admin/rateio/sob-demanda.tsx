@@ -20,7 +20,8 @@ type Resumo = {
   planilha: { contratadaMesKwh: number; injecaoMesKwh: number; consumidaMesKwh: number; compensavelMesKwh: number; saldoKwh: number; agregarMesKwh: number; maximoCompensavel: number | null };
 };
 type Arquivo = { nome: string; base64: string; tipo: string };
-type Resposta = { ok?: boolean; erro?: string; usina?: string; competencia?: string; resumo?: Resumo; avisos?: string[]; arquivos?: Arquivo[] };
+type Resposta = { ok?: boolean; erro?: string; usina?: string; competencia?: string; resumo?: Resumo; avisos?: string[]; arquivos?: Arquivo[]; guardado?: boolean };
+type Guardado = { usinaId: number; usina: string; competencia: string; em: string; chave: string; ganhoKwhAno: number; ucs: number; status: string; retirar: number };
 
 const kwh = (n: number) => `${Math.round(n).toLocaleString("pt-BR")} kWh`;
 
@@ -48,6 +49,16 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
   const [competencia, setCompetencia] = useState("");
   const [rodando, setRodando] = useState(false);
   const [res, setRes] = useState<Resposta | null>(null);
+  const [historico, setHistorico] = useState<Guardado[]>([]);
+
+  const carregarHistorico = () =>
+    fetch("/api/admin/orange/rateio")
+      .then((r) => r.json())
+      .then((j: { rateios?: Guardado[] }) => setHistorico(j.rateios ?? []))
+      .catch(() => {});
+  useEffect(() => {
+    carregarHistorico();
+  }, []);
 
   useEffect(() => {
     fetch("/api/admin/orange/usinas")
@@ -68,7 +79,13 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
     setRes(null);
     try {
       const r = await fetch("/api/admin/orange/rateio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(competencia ? { usinaId, competencia } : { usinaId }) });
-      setRes((await r.json()) as Resposta);
+      const j = (await r.json()) as Resposta;
+      setRes(j);
+      if (j.ok) {
+        // abre na ferramenta: planilha modelo (UCs, contrato, geração, injeção) + Relatório Gerencial (consumo)
+        onAbrir((j.arquivos ?? []).filter((a) => a.tipo !== "ucs").map(arquivo));
+        carregarHistorico();
+      }
     } catch {
       setRes({ ok: false, erro: "Não foi possível falar com o servidor." });
     } finally {
@@ -159,8 +176,12 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
           <p className="text-sm">
             <span className="font-medium">Linha de corte: </span>
             {r.acoes.retirar} UC(s) saem, {r.acoes.reduzir} reduzem, {r.acoes.aumentar} aumentam e {r.acoes.manter} ficam iguais
-            {r.corte.retiradasAPartirDe != null ? `; saem as UCs com saldo de ${r.corte.retiradasAPartirDe.toLocaleString("pt-BR")} meses de consumo ou mais` : ""}
-            {r.corte.mantidasAte != null ? ` (as que ficam têm até ${r.corte.mantidasAte.toLocaleString("pt-BR")} meses)` : ""}.
+            {r.acoes.retirar > 0 && r.corte.retiradasAPartirDe != null && r.corte.retiradasAPartirDe > 0
+              ? `; saem as UCs com saldo de ${r.corte.retiradasAPartirDe.toLocaleString("pt-BR")} meses de consumo ou mais`
+              : r.acoes.retirar > 0
+                ? "; as que saem são carga acima do contrato e do que a usina gera"
+                : ""}
+            {r.corte.mantidasAte != null && r.corte.mantidasAte > 0 ? ` (as que ficam têm até ${r.corte.mantidasAte.toLocaleString("pt-BR")} meses de saldo)` : ""}.
           </p>
           {!!res.avisos?.length && (
             <ul className="space-y-1 text-xs text-muted">
@@ -175,11 +196,29 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
                 <Download className="size-4" /> Baixar rateio (planilha modelo)
               </Button>
             )}
-            <Button variant="secondary" onClick={() => onAbrir((res.arquivos ?? []).filter((a) => a.tipo !== "rateio").map(arquivo))}>
-              Abrir na ferramenta para ajustar
+            <Button variant="secondary" onClick={() => onAbrir((res.arquivos ?? []).filter((a) => a.tipo !== "ucs").map(arquivo))}>
+              Abrir de novo na ferramenta
             </Button>
           </div>
         </div>
+      )}
+      {historico.length > 0 && (
+        <details className="mt-5 text-sm">
+          <summary className="cursor-pointer text-xs text-muted">Rateios anteriores ({historico.length})</summary>
+          <ul className="mt-2 space-y-1 text-xs">
+            {historico.slice(0, 20).map((h) => (
+              <li key={h.chave} className="flex flex-wrap items-center gap-x-3">
+                <a className="text-primary-text underline" href={`/api/admin/orange/arquivo?chave=${encodeURIComponent(h.chave)}`}>
+                  {h.usina}
+                </a>
+                <span className="text-muted">
+                  base {h.competencia.slice(5)}/{h.competencia.slice(0, 4)} · {h.ucs} UCs · {h.ganhoKwhAno >= 0 ? "+" : ""}
+                  {kwh(h.ganhoKwhAno)}/ano · {h.retirar} saem · {new Date(h.em).toLocaleString("pt-BR")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );
