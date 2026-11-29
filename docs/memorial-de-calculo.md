@@ -43,7 +43,7 @@ Tudo vem do Orange System, com o login configurado no servidor (variáveis `ORAN
 Regras de leitura:
 
 - **Base do rateio:** a competência mais recente, até 6 meses para trás a partir do mês anterior, que tenha Relatório Gerencial **aprovado**. Dentro dela, vale a versão aprovada mais recente. Sem versão aprovada, usa a versão atual e avisa.
-- **UCs:** as da usina escolhida, na competência da base.
+- **UCs:** as da usina escolhida, na competência da base. Para conferir UCs compartilhadas, o robô também lê (só consulta) a lista do rateio das outras usinas da mesma distribuidora e a injeção das que têm UC em comum (até 8).
 - **Números:** formato brasileiro ("1.234,56"; "3.239.006" sem vírgula vale milhar). Quando o campo numérico vem zerado e a versão formatada (`_F`) traz valor, vale o valor diferente de zero.
 - O robô nunca chama ações de gravação (abrir cadeado, criar ou aprovar versão, recalcular, importar, salvar, agendar, excluir). Há teste automático que confere isso.
 
@@ -171,6 +171,7 @@ A tabela "Mudanças por UC" mostra até 60 UCs: primeiro as que saem, depois as 
 |---|---|
 | Ganho em 12 meses (kWh) | compensado com o rateio proposto − compensado com o atual, cenário médio |
 | Cenário conservador | o mesmo ganho, com consumo = o maior entre compensável e compensado médio de cada UC |
+| Descontando outras usinas | o mesmo ganho, com consumo = compensável − crédito que a UC já recebe de outras usinas (percentual × injeção média de cada uma) |
 | Ganho em R$ | ganho em kWh × mediana do R$/kWh das UCs |
 | Saldo parado no fim | Σ saldo das UCs no fim dos 12 meses, proposto e atual |
 | Carga sobre o contrato | consumo médio ÷ contratada/mês |
@@ -212,6 +213,7 @@ Todo resultado traz o quadro "Confiabilidade dos dados", com estas verificaçõe
 |---|---|---|
 | Saldo zero em todas as UCs | 10 UCs ou mais, todas com saldo 0 | Se houver saldo real, as UCs com saldo deveriam receber menos |
 | Relatório com saldo, lista sem | Relatório Gerencial tem saldo e a lista do rateio não | O saldo não chegou ao cálculo |
+| UCs em outras usinas | a mesma instalação aparece, com percentual, no rateio de outra usina da mesma distribuidora | Parte do consumo da UC já é coberta por outra usina; o ganho é recalculado descontando esse crédito |
 | Compensado muito acima da injeção | Σ compensado médio > 1,2 × injeção | As UCs usam saldo ou recebem crédito de outra usina; o consumo pode não estar todo disponível para esta usina |
 | Compensado acima do compensável | UCs com compensado > 105% do compensável | O consumo usado na conta pode estar subestimado |
 | Poucos meses de injeção | menos de 6 meses com fatura lida | A média pode não representar o ano |
@@ -258,7 +260,7 @@ Resultado:
 
 ## 16. Pendências de confirmação
 
-1. **Consumo e saldo das UCs:** confirmar no Orange se o saldo das UCs de Pajeú I é mesmo 0 e se as UCs recebem crédito de outras usinas. Se receberem, o compensável precisa ser dividido entre as usinas antes do rateio.
+1. **Consumo e saldo das UCs:** confirmar no Orange se o saldo das UCs de Pajeú I é mesmo 0. O robô já confere sozinho se as UCs estão no rateio de outras usinas da mesma distribuidora visíveis no login e mostra o ganho descontando esse crédito; usinas fora do login não entram nessa conferência.
 2. **Fórmula de economia TIM:** confirmar se a Replace usa custo cativo − fatura recebida − custos da GD, ou a coluna Despesa Total GD.
 3. **Valor do kWh:** se houver a tarifa de energia por subgrupo, informar para o ganho em R$ deixar de ser aproximado.
 4. **Sazonalidade:** com 12 meses de injeção lidos, a projeção pode usar o perfil mensal em vez da média.

@@ -81,7 +81,13 @@ export interface ResumoRateioAuto {
    * UCs consomem mais do que a média compensável indica, o rateio atual desperdiça menos).
    * null quando os dois dão o mesmo resultado.
    */
-  sensibilidade: { ganhoConservadorKwh: number; ganhoConservadorRs: number | null; ucsComCompensadoMaior: number } | null;
+  sensibilidade: {
+    ganhoConservadorKwh: number;
+    ganhoConservadorRs: number | null;
+    ucsComCompensadoMaior: number;
+    /** Ganho descontando do consumo de cada UC o crédito que ela já recebe de outras usinas. */
+    descontandoOutras?: { ganhoKwh: number; ganhoRs: number | null; ucs: number; kwhMes: number; usinas: string[] };
+  } | null;
   /** Verificações dos dados de entrada: o que pode deixar o resultado errado. */
   qualidade: AvisoQualidade[];
   avisos: string[];
@@ -128,15 +134,18 @@ export function qualidadeDados(u: Usina, r: ResultadoUsina): AvisoQualidade[] {
   return out;
 }
 
+/** Ganho em 12 meses (proposto − atual) com outro consumo por UC, mantidos os percentuais. */
+export function ganhoComConsumo(u: Usina, r: ResultadoUsina, p: Parametros, consumo: (l: ResultadoUsina["linhas"][number]) => number): number {
+  const atual = simular(r.linhas.map((l) => ({ pct: l.origem === "atual" ? l.pctAtual : 0, saldo: l.saldoKwh, comp: Math.max(0, consumo(l)) })), u, p).compensadoTotal;
+  const proposto = simular(r.linhas.map((l) => ({ pct: l.pctProposto, saldo: l.saldoKwh, comp: Math.max(0, consumo(l)) })), u, p).compensadoTotal;
+  return Math.round(proposto - atual);
+}
+
 /** Ganho se o consumo de cada UC for o maior entre compensável e compensado médio. */
 function sensibilidadeGanho(u: Usina, r: ResultadoUsina, p: Parametros, tarifa: number | null): ResumoRateioAuto["sensibilidade"] {
-  const linhas = r.linhas;
-  const comp = (l: (typeof linhas)[number]) => Math.max(0, l.compensavelKwh, l.compensadoKwh ?? 0);
-  const ucsComCompensadoMaior = linhas.filter((l) => (l.compensadoKwh ?? 0) > Math.max(0, l.compensavelKwh) + 1e-6).length;
+  const ucsComCompensadoMaior = r.linhas.filter((l) => (l.compensadoKwh ?? 0) > Math.max(0, l.compensavelKwh) + 1e-6).length;
   if (!ucsComCompensadoMaior) return null;
-  const atual = simular(linhas.map((l) => ({ pct: l.origem === "atual" ? l.pctAtual : 0, saldo: l.saldoKwh, comp: comp(l) })), u, p).compensadoTotal;
-  const proposto = simular(linhas.map((l) => ({ pct: l.pctProposto, saldo: l.saldoKwh, comp: comp(l) })), u, p).compensadoTotal;
-  const ganho = Math.round(proposto - atual);
+  const ganho = ganhoComConsumo(u, r, p, (l) => Math.max(l.compensavelKwh, l.compensadoKwh ?? 0));
   return { ganhoConservadorKwh: ganho, ganhoConservadorRs: tarifa != null ? Math.round(ganho * tarifa) : null, ucsComCompensadoMaior };
 }
 

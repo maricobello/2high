@@ -408,3 +408,55 @@ describe("acompanhamento da carteira", () => {
     expect(c.itens).toEqual([]);
   });
 });
+
+describe("UCs compartilhadas com outras usinas", () => {
+  const USINAS2 = { data: [{ Id_Usina: 10, Tx_NomeUsina: "UFV A", DistribuidoraNome: "CELPE" }, { Id_Usina: 30, Tx_NomeUsina: "UFV B", DistribuidoraNome: "CELPE" }, { Id_Usina: 40, Tx_NomeUsina: "UFV C", DistribuidoraNome: "COELBA" }] };
+  const linhaUc = (usina: number, inst: string, pct: number, comp: number) => ({ id_Usina: usina, Id_Empresa: Number(inst.slice(-3)), Nr_Numero_Instalacao: inst, Tx_Apelido: `UC-${inst}`, Tx_SubGrupo: "B3", Nr_Percentual: pct, Nr_Saldo_Kwh: 0, Nr_MediaConsumoCompensavel_Kwh: comp, Nr_MediaEnergiaCompensada_Kwh: comp, Nr_RsKwh: 0.8 });
+  const cliente = (outrasUcs: object[], pedidos: string[]) => {
+    const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { headers: { "content-type": "application/json" } });
+    return {
+      texto: async () => ({ url: "/GestaoUsinaGD/Index", status: 200, html: `<div data-main-form-filter data-url="/GestaoUsinaGD/Filtrar"></div>` }),
+      pedir: async (c: string, init: RequestInit = {}) => {
+        pedidos.push(`${init.method ?? "GET"} ${c.split("?")[0]} ${init.body ?? ""}`);
+        if (c.startsWith("/cadastrousinagd")) return resp(USINAS2);
+        if (c.startsWith("/unidaderateiogd")) {
+          const ids = JSON.parse(String(init.body)).usinaIds as number[];
+          // só as usinas da mesma distribuidora são consultadas
+          expect(ids.includes(40)).toBe(false);
+          return resp({ data: ids.includes(10) ? [linhaUc(10, "7.001.234", 60, 3000), linhaUc(10, "7005678", 40, 2000)] : outrasUcs });
+        }
+        if (c.startsWith("/gestaousinagd/resumo")) return resp({ data: { Nr_Status: 2 } });
+        if (c.startsWith("/GestaoUsinaGD/GetClientesUsina")) return resp({ data: [{ Id: 7, Titulo: "TIM" }] });
+        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: Object.fromEntries(["01", "02", "03"].map((m) => [`${m}/2026`, { Injetada: 5000, Estimada: 6000 }])) } });
+        return resp(LISTA);
+      },
+    } as unknown as ClienteOrange;
+  };
+
+  it("acha a UC que também recebe da outra usina e desconta esse crédito no ganho", async () => {
+    const { rateioSobDemanda } = await import("@/modules/orange/sob-demanda");
+    const pedidos: string[] = [];
+    // a mesma instalação (escrita de outro jeito) está a 50% na UFV B, que injeta 5.000 kWh/mês
+    const r = await rateioSobDemanda(cliente([linhaUc(30, "7001234", 50, 3000)], pedidos), 10, "2026-10");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const comum = r.resumo.qualidade.find((q) => q.titulo === "1 UC(s) também estão no rateio de outras usinas");
+    expect(comum?.nivel).toBe("atencao");
+    expect(comum?.detalhe).toMatch(/UFV B: cerca de 2\.500 kWh\/mês/);
+    // o relatório do teste tem saldo e a lista não: também aparece
+    expect(r.resumo.qualidade.some((q) => q.titulo === "O Relatório Gerencial tem saldo, a lista do rateio não")).toBe(true);
+    expect(r.resumo.sensibilidade?.descontandoOutras).toMatchObject({ ucs: 1, kwhMes: 2500, usinas: ["UFV B"] });
+    expect(typeof r.resumo.sensibilidade?.descontandoOutras?.ganhoKwh).toBe("number");
+    expect(pedidos.some((p) => /abrircadeado|aprovarversao|criarversao|Recalcular|Importar|Salvar|Insert|Delete/i.test(p))).toBe(false);
+  }, 60000);
+
+  it("sem UC em comum: registra que conferiu as outras usinas", async () => {
+    const { rateioSobDemanda } = await import("@/modules/orange/sob-demanda");
+    const r = await rateioSobDemanda(cliente([linhaUc(30, "9999999", 50, 3000)], []), 10, "2026-10");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.resumo.sensibilidade?.descontandoOutras).toBeUndefined();
+    const info = r.resumo.qualidade.find((q) => q.titulo === "Nenhuma UC desta usina está no rateio de outra usina");
+    expect(info?.detalhe).toMatch(/nas 1 outras usinas da CELPE/);
+  }, 60000);
+});

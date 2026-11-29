@@ -5,6 +5,7 @@ import "server-only";
  * Não grava nada no banco.
  */
 import {
+  ganhoComConsumo,
   mudancasDoRateio,
   rateioAutomatico,
   usinaDasPlanilhas,
@@ -16,9 +17,13 @@ import { montarResumo, parecerPadrao, type ResumoParecer } from "@/modules/ratei
 import { lerXlsx } from "@/modules/rateio/xlsx";
 import type { ClienteOrange } from "./cliente";
 import type { RateioGuardado } from "./historico-rateios";
+import { emParalelo } from "./coleta";
 import {
   compensadaDoPainel,
+  type FiltroGestao,
   type GerencialUsina,
+  type UcRateio,
+  type UsinaGd,
   filtroGestao,
   gerencialDaUsina,
   listarUsinas,
@@ -181,6 +186,60 @@ export async function parecerNoPrazo(resumo: ResumoParecer, prazoMs: number): Pr
   }
 }
 
+const digitos = (s: string) => s.replace(/\D/g, "");
+
+export interface CreditoOutras {
+  /** Outras usinas da mesma distribuidora conferidas. */
+  verificadas: number;
+  usinas: { id: number; nome: string; injecaoMesKwh: number | null; ucsEmComum: number }[];
+  /** Crédito por mês (kWh) que cada UC (instalação só com dígitos) recebe das outras usinas. */
+  porInstalacao: Map<string, number>;
+  ucsEmComum: number;
+  kwhMes: number;
+  semInjecao: number;
+}
+
+/**
+ * UCs da usina que também aparecem, com percentual, no rateio de outras usinas da mesma
+ * distribuidora, e o crédito que recebem de lá (percentual × injeção média de cada usina).
+ */
+export async function creditoDeOutrasUsinas(c: ClienteOrange, u: UsinaGd, todas: UsinaGd[], ucs: UcRateio[], competencia: string, inicio12: string, filtroP: Promise<FiltroGestao>): Promise<CreditoOutras | null> {
+  const mesmas = todas.filter((x) => x.id !== u.id && x.distribuidora && x.distribuidora === u.distribuidora).slice(0, 80);
+  if (!mesmas.length) return null;
+  const minhas = new Set(ucs.map((x) => digitos(x.instalacao)));
+  const emComum = (await ucsDoRateio(c, mesmas, competencia)).filter((x) => x.usinaId !== u.id && x.pct > 0 && minhas.has(digitos(x.instalacao)));
+  const base: CreditoOutras = { verificadas: mesmas.length, usinas: [], porInstalacao: new Map(), ucsEmComum: 0, kwhMes: 0, semInjecao: 0 };
+  if (!emComum.length) return base;
+  const porUsina = new Map<number, UcRateio[]>();
+  for (const x of emComum) porUsina.set(x.usinaId, [...(porUsina.get(x.usinaId) ?? []), x]);
+  // as que mais compartilham primeiro; no máximo 8 painéis (tempo da função)
+  const ids = [...porUsina.keys()].sort((a, b) => porUsina.get(b)!.length - porUsina.get(a)!.length).slice(0, 8);
+  const filtro = await filtroP;
+  const injecao = new Map<number, number | null>();
+  await emParalelo(ids, 4, Date.now() + 15_000, async (id) => {
+    const outra = todas.find((x) => x.id === id);
+    try {
+      const per = outra ? periodoDoPainel(await painelDaUsina(c, outra, inicio12, competencia, filtro)) : null;
+      injecao.set(id, per && per.meses > 0 ? per.injetada / per.meses : null);
+    } catch {
+      injecao.set(id, null);
+    }
+  });
+  const ucsComuns = new Set<string>();
+  for (const x of emComum) {
+    const e = injecao.get(x.usinaId);
+    ucsComuns.add(digitos(x.instalacao));
+    if (e == null) continue;
+    const k = digitos(x.instalacao);
+    base.porInstalacao.set(k, (base.porInstalacao.get(k) ?? 0) + (x.pct / 100) * e);
+  }
+  base.usinas = [...porUsina.entries()].map(([id, l]) => ({ id, nome: todas.find((x) => x.id === id)?.nome ?? String(id), injecaoMesKwh: injecao.get(id) ?? null, ucsEmComum: l.length }));
+  base.ucsEmComum = ucsComuns.size;
+  base.kwhMes = [...base.porInstalacao.values()].reduce((a, b) => a + b, 0);
+  base.semInjecao = base.usinas.filter((x) => x.injecaoMesKwh == null).length;
+  return base;
+}
+
 export async function rateioSobDemanda(
   c: ClienteOrange,
   usinaId: number,
@@ -188,7 +247,8 @@ export async function rateioSobDemanda(
   anteriores: RateioGuardado[] = [],
 ): Promise<RespostaRateio> {
   const t0 = Date.now();
-  const u = (await listarUsinas(c)).find((x) => x.id === usinaId);
+  const todasUsinas = await listarUsinas(c);
+  const u = todasUsinas.find((x) => x.id === usinaId);
   if (!u)
     return json({
       ok: false,
@@ -227,7 +287,9 @@ export async function rateioSobDemanda(
   const [ano, mes] = competencia.split("-").map(Number);
   const ini = new Date(Date.UTC(ano, mes - 12, 1));
   const inicio12 = `${ini.getUTCFullYear()}-${String(ini.getUTCMonth() + 1).padStart(2, "0")}`;
-  const [ger, painel] = await Promise.all([
+  const filtroP = filtroGestao(c);
+  filtroP.catch(() => {});
+  const [ger, painel, outras] = await Promise.all([
     (aprovado?.status === "ok"
       ? Promise.resolve(aprovado)
       : gerencialDaUsina(c, u, competencia)
@@ -237,7 +299,7 @@ export async function rateioSobDemanda(
       );
       return null;
     }),
-    filtroGestao(c)
+    filtroP
       .then((f) => painelDaUsina(c, u, inicio12, competencia, f))
       .catch((e) => {
         avisos.push(
@@ -245,6 +307,8 @@ export async function rateioSobDemanda(
         );
         return undefined;
       }),
+    // UCs desta usina que também estão no rateio de outras usinas da mesma distribuidora (só consulta)
+    creditoDeOutrasUsinas(c, u, todasUsinas, ucs, competencia, inicio12, filtroP).catch(() => null),
   ]);
   if (ger?.status === "nao_processado")
     avisos.push(
@@ -286,6 +350,26 @@ export async function rateioSobDemanda(
 
   const { resumo, planilha, resultado, params } = await rateioAutomatico(usina);
   // parecer: só totais e apelidos vão para a IA; se demorar ou falhar, vale o texto padrão
+  if (outras?.ucsEmComum) {
+    const desc = ganhoComConsumo(usina, resultado, params, (l) => l.compensavelKwh - (outras.porInstalacao.get(digitos(l.instalacao)) ?? 0));
+    const tarifa = resumo.tarifaMediaKwh;
+    resumo.sensibilidade = {
+      ganhoConservadorKwh: resumo.sensibilidade?.ganhoConservadorKwh ?? resumo.ganhoKwhAno,
+      ganhoConservadorRs: resumo.sensibilidade?.ganhoConservadorRs ?? resumo.ganhoRsAno,
+      ucsComCompensadoMaior: resumo.sensibilidade?.ucsComCompensadoMaior ?? 0,
+      descontandoOutras: { ganhoKwh: desc, ganhoRs: tarifa != null ? Math.round(desc * tarifa) : null, ucs: outras.ucsEmComum, kwhMes: Math.round(outras.kwhMes), usinas: outras.usinas.map((x) => x.nome) },
+    };
+    resumo.qualidade.unshift({
+      nivel: "atencao",
+      titulo: `${outras.ucsEmComum} UC(s) também estão no rateio de outras usinas`,
+      detalhe: `Elas recebem crédito também de ${outras.usinas.map((x) => x.nome).join(", ")}: cerca de ${Math.round(outras.kwhMes).toLocaleString("pt-BR")} kWh/mês (percentual × injeção média de cada usina${outras.semInjecao ? `; ${outras.semInjecao} usina(s) sem injeção lida ficaram de fora` : ""}). Descontando esse crédito do consumo delas, o ganho em 12 meses seria ${desc >= 0 ? "+" : ""}${desc.toLocaleString("pt-BR")} kWh.`,
+    });
+  } else if (outras && outras.verificadas > 0)
+    resumo.qualidade.push({
+      nivel: "info",
+      titulo: "Nenhuma UC desta usina está no rateio de outra usina",
+      detalhe: `Conferido nas ${outras.verificadas} outras usinas da ${u.distribuidora} visíveis no seu login do Orange, na mesma competência.`,
+    });
   // o relatório traz saldo nas UCs mas a lista do rateio veio zerada: o saldo não chegou ao cálculo
   if (ger?.status === "ok" && ger.totais.saldoKwh > 0 && !usina.ucs.some((x) => x.saldoKwh > 0))
     resumo.qualidade.unshift({

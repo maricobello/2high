@@ -16,7 +16,12 @@ type Resumo = {
   ganhoRsAno?: number | null;
   tarifaMediaKwh?: number | null;
   compensadoMesPropostoKwh?: number;
-  sensibilidade?: { ganhoConservadorKwh: number; ganhoConservadorRs: number | null; ucsComCompensadoMaior: number } | null;
+  sensibilidade?: {
+    ganhoConservadorKwh: number;
+    ganhoConservadorRs: number | null;
+    ucsComCompensadoMaior: number;
+    descontandoOutras?: { ganhoKwh: number; ganhoRs: number | null; ucs: number; kwhMes: number; usinas: string[] };
+  } | null;
   qualidade?: { nivel: "atencao" | "info"; titulo: string; detalhe: string }[];
   cargaContratoPct: number | null;
   saldoFinalAtualKwh: number;
@@ -194,6 +199,14 @@ function Confiabilidade({ r }: { r: Resumo }) {
           <span className="font-medium">Ganho em 12 meses: entre {`${r.sensibilidade.ganhoConservadorKwh >= 0 ? "+" : ""}${kwh(r.sensibilidade.ganhoConservadorKwh)}`}</span>
           {r.sensibilidade.ganhoConservadorRs != null && ` (≈ ${rs(r.sensibilidade.ganhoConservadorRs)})`} <span className="font-medium">e {`${r.ganhoKwhAno >= 0 ? "+" : ""}${kwh(r.ganhoKwhAno)}`}</span>
           {r.ganhoRsAno != null && ` (≈ ${rs(r.ganhoRsAno)})`}. O menor vale se o consumo real das UCs for o compensado médio do Orange; o maior, se for o consumo compensável.
+        </p>
+      )}
+      {r.sensibilidade?.descontandoOutras && (
+        <p className="mt-2 text-sm">
+          <span className="font-medium">
+            Descontando o crédito que {r.sensibilidade.descontandoOutras.ucs} UC(s) já recebem de outras usinas: {`${r.sensibilidade.descontandoOutras.ganhoKwh >= 0 ? "+" : ""}${kwh(r.sensibilidade.descontandoOutras.ganhoKwh)}`}
+          </span>
+          {r.sensibilidade.descontandoOutras.ganhoRs != null && ` (≈ ${rs(r.sensibilidade.descontandoOutras.ganhoRs)})`}.
         </p>
       )}
       {q.length > 0 && (
