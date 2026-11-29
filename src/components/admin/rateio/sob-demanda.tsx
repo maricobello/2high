@@ -16,6 +16,8 @@ type Resumo = {
   ganhoRsAno?: number | null;
   tarifaMediaKwh?: number | null;
   compensadoMesPropostoKwh?: number;
+  sensibilidade?: { ganhoConservadorKwh: number; ganhoConservadorRs: number | null; ucsComCompensadoMaior: number } | null;
+  qualidade?: { nivel: "atencao" | "info"; titulo: string; detalhe: string }[];
   cargaContratoPct: number | null;
   saldoFinalAtualKwh: number;
   saldoFinalPropostoKwh: number;
@@ -174,6 +176,43 @@ function AcompanhamentoCard({ a }: { a: Acompanhamento | null }) {
   );
 }
 
+/** O que pode deixar o resultado errado: faixa do ganho e verificações dos dados do Orange. */
+function Confiabilidade({ r }: { r: Resumo }) {
+  const q = r.qualidade ?? [];
+  if (!q.length && !r.sensibilidade) return null;
+  const atencao = q.filter((x) => x.nivel === "atencao").length;
+  return (
+    <div className={cn("rounded-2xl border p-5", atencao ? "border-analysis/40 bg-analysis-soft" : "border-border bg-background/40")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Rotulo>Confiabilidade dos dados</Rotulo>
+        <a href="/admin/rateio/memorial" className="text-xs text-primary-text underline">
+          Memorial de cálculo
+        </a>
+      </div>
+      {r.sensibilidade && (
+        <p className="mt-3 text-sm">
+          <span className="font-medium">Ganho em 12 meses: entre {`${r.sensibilidade.ganhoConservadorKwh >= 0 ? "+" : ""}${kwh(r.sensibilidade.ganhoConservadorKwh)}`}</span>
+          {r.sensibilidade.ganhoConservadorRs != null && ` (≈ ${rs(r.sensibilidade.ganhoConservadorRs)})`} <span className="font-medium">e {`${r.ganhoKwhAno >= 0 ? "+" : ""}${kwh(r.ganhoKwhAno)}`}</span>
+          {r.ganhoRsAno != null && ` (≈ ${rs(r.ganhoRsAno)})`}. O menor vale se o consumo real das UCs for o compensado médio do Orange; o maior, se for o consumo compensável.
+        </p>
+      )}
+      {q.length > 0 && (
+        <ul className="mt-3 space-y-2 text-sm">
+          {q.map((x) => (
+            <li key={x.titulo} className="flex gap-2">
+              <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", x.nivel === "atencao" ? "bg-analysis" : "bg-muted")} aria-hidden />
+              <span>
+                <span className="font-medium">{x.titulo}.</span> <span className="text-muted">{x.detalhe}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {atencao > 0 && <p className="mt-3 text-xs text-muted">Confira esses pontos no Orange antes de aplicar o rateio.</p>}
+    </div>
+  );
+}
+
 function Rotulo({ children }: { children: React.ReactNode }) {
   return (
     <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-primary-text">
@@ -283,7 +322,12 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
 
   return (
     <section className="rounded-[28px] border border-primary/30 bg-card p-5 sm:p-6" aria-busy={rodando}>
-      <Rotulo>Rateio ótimo · Orange</Rotulo>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Rotulo>Rateio ótimo · Orange</Rotulo>
+        <a href="/admin/rateio/memorial" className="text-xs text-primary-text underline">
+          Memorial de cálculo e premissas
+        </a>
+      </div>
       <h2 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">Novo rateio de uma usina</h2>
       <p className="mt-1 max-w-3xl text-sm text-muted">Escolha a usina. O robô busca no Orange o último relatório aprovado, as UCs com saldo, a geração e o contrato, e calcula o rateio ótimo.</p>
 
@@ -373,7 +417,7 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
             <span className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted">{r.ucs} UCs</span>
             <span className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs", r.status === "Optimal" ? "border-opportunity/40 text-opportunity" : "border-border text-muted")}>
               {r.status === "Optimal" && <Check className="size-3" aria-hidden />}
-              {r.metodo === "otimizado" ? (r.status === "Optimal" ? "Solução ótima" : r.status) : "Regra proporcional"}
+              {r.metodo === "otimizado" ? (r.status === "Optimal" ? "Ótima para estes dados" : r.status) : "Regra proporcional"}
             </span>
           </div>
 
@@ -383,6 +427,11 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
                   {r.ganhoRsAno != null && r.tarifaMediaKwh != null && (
                     <p>
                       <span className="font-medium text-foreground">≈ {rs(r.ganhoRsAno)}</span> a {r.tarifaMediaKwh.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} R$/kWh médio das UCs
+                    </p>
+                  )}
+                  {r.sensibilidade && (
+                    <p>
+                      Cenário conservador: <span className="font-medium text-foreground">{`${r.sensibilidade.ganhoConservadorKwh >= 0 ? "+" : ""}${kwh(r.sensibilidade.ganhoConservadorKwh)}`}</span>
                     </p>
                   )}
                   <p>
@@ -401,6 +450,8 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
             />
             <Kpi titulo="Injeção média" valor={`${kwh(r.planilha.injecaoMesKwh)}/mês`} detalhe={r.planilha.contratadaMesKwh ? `Contrato: ${kwh(r.planilha.contratadaMesKwh)}/mês` : undefined} />
           </div>
+
+          <Confiabilidade r={r} />
 
           <div>
             <Rotulo>Decisão do rateio</Rotulo>

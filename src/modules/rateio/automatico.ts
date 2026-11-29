@@ -6,7 +6,7 @@
  */
 import highsLoader from "highs";
 import { cargaContrato } from "./contrato";
-import { analisarProjeto, injecaoMensal } from "./engine";
+import { analisarProjeto, injecaoMensal, simular } from "./engine";
 import { importarSheets } from "./grid";
 import { sugerirMaximoPlanilha } from "./otimo-cobertura";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER } from "./otimizador";
@@ -75,7 +75,69 @@ export interface ResumoRateioAuto {
     /** UCs em que o M8 atua (saldo × 30% > compensável). */
     ucsAfetadasM8: number;
   };
+  /**
+   * Sensibilidade do ganho ao consumo usado na conta. Base: consumo = "Consumo Compensável" do
+   * Orange. Conservador: consumo = o maior entre compensável e "Consumo Compensado" médio (se as
+   * UCs consomem mais do que a média compensável indica, o rateio atual desperdiça menos).
+   * null quando os dois dão o mesmo resultado.
+   */
+  sensibilidade: { ganhoConservadorKwh: number; ganhoConservadorRs: number | null; ucsComCompensadoMaior: number } | null;
+  /** Verificações dos dados de entrada: o que pode deixar o resultado errado. */
+  qualidade: AvisoQualidade[];
   avisos: string[];
+}
+
+export interface AvisoQualidade {
+  nivel: "atencao" | "info";
+  titulo: string;
+  detalhe: string;
+}
+
+const fmtN = (n: number) => Math.round(n).toLocaleString("pt-BR");
+
+/** Verificações dos dados de entrada que afetam a confiança no resultado. */
+export function qualidadeDados(u: Usina, r: ResultadoUsina): AvisoQualidade[] {
+  const out: AvisoQualidade[] = [];
+  const atuais = r.linhas.filter((l) => l.origem === "atual");
+  const E = injecaoMensal(u);
+  const n = atuais.length;
+  if (n >= 10 && atuais.every((l) => !(l.saldoKwh > 0)))
+    out.push({
+      nivel: "atencao",
+      titulo: `Saldo zero em todas as ${n} UCs`,
+      detalhe: "A lista do Orange veio sem saldo de créditos. A conta supõe que nenhuma UC tem crédito acumulado; se houver, as UCs com saldo deveriam receber menos e o ganho muda. Confira o saldo de algumas UCs no Orange.",
+    });
+  const compensado = atuais.reduce((a, l) => a + Math.max(0, l.compensadoKwh ?? 0), 0);
+  if (E > 0 && compensado > 1.2 * E)
+    out.push({
+      nivel: "atencao",
+      titulo: `Compensado médio das UCs é ${(compensado / E).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} vezes a injeção da usina`,
+      detalhe: `As UCs compensam em média ${fmtN(compensado)} kWh/mês e a usina injeta ${fmtN(E)} kWh/mês. A diferença vem de saldo acumulado ou de crédito de outras usinas: nesse caso, o consumo compensável não está todo disponível para esta usina e o ganho calculado pode estar superestimado.`,
+    });
+  const acima = atuais.filter((l) => l.compensavelKwh > 0 && (l.compensadoKwh ?? 0) > 1.05 * l.compensavelKwh).length;
+  if (acima)
+    out.push({
+      nivel: acima >= Math.max(5, 0.1 * n) ? "atencao" : "info",
+      titulo: `${acima} UC(s) compensam mais do que o consumo compensável médio`,
+      detalhe: "Para essas UCs, a média de \"Consumo Compensável\" do Orange fica abaixo do que elas de fato compensam. O cenário conservador do ganho usa o maior dos dois.",
+    });
+  if (u.meses > 0 && u.meses < 6)
+    out.push({ nivel: "info", titulo: `Injeção média com ${u.meses} mês(es)`, detalhe: "Só esses meses têm a fatura da usina lida no Orange. A injeção usada na projeção é a média deles, sem sazonalidade: se forem meses de sol forte, a injeção real do ano é menor." });
+  const semTarifa = atuais.filter((l) => !(l.tarifaKwh && l.tarifaKwh > 0)).length;
+  if (semTarifa) out.push({ nivel: "info", titulo: `${semTarifa} UC(s) sem R$/kWh no Orange`, detalhe: "O valor em R$ usa a mediana do R$/kWh das demais UCs." });
+  return out;
+}
+
+/** Ganho se o consumo de cada UC for o maior entre compensável e compensado médio. */
+function sensibilidadeGanho(u: Usina, r: ResultadoUsina, p: Parametros, tarifa: number | null): ResumoRateioAuto["sensibilidade"] {
+  const linhas = r.linhas;
+  const comp = (l: (typeof linhas)[number]) => Math.max(0, l.compensavelKwh, l.compensadoKwh ?? 0);
+  const ucsComCompensadoMaior = linhas.filter((l) => (l.compensadoKwh ?? 0) > Math.max(0, l.compensavelKwh) + 1e-6).length;
+  if (!ucsComCompensadoMaior) return null;
+  const atual = simular(linhas.map((l) => ({ pct: l.origem === "atual" ? l.pctAtual : 0, saldo: l.saldoKwh, comp: comp(l) })), u, p).compensadoTotal;
+  const proposto = simular(linhas.map((l) => ({ pct: l.pctProposto, saldo: l.saldoKwh, comp: comp(l) })), u, p).compensadoTotal;
+  const ganho = Math.round(proposto - atual);
+  return { ganhoConservadorKwh: ganho, ganhoConservadorRs: tarifa != null ? Math.round(ganho * tarifa) : null, ucsComCompensadoMaior };
 }
 
 export interface MudancaUc {
@@ -191,6 +253,8 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
       compensadoPlanilhaKwh: sug ? Math.round(sug.melhor.compensadoMedio) : null,
       ucsAfetadasM8: sug?.ucsAfetadas ?? 0,
     },
+    sensibilidade: sensibilidadeGanho(u, resultado, p, tarifaMedia),
+    qualidade: qualidadeDados(u, resultado),
     avisos: avisos.slice(0, 5),
   };
   return { resultado, resumo, planilha, params: p };

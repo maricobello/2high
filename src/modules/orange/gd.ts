@@ -90,7 +90,15 @@ const campo = (o: Obj, ...nomes: string[]): unknown => {
   for (const n of nomes) if (o[n] != null && o[n] !== "") return o[n];
   return undefined;
 };
-const num = (o: Obj, ...nomes: string[]) => numeroOrange(campo(o, ...nomes));
+// primeiro valor diferente de zero entre os nomes: o Orange às vezes manda o campo numérico
+// zerado e o valor certo só na versão formatada (_F)
+const num = (o: Obj, ...nomes: string[]) => {
+  for (const n of nomes) {
+    const v = numeroOrange(o[n]);
+    if (v !== 0) return v;
+  }
+  return 0;
+};
 const txt = (o: Obj, ...nomes: string[]) => String(campo(o, ...nomes) ?? "").trim();
 
 /** MM/AAAA a partir de AAAA-MM. */

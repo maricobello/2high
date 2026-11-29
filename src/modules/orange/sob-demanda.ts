@@ -286,7 +286,16 @@ export async function rateioSobDemanda(
 
   const { resumo, planilha, resultado, params } = await rateioAutomatico(usina);
   // parecer: só totais e apelidos vão para a IA; se demorar ou falhar, vale o texto padrão
+  // o relatório traz saldo nas UCs mas a lista do rateio veio zerada: o saldo não chegou ao cálculo
+  if (ger?.status === "ok" && ger.totais.saldoKwh > 0 && !usina.ucs.some((x) => x.saldoKwh > 0))
+    resumo.qualidade.unshift({
+      nivel: "atencao",
+      titulo: "O Relatório Gerencial tem saldo, a lista do rateio não",
+      detalhe: `As UCs somam ${Math.round(ger.totais.saldoKwh).toLocaleString("pt-BR")} kWh na coluna de saldo do relatório de ${competencia.slice(5)}/${competencia.slice(0, 4)}, mas a lista do rateio veio com saldo 0. O cálculo usou saldo 0; confira no Orange antes de aplicar.`,
+    });
   const resumoParecer = montarResumo(usina, resultado, params);
+  // os pontos de atenção dos dados entram no parecer (antes dos alertas do motor)
+  resumoParecer.alertas = [...resumo.qualidade.filter((q) => q.nivel === "atencao").map((q) => q.titulo.slice(0, 200)), ...resumoParecer.alertas].slice(0, 12);
   // a IA só usa o tempo que sobrar do limite da função (busca no Orange + otimizador vêm antes)
   const parecer = await parecerNoPrazo(resumoParecer, Math.min(12_000, ORCAMENTO_MS - (Date.now() - t0)));
   const mudancas = mudancasDoRateio(resultado);
