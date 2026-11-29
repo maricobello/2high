@@ -5,10 +5,14 @@ import "server-only";
  * Não grava nada no banco.
  */
 import {
+  mudancasDoRateio,
   rateioAutomatico,
   usinaDasPlanilhas,
+  type MudancaUc,
   type ResumoRateioAuto,
 } from "@/modules/rateio/automatico";
+import { redigirParecerRateio } from "@/modules/llm/tasks/rateio";
+import { montarResumo, parecerPadrao } from "@/modules/rateio/parecer";
 import { lerXlsx } from "@/modules/rateio/xlsx";
 import type { ClienteOrange } from "./cliente";
 import {
@@ -30,6 +34,10 @@ export type RespostaRateio =
       usina: string;
       competencia: string;
       resumo: ResumoRateioAuto;
+      /** Parecer técnico (IA com guarda de números; texto padrão se a IA falhar). */
+      parecer: { texto: string; fonte: "llm" | "template" };
+      /** UCs que mudam, das maiores mudanças para as menores (todas as que saem entram). */
+      mudancas: MudancaUc[];
       avisos: string[];
       arquivos: {
         nome: string;
@@ -148,13 +156,22 @@ export async function rateioSobDemanda(
       `Injeção média calculada com ${per.meses} mês(es) que têm fatura da usina lida no Orange (${per.inicio.slice(5)}/${per.inicio.slice(0, 4)} a ${per.fim.slice(5)}/${per.fim.slice(0, 4)}).`,
     );
 
-  const { resumo, planilha } = await rateioAutomatico(usina);
+  const { resumo, planilha, resultado, params } = await rateioAutomatico(usina);
+  // parecer: só totais e apelidos vão para a IA; se demorar ou falhar, vale o texto padrão
+  const resumoParecer = montarResumo(usina, resultado, params);
+  const parecer = await Promise.race([
+    redigirParecerRateio(resumoParecer).then((p) => ({ texto: p.texto, fonte: p.fonte === "llm" ? ("llm" as const) : ("template" as const) })),
+    new Promise<{ texto: string; fonte: "template" }>((ok) => setTimeout(() => ok({ texto: parecerPadrao(resumoParecer), fonte: "template" }), 15_000)),
+  ]);
+  const mudancas = mudancasDoRateio(resultado);
   const base = nomeArq(u.nome);
   return json({
     ok: true,
     usina: u.nome,
     competencia,
     resumo,
+    parecer,
+    mudancas,
     avisos: [...avisos, ...resumo.avisos],
     arquivos: [
       {

@@ -202,7 +202,9 @@ describe("rateio automático na coleta", () => {
     // dados reais (Pajeú I): injeção só em 4 dos 12 meses; totais da tela em MWh
     const per = periodoDoPainel({ EnergiaInjetadaTotal: 1835.344, "Resumo.01/2026.Injetada": 461889, "Resumo.01/2026.Estimada": 358419, "Resumo.02/2026.Injetada": 0, "Resumo.02/2026.Estimada": 323733, "Resumo.06/2026.Injetada": 355738, "Resumo.06/2026.Estimada": 346857, "Resumo.08/2026.Injetada": 480283, "Resumo.08/2026.Estimada": 358419, "Resumo.09/2026.Injetada": 537434, "Resumo.09/2026.Estimada": 346857, "Resumo.PERÍODO.Estimada": 4273178, "serie:Geração realizada": 5352742 });
     expect(per).toMatchObject({ inicio: "2026-01", fim: "2026-09", meses: 4, injetada: 1835344, contratada: 1410552 });
-    expect(per!.gerada).toBe(Math.round((5352742 * 1410552) / 4273178));
+    // proporcional à Estimada (1.766.910) ficaria abaixo da injeção: a injeção é o piso
+    expect(Math.round((5352742 * 1410552) / 4273178)).toBeLessThan(per!.injetada);
+    expect(per!.gerada).toBe(per!.injetada);
     expect(periodoDoPainel({ Nome: 1 })).toBeNull();
   });
 
@@ -253,6 +255,14 @@ describe("rateio sob demanda", () => {
     expect(r.resumo).toMatchObject({ ucs: 2, status: "Optimal" });
     expect(r.arquivos.map((a) => a.tipo)).toEqual(["rateio", "ucs", "relatorio"]);
     expect(r.avisos.join(" ")).toMatch(/3 mês/);
+    // sem IA configurada no teste: vale o parecer padrão, com os números do cálculo
+    expect(r.parecer.fonte).toBe("template");
+    expect(r.parecer.texto.length).toBeGreaterThan(50);
+    // mudanças: só UCs que mudam, as que saem primeiro, sem dados além do necessário
+    expect(r.mudancas.every((m) => m.acao !== "manter")).toBe(true);
+    const ordem = r.mudancas.map((m) => (m.acao === "retirar" ? 0 : 1));
+    expect(ordem).toEqual([...ordem].sort());
+    for (const m of r.mudancas) expect(Object.keys(m).sort()).toEqual(["acao", "apelido", "compensavelKwh", "instalacao", "pctAtual", "pctProposto", "saldoKwh"]);
     expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(1);
     const outra = await rateioSobDemanda(cliente, 999, "2026-10");
     expect(outra).toEqual({ ok: false, erro: "Usina não encontrada no Orange para este usuário." });

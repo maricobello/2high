@@ -449,6 +449,8 @@ export function periodoDoPainel(painel: Record<string, number | string> | undefi
   // geração só vem somada no período: proporcional à estimada dos meses considerados
   const geradaPeriodo = numeroOrange(painel["serie:Geração realizada"]);
   const estimadaPeriodo = numeroOrange(painel["Resumo.PERÍODO.Estimada"]) || numeroOrange(painel["serie:Geração estimada"]);
-  const gerada = geradaPeriodo > 0 && estimadaPeriodo > 0 ? (geradaPeriodo * contratada) / estimadaPeriodo : injetada;
+  // geração do período proporcional à Estimada dos meses usados; a usina não injeta mais do que gera,
+  // então a injeção é o piso (a proporção subestima quando os meses com fatura lida são os de sol forte)
+  const gerada = Math.max(geradaPeriodo > 0 && estimadaPeriodo > 0 ? (geradaPeriodo * contratada) / estimadaPeriodo : 0, injetada);
   return { inicio: meses[0].comp, fim: meses[meses.length - 1].comp, meses: meses.length, injetada, gerada: Math.round(gerada), contratada, fonteContratada: "estimada" };
 }

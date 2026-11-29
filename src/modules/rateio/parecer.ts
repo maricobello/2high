@@ -23,6 +23,8 @@ export const resumoParecerSchema = z.object({
   ucs_propostas: z.number(),
   ucs_incluidas: z.number(),
   ucs_retiradas: z.number(),
+  /** Das retiradas, quantas não têm consumo compensável (o crédito delas viraria saldo parado). */
+  ucs_retiradas_sem_consumo: z.number().optional(),
   compensavel_agregado_kwh: z.number(),
   maiores_mudancas: z.array(z.object({ apelido: z.string().max(40), pct_atual: z.number(), pct_proposto: z.number(), acao: z.string().max(12) })).max(10),
   alertas: z.array(z.string().max(200)).max(12),
@@ -56,6 +58,7 @@ export function montarResumo(u: Usina, r: ResultadoUsina, p: Parametros): Resumo
     ucs_propostas: r.indicadores.ucsPropostas,
     ucs_incluidas: r.indicadores.incluidas,
     ucs_retiradas: r.indicadores.retiradas,
+    ucs_retiradas_sem_consumo: r.linhas.filter((l) => l.acao === "retirar" && l.compensavelKwh <= 0).length,
     compensavel_agregado_kwh: r0(r.indicadores.compensavelAgregado),
     maiores_mudancas: mudancas,
     alertas: r.alertas.slice(0, 12).map((a) => a.titulo.slice(0, 200)),
@@ -79,7 +82,9 @@ export function parecerPadrao(s: ResumoParecer): string {
   );
   const mov: string[] = [];
   if (s.ucs_incluidas) mov.push(`inclusão de ${s.ucs_incluidas} UCs (${n(s.compensavel_agregado_kwh)} kWh/mês de compensável)`);
-  if (s.ucs_retiradas) mov.push(`retirada de ${s.ucs_retiradas} UCs com saldo suficiente`);
+  const semConsumo = Math.min(s.ucs_retiradas_sem_consumo ?? 0, s.ucs_retiradas);
+  if (semConsumo) mov.push(`retirada de ${semConsumo} UCs sem consumo compensável, cujo crédito viraria saldo parado`);
+  if (s.ucs_retiradas - semConsumo > 0) mov.push(`retirada de ${s.ucs_retiradas - semConsumo} UCs com saldo suficiente`);
   if (mov.length) partes.push(`A proposta prevê ${mov.join(" e ")}, passando de ${s.ucs_atuais} para ${s.ucs_propostas} UCs.`);
   if (s.alertas.length) partes.push(`Pontos de atenção: ${s.alertas.slice(0, 4).join("; ")}.`);
   partes.push("Valores estimados a partir das médias informadas, sujeitos à validação na fatura após a aplicação pela distribuidora.");

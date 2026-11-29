@@ -45,7 +45,7 @@ export interface ResumoRateioAuto {
    * Linha de corte pelo saldo: meses de consumo que o saldo de créditos da UC cobre. UCs retiradas
    * têm saldo de pelo menos `retiradasAPartirDe` meses; as que ficam, no máximo `mantidasAte` meses.
    */
-  corte: { retiradasAPartirDe: number | null; mantidasAte: number | null };
+  corte: { retiradasAPartirDe: number | null; mantidasAte: number | null; retiradasSemConsumo: number };
   /** Metodologia da planilha modelo. */
   planilha: {
     /** D6: contratada por mês (Estimada do Orange ÷ meses). */
@@ -68,6 +68,26 @@ export interface ResumoRateioAuto {
     ucsAfetadasM8: number;
   };
   avisos: string[];
+}
+
+export interface MudancaUc {
+  apelido: string;
+  instalacao: string;
+  acao: string;
+  pctAtual: number;
+  pctProposto: number;
+  saldoKwh: number;
+  compensavelKwh: number;
+}
+
+/** UCs que mudam no rateio proposto: as que saem primeiro, depois as maiores mudanças de %. */
+export function mudancasDoRateio(r: ResultadoUsina, limite = 60): MudancaUc[] {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return r.linhas
+    .filter((l) => l.acao !== "manter")
+    .sort((a, b) => Number(b.acao === "retirar") - Number(a.acao === "retirar") || Math.abs(b.pctProposto - b.pctAtual) - Math.abs(a.pctProposto - a.pctAtual))
+    .slice(0, limite)
+    .map((l) => ({ apelido: l.apelido, instalacao: l.instalacao, acao: l.acao, pctAtual: r2(l.pctAtual), pctProposto: r2(l.pctProposto), saldoKwh: Math.round(l.saldoKwh), compensavelKwh: Math.round(l.compensavelKwh) }));
 }
 
 let highs: ReturnType<typeof highsLoader> | null = null;
@@ -99,7 +119,7 @@ export function usinaDasPlanilhas(sheets: Sheet[], d: DadosUsinaAuto): Usina | n
 }
 
 /** Roda o rateio otimizado de uma usina, como a tela faz, e gera a planilha modelo. */
-export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {}): Promise<{ resultado: ResultadoUsina; resumo: ResumoRateioAuto; planilha: Buffer }> {
+export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {}): Promise<{ resultado: ResultadoUsina; resumo: ResumoRateioAuto; planilha: Buffer; params: Parametros }> {
   const p: Parametros = { ...PARAMETROS_PADRAO, incluirNovasUcs: false, ...params };
   const avisos: string[] = [];
   if (injecaoMensal(u) <= 0) throw new Error("sem energia injetada da usina no período");
@@ -139,7 +159,11 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
     saldoFinalAtualKwh: Math.round(resultado.atual.saldoFinal),
     saldoFinalPropostoKwh: Math.round(resultado.proposto.saldoFinal),
     acoes,
-    corte: { retiradasAPartirDe: retiradas.length ? r1(Math.min(...retiradas)) : null, mantidasAte: mantidas.length ? r1(Math.max(...mantidas)) : null },
+    corte: {
+      retiradasAPartirDe: retiradas.length ? r1(Math.min(...retiradas)) : null,
+      mantidasAte: mantidas.length ? r1(Math.max(...mantidas)) : null,
+      retiradasSemConsumo: resultado.linhas.filter((l) => l.acao === "retirar" && l.compensavelKwh <= 0).length,
+    },
     planilha: {
       contratadaMesKwh: Math.round(carga.contratadaMes),
       injecaoMesKwh: Math.round(injecaoMensal(u)),
@@ -153,5 +177,5 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
     },
     avisos: avisos.slice(0, 5),
   };
-  return { resultado, resumo, planilha };
+  return { resultado, resumo, planilha, params: p };
 }
