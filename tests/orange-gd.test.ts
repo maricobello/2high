@@ -52,6 +52,11 @@ describe("dados de GD do Orange", () => {
     expect(numeroOrange("R$ 2.000,00")).toBe(2000);
     expect(numeroOrange(12.5)).toBe(12.5);
     expect(numeroOrange("-")).toBe(0);
+    // sem vírgula: grupos de 3 depois do ponto são milhares; "0.880" segue decimal
+    expect(numeroOrange("3.239.006")).toBe(3239006);
+    expect(numeroOrange("400.000")).toBe(400000);
+    expect(numeroOrange("0.880")).toBeCloseTo(0.88);
+    expect(numeroOrange("12.5")).toBe(12.5);
   });
 
   it("lê usinas sem repetir e UCs do rateio com valores formatados", () => {
@@ -245,11 +250,12 @@ describe("rateio sob demanda", () => {
         }
         if (c.startsWith("/gestaousinagd/resumo")) return resp({ data: { Nr_Status: 2 } });
         if (c.startsWith("/GestaoUsinaGD/GetClientesUsina")) return resp({ data: [{ Id: 7, Titulo: "TIM" }] });
-        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: Object.fromEntries(["01", "02", "03"].map((m) => [`${m}/2026`, { Injetada: 5000, Estimada: 6000 }])) } });
+        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: Object.fromEntries(["01", "02", "03"].map((m) => [`${m}/2026`, { Injetada: 5000, Estimada: 6000, Compensada: 4800 }])) } });
         return resp(LISTA);
       },
     } as unknown as ClienteOrange;
-    const r = await rateioSobDemanda(cliente, 10, "2026-10");
+    const anterior = { usinaId: 10, usina: "UFV IBITITA", competencia: "2025-12", em: "2026-01-05T10:00:00.000Z", chave: "x", ganhoKwhAno: 1000, ucs: 2, status: "Optimal", cargaContratoPct: 80, retirar: 0, compensadoMesPropostoKwh: 5000, compensadoMesAtualKwh: 4500 };
+    const r = await rateioSobDemanda(cliente, 10, "2026-10", [anterior]);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.resumo).toMatchObject({ ucs: 2, status: "Optimal" });
@@ -263,10 +269,42 @@ describe("rateio sob demanda", () => {
     const ordem = r.mudancas.map((m) => (m.acao === "retirar" ? 0 : 1));
     expect(ordem).toEqual([...ordem].sort());
     for (const m of r.mudancas) expect(Object.keys(m).sort()).toEqual(["acao", "apelido", "compensavelKwh", "instalacao", "pctAtual", "pctProposto", "saldoKwh"]);
+    // quanto economizou: totais do relatório da base (modelo padrão: economia UC a UC do Orange)
+    expect(r.economia).toMatchObject({ competencia: "2026-10", modelo: "padrao", economiaRs: 650, custoCativoRs: 4500, faturaRecebidaRs: 500, compensadoKwh: 5000 });
+    // quanto o rateio anterior bateu: 4.800 compensados por mês × 5.000 previstos
+    expect(r.acompanhamento).toMatchObject({ base: "2025-12", previstoMesKwh: 5000, semMudancaMesKwh: 4500, realizadoMesKwh: 4800, aderenciaPct: 96 });
+    expect(r.acompanhamento?.meses.map((m) => m.comp)).toEqual(["2026-01", "2026-02", "2026-03"]);
+    // previsão guardada para o próximo acompanhamento e ganho em R$ pela tarifa das UCs
+    expect(r.resumo.compensadoMesPropostoKwh).toBeGreaterThan(0);
+    expect(r.resumo.tarifaMediaKwh).toBeCloseTo(0.88);
+    expect(r.resumo.ganhoRsAno).toBeCloseTo(r.resumo.ganhoKwhAno * 0.88, -1);
     expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(1);
     const outra = await rateioSobDemanda(cliente, 999, "2026-10");
     expect(outra).toEqual({ ok: false, erro: "Usina não encontrada no Orange para este usuário." });
   }, 60000);
+});
+
+describe("acompanhamento do rateio anterior", () => {
+  it("compara o previsto do último rateio anterior à base com o compensado nos meses seguintes", async () => {
+    const { acompanharAnterior } = await import("@/modules/orange/sob-demanda");
+    const { compensadaDoPainel } = await import("@/modules/orange/gd");
+    const painel = { "Resumo.08/2026.Compensada": "400.000", "Resumo.09/2026.Compensada": 420000, "Resumo.10/2026.Compensada": 0, "Resumo.07/2026.Compensada": 390000, "Resumo.09/2026.Injetada": 1 };
+    expect(compensadaDoPainel(painel)).toEqual([
+      { comp: "2026-07", kwh: 390000 },
+      { comp: "2026-08", kwh: 400000 },
+      { comp: "2026-09", kwh: 420000 },
+    ]);
+    const h = (competencia: string, em: string, previsto?: number) => ({ usinaId: 1, usina: "U", competencia, em, chave: em, ganhoKwhAno: 0, ucs: 1, status: "Optimal", cargaContratoPct: null, retirar: 0, compensadoMesPropostoKwh: previsto });
+    const lista = [h("2026-09", "2026-10-02", 500000), h("2026-07", "2026-08-01", 400000), h("2026-07", "2026-08-03", 410000), h("2026-06", "2026-07-01"), { ...h("2026-05", "2026-06-01", 1), usinaId: 2 }];
+    // base 09/2026: o anterior é o mais novo de 07/2026 (o de 09/2026 é o próprio mês)
+    const a = acompanharAnterior(lista, 1, "2026-09", painel);
+    expect(a).toMatchObject({ base: "2026-07", em: "2026-08-03", previstoMesKwh: 410000, realizadoMesKwh: 410000, aderenciaPct: 100 });
+    expect(a?.meses.map((m) => m.comp)).toEqual(["2026-08", "2026-09"]);
+    // sem mês compensado depois da base: aguardando
+    expect(acompanharAnterior(lista, 1, "2026-10", {})).toMatchObject({ base: "2026-09", realizadoMesKwh: null, aderenciaPct: null });
+    // sem rateio anterior com previsão
+    expect(acompanharAnterior(lista, 1, "2026-06", painel)).toBeNull();
+  });
 });
 
 describe("rateio a partir do último Relatório Gerencial aprovado", () => {

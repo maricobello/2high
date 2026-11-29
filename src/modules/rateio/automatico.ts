@@ -12,6 +12,7 @@ import { sugerirMaximoPlanilha } from "./otimo-cobertura";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER } from "./otimizador";
 import { preencherModelo } from "./planilha-modelo";
 import { PARAMETROS_PADRAO, type Parametros, type ResultadoUsina, type Usina } from "./types";
+import { tarifaPorSubgrupo, valorCompensado } from "./valor";
 import type { Sheet } from "./grid";
 
 export interface DadosUsinaAuto {
@@ -35,6 +36,13 @@ export interface ResumoRateioAuto {
   compensadoAtualKwh: number;
   compensadoPropostoKwh: number;
   ganhoKwhAno: number;
+  /** Compensação média por mês prevista com o rateio proposto e com o atual (para o acompanhamento). */
+  compensadoMesPropostoKwh: number;
+  compensadoMesAtualKwh: number;
+  /** Ganho em R$ em 12 meses: kWh a mais × R$/kWh típico das UCs (coluna R$/kWh do Orange). */
+  ganhoRsAno: number | null;
+  /** R$/kWh típico das UCs (mediana), usado no ganho em R$. */
+  tarifaMediaKwh: number | null;
   /** Energia consumida ÷ contratada (E9 da planilha), %. */
   cargaContratoPct: number | null;
   saldoFinalAtualKwh: number;
@@ -147,6 +155,10 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
   const mantidas = resultado.linhas.filter((l) => l.acao !== "retirar" && l.pctProposto > 0).map(mesesSaldo).filter(Number.isFinite);
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const sug = sugerirMaximoPlanilha(u, resultado, p);
+  const mesesSim = resultado.proposto.meses.length || p.mesesSimulacao || 12;
+  const vAtual = valorCompensado(resultado, "atual", p);
+  const vProposto = valorCompensado(resultado, "proposto", p);
+  const tarifaMedia = tarifaPorSubgrupo(resultado.linhas.map((l) => ({ subgrupo: l.subgrupo, tarifa: l.tarifaKwh }))).geral;
   const resumo: ResumoRateioAuto = {
     usina: u.nome,
     ucs: u.ucs.length,
@@ -155,6 +167,10 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
     compensadoAtualKwh: Math.round(resultado.atual.compensadoTotal),
     compensadoPropostoKwh: Math.round(resultado.proposto.compensadoTotal),
     ganhoKwhAno: Math.round(resultado.proposto.compensadoTotal - resultado.atual.compensadoTotal),
+    compensadoMesPropostoKwh: Math.round(resultado.proposto.compensadoTotal / mesesSim),
+    compensadoMesAtualKwh: Math.round(resultado.atual.compensadoTotal / mesesSim),
+    ganhoRsAno: vAtual != null && vProposto != null ? Math.round(((vProposto - vAtual) * 12) / mesesSim) : null,
+    tarifaMediaKwh: tarifaMedia != null ? Math.round(tarifaMedia * 10000) / 10000 : null,
     cargaContratoPct: carga.cargaSobreContrato != null ? Math.round(carga.cargaSobreContrato * 1000) / 10 : null,
     saldoFinalAtualKwh: Math.round(resultado.atual.saldoFinal),
     saldoFinalPropostoKwh: Math.round(resultado.proposto.saldoFinal),

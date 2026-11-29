@@ -15,7 +15,9 @@ import { redigirParecerRateio } from "@/modules/llm/tasks/rateio";
 import { montarResumo, parecerPadrao } from "@/modules/rateio/parecer";
 import { lerXlsx } from "@/modules/rateio/xlsx";
 import type { ClienteOrange } from "./cliente";
+import type { RateioGuardado } from "./historico-rateios";
 import {
+  compensadaDoPainel,
   filtroGestao,
   gerencialDaUsina,
   listarUsinas,
@@ -38,6 +40,10 @@ export type RespostaRateio =
       parecer: { texto: string; fonte: "llm" | "template" };
       /** UCs que mudam, das maiores mudanças para as menores (todas as que saem entram). */
       mudancas: MudancaUc[];
+      /** "Quanto nós economizou": totais do Relatório Gerencial aprovado da base. */
+      economia: EconomiaBase | null;
+      /** Quanto o rateio anterior desta usina bateu: previsto × compensado no Orange depois da base dele. */
+      acompanhamento: AcompanhamentoRateio | null;
       avisos: string[];
       arquivos: {
         nome: string;
@@ -45,6 +51,54 @@ export type RespostaRateio =
         tipo: "rateio" | "ucs" | "relatorio";
       }[];
     };
+
+export interface EconomiaBase {
+  competencia: string;
+  /** false = não havia versão aprovada: totais da versão atual do relatório. */
+  aprovado: boolean;
+  /** "tim": custo cativo − fatura recebida − custos da GD (modelos 40 a 43); "padrao": economia do Orange UC a UC. */
+  modelo: "tim" | "padrao";
+  consumoKwh: number;
+  compensadoKwh: number;
+  custoCativoRs: number;
+  faturaRecebidaRs: number;
+  custoGdRs: number;
+  economiaRs: number;
+}
+
+export interface AcompanhamentoRateio {
+  /** Base e data do rateio anterior. */
+  base: string;
+  em: string;
+  previstoMesKwh: number;
+  /** Compensação por mês prevista se nada mudasse (rateio atual daquela época). */
+  semMudancaMesKwh: number | null;
+  /** Meses depois da base com energia compensada no Orange (bloco Energia). */
+  meses: { comp: string; kwh: number }[];
+  realizadoMesKwh: number | null;
+  /** Realizado ÷ previsto, %. */
+  aderenciaPct: number | null;
+}
+
+/** Previsto do rateio anterior × compensado no Orange nos meses depois da base dele. */
+export function acompanharAnterior(anteriores: RateioGuardado[], usinaId: number, competencia: string, painel: Record<string, number | string> | undefined): AcompanhamentoRateio | null {
+  const ant = anteriores
+    .filter((h) => h.usinaId === usinaId && h.competencia < competencia && (h.compensadoMesPropostoKwh ?? 0) > 0)
+    .sort((a, b) => b.competencia.localeCompare(a.competencia) || b.em.localeCompare(a.em))[0];
+  if (!ant) return null;
+  const meses = compensadaDoPainel(painel).filter((m) => m.comp > ant.competencia && m.comp <= competencia);
+  const realizado = meses.length ? Math.round(meses.reduce((a, m) => a + m.kwh, 0) / meses.length) : null;
+  const previsto = ant.compensadoMesPropostoKwh ?? 0;
+  return {
+    base: ant.competencia,
+    em: ant.em,
+    previstoMesKwh: previsto,
+    semMudancaMesKwh: ant.compensadoMesAtualKwh ?? null,
+    meses,
+    realizadoMesKwh: realizado,
+    aderenciaPct: realizado != null && previsto > 0 ? Math.round((realizado / previsto) * 1000) / 10 : null,
+  };
+}
 
 const nomeArq = (s: string) =>
   s
@@ -59,6 +113,7 @@ export async function rateioSobDemanda(
   c: ClienteOrange,
   usinaId: number,
   pedida?: string,
+  anteriores: RateioGuardado[] = [],
 ): Promise<RespostaRateio> {
   const u = (await listarUsinas(c)).find((x) => x.id === usinaId);
   if (!u)
@@ -164,6 +219,22 @@ export async function rateioSobDemanda(
     new Promise<{ texto: string; fonte: "template" }>((ok) => setTimeout(() => ok({ texto: parecerPadrao(resumoParecer), fonte: "template" }), 15_000)),
   ]);
   const mudancas = mudancasDoRateio(resultado);
+  const r0 = (n: number) => Math.round(n);
+  const economia: EconomiaBase | null =
+    ger?.status === "ok" && ger.totais.ucs
+      ? {
+          competencia: ger.competencia,
+          aprovado: aprovado?.status === "ok" && Boolean(aprovado.versao),
+          modelo: (ger.regras ?? []).some((x) => x >= 40 && x <= 43) ? "tim" : "padrao",
+          consumoKwh: r0(ger.totais.consumoKwh),
+          compensadoKwh: r0(ger.totais.compensadoKwh),
+          custoCativoRs: r0(ger.totais.custoCativoRs),
+          faturaRecebidaRs: r0(ger.totais.faturaRecebidaRs),
+          custoGdRs: r0(ger.totais.custoGdRs),
+          economiaRs: r0(ger.totais.economiaRs),
+        }
+      : null;
+  const acompanhamento = acompanharAnterior(anteriores, u.id, competencia, painel);
   const base = nomeArq(u.nome);
   return json({
     ok: true,
@@ -172,6 +243,8 @@ export async function rateioSobDemanda(
     resumo,
     parecer,
     mudancas,
+    economia,
+    acompanhamento,
     avisos: [...avisos, ...resumo.avisos],
     arquivos: [
       {

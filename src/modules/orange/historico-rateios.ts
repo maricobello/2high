@@ -17,6 +17,10 @@ export interface RateioGuardado {
   status: string;
   cargaContratoPct: number | null;
   retirar: number;
+  /** Previsão do rateio (kWh/mês compensados) com o proposto e com o atual, e o ganho em R$ em 12 meses. */
+  compensadoMesPropostoKwh?: number;
+  compensadoMesAtualKwh?: number;
+  ganhoRsAno?: number | null;
 }
 
 const INDICE = "orange/rateios.json";
@@ -38,7 +42,7 @@ export async function guardarRateio(usinaId: number, usina: string, competencia:
     const chave = `orange/coletas/${competencia}/rateio_${nomeArq(usina)}_${em.replace(/[^\d]/g, "").slice(0, 14)}.xlsx`;
     const s = storage();
     await s.save(chave, planilha, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    const item: RateioGuardado = { usinaId, usina, competencia, em, chave, ganhoKwhAno: resumo.ganhoKwhAno, ucs: resumo.ucs, status: resumo.status, cargaContratoPct: resumo.cargaContratoPct, retirar: resumo.acoes.retirar };
+    const item: RateioGuardado = { usinaId, usina, competencia, em, chave, ganhoKwhAno: resumo.ganhoKwhAno, ucs: resumo.ucs, status: resumo.status, cargaContratoPct: resumo.cargaContratoPct, retirar: resumo.acoes.retirar, compensadoMesPropostoKwh: resumo.compensadoMesPropostoKwh, compensadoMesAtualKwh: resumo.compensadoMesAtualKwh, ganhoRsAno: resumo.ganhoRsAno };
     const lista = [item, ...(await listarRateios())].slice(0, 100);
     await s.remove(INDICE).catch(() => {});
     await s.save(INDICE, Buffer.from(JSON.stringify(lista), "utf8"), "application/json");

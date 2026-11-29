@@ -80,7 +80,9 @@ export function numeroOrange(v: unknown): number {
   if (typeof v !== "string") return 0;
   const s = v.replace(/R\$|%|kwh/gi, "").replace(/\s/g, "");
   if (!s || s === "-" || s === "--") return 0;
-  const n = /,\d{1,}$/.test(s) || s.includes(",") ? Number(s.replace(/\./g, "").replace(",", ".")) : Number(s);
+  // formato brasileiro: "1.234,56"; sem vírgula, "3.239.006" e "400.000" são milhares ("0.880" segue decimal)
+  const milhar = /^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s);
+  const n = s.includes(",") || milhar ? Number(s.replace(/\./g, "").replace(",", ".")) : Number(s);
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -425,6 +427,18 @@ export interface PeriodoUsina {
   /** Energia estimada do contrato nos meses considerados (usada como contratada). */
   contratada: number;
   fonteContratada: "estimada";
+}
+
+/** Energia compensada de cada mês no bloco Energia (só meses com valor), do mais antigo ao mais novo. */
+export function compensadaDoPainel(painel: Record<string, number | string> | undefined): { comp: string; kwh: number }[] {
+  if (!painel) return [];
+  const meses: { comp: string; kwh: number }[] = [];
+  for (const [k, v] of Object.entries(painel)) {
+    const m = /^Resumo\.(\d{2})\/(\d{4})\.Compensada$/.exec(k);
+    const kwh = m ? numeroOrange(v) : 0;
+    if (m && kwh > 0) meses.push({ comp: `${m[2]}-${m[1]}`, kwh });
+  }
+  return meses.sort((a, b) => a.comp.localeCompare(b.comp));
 }
 
 /**

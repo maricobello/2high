@@ -16,7 +16,9 @@ export async function POST(req: Request) {
   try {
     await requireAdmin();
     const { usinaId, competencia } = corpo.parse(await req.json());
-    const r = await rateioSobDemanda(await clienteLogado(), usinaId, competencia);
+    // rateios anteriores desta usina: o novo resultado mostra quanto o último bateu no Orange
+    const anteriores = (await listarRateios()).filter((h) => h.usinaId === usinaId);
+    const r = await rateioSobDemanda(await clienteLogado(), usinaId, competencia, anteriores);
     if (!r.ok) return json(r);
     const planilha = r.arquivos.find((a) => a.tipo === "rateio");
     const guardado = planilha ? await guardarRateio(usinaId, r.usina, r.competencia, r.resumo, Buffer.from(planilha.base64, "base64")) : null;

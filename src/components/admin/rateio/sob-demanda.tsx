@@ -13,6 +13,9 @@ type Resumo = {
   compensadoAtualKwh: number;
   compensadoPropostoKwh: number;
   ganhoKwhAno: number;
+  ganhoRsAno?: number | null;
+  tarifaMediaKwh?: number | null;
+  compensadoMesPropostoKwh?: number;
   cargaContratoPct: number | null;
   saldoFinalAtualKwh: number;
   saldoFinalPropostoKwh: number;
@@ -22,6 +25,8 @@ type Resumo = {
 };
 type Mudanca = { apelido: string; instalacao: string; acao: string; pctAtual: number; pctProposto: number; saldoKwh: number; compensavelKwh: number };
 type Arquivo = { nome: string; base64: string; tipo: string };
+type Economia = { competencia: string; aprovado: boolean; modelo: "tim" | "padrao"; consumoKwh: number; compensadoKwh: number; custoCativoRs: number; faturaRecebidaRs: number; custoGdRs: number; economiaRs: number };
+type Acompanhamento = { base: string; em: string; previstoMesKwh: number; semMudancaMesKwh: number | null; meses: { comp: string; kwh: number }[]; realizadoMesKwh: number | null; aderenciaPct: number | null };
 type Resposta = {
   ok?: boolean;
   erro?: string;
@@ -30,14 +35,17 @@ type Resposta = {
   resumo?: Resumo;
   parecer?: { texto: string; fonte: "llm" | "template" };
   mudancas?: Mudanca[];
+  economia?: Economia | null;
+  acompanhamento?: Acompanhamento | null;
   avisos?: string[];
   arquivos?: Arquivo[];
   guardado?: boolean;
 };
-type Guardado = { usinaId: number; usina: string; competencia: string; em: string; chave: string; ganhoKwhAno: number; ucs: number; status: string; retirar: number };
+type Guardado = { usinaId: number; usina: string; competencia: string; em: string; chave: string; ganhoKwhAno: number; ganhoRsAno?: number | null; ucs: number; status: string; retirar: number };
 
 const num = (n: number) => Math.round(n).toLocaleString("pt-BR");
 const kwh = (n: number) => `${num(n)} kWh`;
+const rs = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const pct = (n: number) => `${n.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
 const mes = (c?: string) => (c ? `${c.slice(5)}/${c.slice(0, 4)}` : "");
 const semAcento = (s: string) =>
@@ -87,6 +95,75 @@ function motivo(m: Mudanca): string {
   return "";
 }
 
+function Linha({ rotulo, valor, forte }: { rotulo: string; valor: string; forte?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 border-t border-border py-1.5 first:border-t-0">
+      <dt className="text-muted">{rotulo}</dt>
+      <dd className={cn("tabular-nums", forte && "font-semibold text-foreground")}>{valor}</dd>
+    </div>
+  );
+}
+
+/** "Quanto nós economizou": totais do Relatório Gerencial da base. */
+function EconomiaCard({ e }: { e: Economia | null }) {
+  return (
+    <div className="rounded-2xl border border-border bg-background/40 p-5">
+      <Rotulo>Economia no mês da base</Rotulo>
+      {e ? (
+        <>
+          <p className={cn("mt-2 text-3xl font-bold tracking-tight tabular-nums", e.economiaRs > 0 ? "text-opportunity" : e.economiaRs < 0 ? "text-attention" : "")}>{rs(e.economiaRs)}</p>
+          <p className="text-xs text-muted">
+            Relatório Gerencial {e.aprovado ? "aprovado" : "(versão atual)"} de {mes(e.competencia)}
+          </p>
+          <dl className="mt-3 text-sm">
+            {e.modelo === "tim" ? (
+              <>
+                <Linha rotulo="Custo cativo (consumo × tarifa)" valor={rs(e.custoCativoRs)} />
+                <Linha rotulo="− Fatura recebida" valor={rs(e.faturaRecebidaRs)} />
+                <Linha rotulo="− Custos da GD (demanda, arrendamento, O&M, terreno)" valor={rs(e.custoGdRs)} />
+                <Linha rotulo="= Economia" valor={rs(e.economiaRs)} forte />
+              </>
+            ) : (
+              <>
+                <Linha rotulo="Custo sem GD (fatura simulada)" valor={rs(e.custoCativoRs)} />
+                <Linha rotulo="Economia das UCs no Orange" valor={rs(e.economiaRs)} forte />
+              </>
+            )}
+            <Linha rotulo="Energia compensada" valor={`${kwh(e.compensadoKwh)} de ${kwh(e.consumoKwh)}`} />
+          </dl>
+        </>
+      ) : (
+        <p className="mt-3 text-sm text-muted">O relatório da base não tem valores em R$ para esta usina.</p>
+      )}
+    </div>
+  );
+}
+
+/** Quanto o rateio anterior bateu: previsto × compensado no Orange nos meses seguintes. */
+function AcompanhamentoCard({ a }: { a: Acompanhamento | null }) {
+  return (
+    <div className="rounded-2xl border border-border bg-background/40 p-5">
+      <Rotulo>Rateio anterior: previsto × realizado</Rotulo>
+      {!a ? (
+        <p className="mt-3 text-sm text-muted">Primeiro rateio desta usina por aqui. No próximo, este quadro mostra quanto o rateio de hoje compensou de verdade no Orange.</p>
+      ) : (
+        <>
+          <p className={cn("mt-2 text-3xl font-bold tracking-tight tabular-nums", a.aderenciaPct == null ? "text-muted" : a.aderenciaPct >= 95 ? "text-opportunity" : a.aderenciaPct >= 80 ? "text-analysis" : "text-attention")}>{a.aderenciaPct != null ? `${a.aderenciaPct.toLocaleString("pt-BR")}%` : "Aguardando"}</p>
+          <p className="text-xs text-muted">
+            do previsto · rateio com base {mes(a.base)}, feito em {new Date(a.em).toLocaleDateString("pt-BR")}
+          </p>
+          <dl className="mt-3 text-sm">
+            <Linha rotulo="Previsto com o rateio proposto" valor={`${kwh(a.previstoMesKwh)}/mês`} />
+            {a.semMudancaMesKwh != null && <Linha rotulo="Previsto sem mudar o rateio" valor={`${kwh(a.semMudancaMesKwh)}/mês`} />}
+            <Linha rotulo={a.meses.length ? `Compensado no Orange (${a.meses.map((m) => mes(m.comp)).join(", ")})` : "Compensado no Orange"} valor={a.realizadoMesKwh != null ? `${kwh(a.realizadoMesKwh)}/mês` : "sem mês fechado"} forte />
+          </dl>
+          <p className="mt-2 text-[11px] text-muted">Vale se o rateio proposto foi aplicado no Orange. Fonte: bloco Energia da Gestão de Usinas.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Rotulo({ children }: { children: React.ReactNode }) {
   return (
     <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-primary-text">
@@ -96,12 +173,12 @@ function Rotulo({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Kpi({ titulo, valor, detalhe, tom }: { titulo: string; valor: string; detalhe?: string; tom?: "bom" | "alerta" }) {
+function Kpi({ titulo, valor, detalhe, tom }: { titulo: string; valor: string; detalhe?: React.ReactNode; tom?: "bom" | "alerta" }) {
   return (
     <div className="rounded-2xl border border-border bg-background/40 p-4">
       <p className="text-xs text-muted">{titulo}</p>
       <p className={cn("mt-1 text-2xl font-bold tracking-tight tabular-nums", tom === "bom" && "text-opportunity", tom === "alerta" && "text-attention")}>{valor}</p>
-      {detalhe && <p className="mt-1 text-xs text-muted">{detalhe}</p>}
+      {detalhe && <div className="mt-1 space-y-0.5 text-xs text-muted">{detalhe}</div>}
     </div>
   );
 }
@@ -291,7 +368,20 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi titulo="Ganho em 12 meses" valor={`${r.ganhoKwhAno >= 0 ? "+" : ""}${kwh(r.ganhoKwhAno)}`} detalhe={`Compensado: ${kwh(r.compensadoAtualKwh)} → ${kwh(r.compensadoPropostoKwh)}`} tom={r.ganhoKwhAno > 0 ? "bom" : undefined} />
+            <Kpi titulo="Ganho em 12 meses" valor={`${r.ganhoKwhAno >= 0 ? "+" : ""}${kwh(r.ganhoKwhAno)}`} detalhe={
+                <>
+                  {r.ganhoRsAno != null && r.tarifaMediaKwh != null && (
+                    <p>
+                      <span className="font-medium text-foreground">≈ {rs(r.ganhoRsAno)}</span> a {r.tarifaMediaKwh.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} R$/kWh médio das UCs
+                    </p>
+                  )}
+                  <p>
+                    Compensado: {kwh(r.compensadoAtualKwh)} → {kwh(r.compensadoPropostoKwh)}
+                  </p>
+                </>
+              }
+              tom={r.ganhoKwhAno > 0 ? "bom" : undefined}
+            />
             <Kpi titulo="Saldo parado no fim" valor={kwh(r.saldoFinalPropostoKwh)} detalhe={`Com o rateio atual: ${kwh(r.saldoFinalAtualKwh)}`} tom={r.saldoFinalPropostoKwh < r.saldoFinalAtualKwh ? "bom" : undefined} />
             <Kpi
               titulo="Carga sobre o contrato"
@@ -316,6 +406,11 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
               <span className="font-medium text-foreground">Linha de corte: </span>
               {linhaDeCorte(r)}
             </p>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <EconomiaCard e={res.economia ?? null} />
+            <AcompanhamentoCard a={res.acompanhamento ?? null} />
           </div>
 
           {res.parecer && (
@@ -408,7 +503,8 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
                 </a>
                 <span className="text-muted">
                   base {mes(h.competencia)} · {h.ucs} UCs · {h.ganhoKwhAno >= 0 ? "+" : ""}
-                  {kwh(h.ganhoKwhAno)} · {h.retirar} saem · {new Date(h.em).toLocaleString("pt-BR")}
+                  {kwh(h.ganhoKwhAno)}
+                  {h.ganhoRsAno != null ? ` (≈ ${rs(h.ganhoRsAno)})` : ""} · {h.retirar} saem · {new Date(h.em).toLocaleString("pt-BR")}
                 </span>
               </li>
             ))}

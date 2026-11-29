@@ -2,28 +2,29 @@
 
 O objetivo é fazer os rateios de GD da Replace (usinas da TIM e de outros clientes) com dados puxados direto do Orange System, sem exportar planilha à mão.
 
-## Uso no dia a dia (rateio)
+## Uso no dia a dia (rateio sob demanda)
 
-1. Abra **Admin › Rateio GD** e clique em **Buscar no Orange**.
-2. Informe as usinas (ex.: `Ibititá, Alto do Pajeú I`). Pode escrever sem acento e sem "UFV". O limite é de 30 por vez.
-3. Informe a competência (`MM/AAAA`).
-4. O robô entra no Orange na hora e traz, por usina:
-   - a planilha de **UCs do rateio**, que é a mesma da tela Unidade Rateio GD;
-   - a planilha do **Relatório Gerencial**, com o consumo total da competência.
+1. Abra **Admin › Rateio GD**. No quadro **Novo rateio de uma usina**, digite parte do nome (sem acento e sem "UFV") e clique na usina.
+2. O robô entra no Orange na hora e busca só essa usina:
+   - o **último Relatório Gerencial aprovado** (até 6 meses para trás); em **Base: escolher o mês** dá para fixar a competência;
+   - as **UCs do rateio** dessa competência, com saldo, compensável e R$/kWh;
+   - o bloco **Energia** da Gestão de Usinas (12 meses): injetada, estimada (contrato) e compensada.
+3. O otimizador (MILP no HiGHS) calcula o rateio e a tela mostra:
+   - ganho em 12 meses em kWh e em R$ (pelo R$/kWh médio das UCs), saldo parado no fim, carga sobre o contrato (meta 90%) e injeção × contrato;
+   - quantas UCs saem, reduzem, aumentam e ficam iguais, e a linha de corte com o motivo;
+   - **Economia no mês da base**: custo cativo − fatura recebida − custos da GD (modelos TIM 40 a 43) ou a economia UC a UC do Orange (outros modelos);
+   - **Rateio anterior: previsto × realizado**: a compensação prevista no último rateio desta usina contra a compensada no Orange nos meses seguintes à base dele;
+   - parecer técnico (IA com guarda de números; texto padrão se a IA falhar) e a tabela das maiores mudanças.
+4. O resultado também abre na ferramenta abaixo (gráficos e tabela completa). **Baixar planilha do rateio** entrega a planilha modelo preenchida.
+5. Cada rateio fica guardado no banco (`orange/rateios.json` e a planilha em `orange/coletas/AAAA-MM/`), com a previsão usada no acompanhamento do próximo.
 
-   O rateio importa as duas como se fossem arquivos enviados e calcula na hora.
-5. Ajuste o que precisar no rateio e clique em **Baixar planilha** para obter o modelo preenchido.
+## Coleta em lote (opcional)
 
-Essa busca não depende do banco do site.
+Fica em **Rateio GD › Conexão com o Orange**. Não há mais agenda mensal: o rateio é feito sob demanda.
 
-## Coleta automática e economia
-
-Fica em **Admin › Integrações › Robô do Orange**.
-
-- **Agenda:** roda sozinha do dia 6 ao 12 de cada mês (cron `/api/cron/orange`), sempre na competência fechada anterior.
-- **Como trabalha:** cada rodada dura até cerca de 45 s. Ela baixa as UCs em lotes paralelos e lê o Relatório Gerencial em 6 usinas ao mesmo tempo. O que faltar fica para a rodada seguinte; o botão **Continuar** força uma nova rodada.
+- **Como trabalha:** cada rodada dura até cerca de 45 s. Ela baixa as UCs em lotes paralelos e lê o Relatório Gerencial em 6 usinas ao mesmo tempo. O que faltar fica para a rodada seguinte; **Coletar agora** continua sozinho até zerar as pendências.
 - **O que guarda:** os resultados vão para o banco, em `orange/coletas/AAAA-MM/` e no índice `orange/coletas/ultimo.json`.
-- **Economia:** o quadro de economia soma `NrEconomiaUC`, `NrEnergiaCompensada` e `NrEnergiaTotalConsumida` do Relatório Gerencial. São os valores do próprio Orange.
+- **Economia:** o quadro soma a economia do Relatório Gerencial de cada usina (mesma regra do item 3).
 - **Banco:** o banco é o projeto Supabase **aferi**. No plano gratuito ele pausa por inatividade; para reativar, use **Restore project**.
 
 ## Endereços do Orange (somente consulta)
