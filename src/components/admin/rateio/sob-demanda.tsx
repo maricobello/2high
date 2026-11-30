@@ -44,7 +44,7 @@ type Resposta = {
   mudancas?: Mudanca[];
   economia?: Economia | null;
   acompanhamento?: Acompanhamento | null;
-  consumoCompetencias?: { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null }[];
+  consumoCompetencias?: LinhaConsumo[];
   avisos?: string[];
   arquivos?: Arquivo[];
   guardado?: boolean;
@@ -227,26 +227,29 @@ function Confiabilidade({ r }: { r: Resumo }) {
   );
 }
 
+type LinhaConsumo = { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null; fonte?: "unidadeRateio" | "relatorio" | null; kwh?: number | null };
+
 const CAMPOS_UC: Record<string, string> = {
-  Nr_MediaConsumoCompensavel_Kwh: "Σ consumo compensável",
-  Nr_MediaEnergiaCompensada_Kwh: "Σ consumo compensado",
-  Nr_Saldo_Kwh: "Σ saldo",
+  Nr_EnergiaTotalConsumida_Kwh: "energia total consumida",
+  Nr_ConsumoCompensavel_Kwh: "consumo compensável do mês",
+  Nr_Saldo_Kwh: "saldo",
 };
 
-/** Consumo dos últimos 3 meses: o do Relatório Gerencial (entra na conta) e os totais da Unidade Rateio GD, para conferir. */
-function ConsumoCompetencias({ linhas }: { linhas: { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null }[] }) {
+/** Consumo dos últimos 3 meses: o que entra na conta (Energia Total Consumida da Unidade Rateio GD) e o do Relatório Gerencial. */
+function ConsumoCompetencias({ linhas }: { linhas: LinhaConsumo[] }) {
   const outros = [...new Set(linhas.flatMap((l) => Object.keys(l.unidadeRateio ?? {})))].filter((k) => !CAMPOS_UC[k]);
   const conhecidos = Object.keys(CAMPOS_UC).filter((k) => linhas.some((l) => l.unidadeRateio?.[k] != null));
   return (
     <div className="rounded-2xl border border-border bg-background/40 p-5">
       <Rotulo>Consumo das UCs por mês</Rotulo>
-      <p className="mt-2 text-xs text-muted">O consumo médio do modelo (C9 ÷ D9) usa o Relatório Gerencial. Ao lado, os totais da página Unidade Rateio GD do mesmo mês, para conferir qual bate com a planilha.</p>
+      <p className="mt-2 text-xs text-muted">O consumo médio do modelo (C9 ÷ D9) usa a &quot;Energia Total Consumida&quot; da página Unidade Rateio GD de cada mês; sem ela, o consumo do Relatório Gerencial.</p>
       <div className="mt-3 overflow-x-auto rounded-xl border border-border">
         <table className="w-full text-sm">
           <thead className="bg-background/60 text-left text-xs text-muted">
             <tr>
               <th className="px-3 py-2 font-medium">Mês</th>
-              <th className="px-3 py-2 text-right font-medium">Relatório Gerencial (usado)</th>
+              <th className="px-3 py-2 text-right font-medium">Usado no modelo</th>
+              <th className="px-3 py-2 text-right font-medium">Relatório Gerencial</th>
               {conhecidos.map((k) => (
                 <th key={k} className="px-3 py-2 text-right font-medium">
                   Unidade Rateio GD: {CAMPOS_UC[k]}
@@ -258,7 +261,11 @@ function ConsumoCompetencias({ linhas }: { linhas: { competencia: string; relato
             {linhas.map((l) => (
               <tr key={l.competencia} className="border-t border-border">
                 <td className="px-3 py-2">{mes(l.competencia)}</td>
-                <td className="px-3 py-2 text-right font-medium tabular-nums">{l.relatorioKwh != null ? kwh(l.relatorioKwh) : "sem relatório"}</td>
+                <td className="px-3 py-2 text-right font-medium tabular-nums">
+                  {l.kwh != null ? kwh(l.kwh) : l.relatorioKwh != null ? kwh(l.relatorioKwh) : "-"}
+                  {l.fonte && <span className="block text-[11px] font-normal text-muted">{l.fonte === "unidadeRateio" ? "Unidade Rateio GD" : "Relatório Gerencial"}</span>}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums text-muted">{l.relatorioKwh != null ? kwh(l.relatorioKwh) : "sem relatório"}</td>
                 {conhecidos.map((k) => (
                   <td key={k} className="px-3 py-2 text-right tabular-nums text-muted">
                     {l.unidadeRateio?.[k] != null ? kwh(l.unidadeRateio[k]) : "-"}

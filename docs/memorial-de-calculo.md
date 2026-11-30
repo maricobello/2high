@@ -69,16 +69,19 @@ Regras de leitura:
 Segue o modelo "Análise de Rateios" (11/26) da equipe: cada linha do cabeçalho tem os próprios meses (coluna "Meses c/ Dados").
 
 ```
-início        = primeiro mês com Injetada > 0 nos 12 meses até a base
+início        = janeiro do ano da base (1º mês com dados, se a usina começou depois;
+                12 meses até a base, se o ano ainda não tem injeção lida)
 fim           = mês da base (último Relatório Gerencial aprovado)
 contratada    = Σ Estimada de todos os meses do período        D6 = meses do período
 gerada        = Geração realizada do período                    D7 = meses do período
 injetada      = Σ Injetada dos meses com fatura da usina lida   D8 = esses meses
-consumida     = Σ consumo das UCs nos últimos 3 meses           D9 = 3
+consumida     = Σ "Energia Total Consumida" das UCs nos últimos 3 meses (Unidade Rateio GD)   D9 = 3
 média por mês = total da linha ÷ meses da própria linha         (coluna E)
 ```
 
-O Orange registra Injetada 0 quando a fatura da usina ainda não foi lida, por isso a injeção só conta os meses lidos. O consumo de cada mês é o total de consumo do Relatório Gerencial daquele mês (versão aprovada quando houver). A tela mostra ao lado os totais da página Unidade Rateio GD do mesmo mês, para conferir qual número a equipe usa (seção 16).
+O Orange registra Injetada 0 quando a fatura da usina ainda não foi lida, por isso a injeção só conta os meses lidos. O consumo de cada mês é o total "Energia Total Consumida" da página Unidade Rateio GD naquela competência; sem ele, o consumo do Relatório Gerencial (os dois coincidem). Conferido com a planilha da equipe: os três meses batem ao centavo.
+
+Por que janeiro: com a janela de 12 meses, a usina da CPFL Paulista entrava com out–dez/2025 (sol forte) e a injeção média subia de 203.741 para 241.550 kWh/mês, inflando o ganho. A equipe usa o ano da base.
 
 A projeção usa as médias por mês: injeção = E8, contrato = E6, consumo = E9.
 
@@ -281,10 +284,9 @@ Nesta usina, a fórmula da equipe com as 2 UCs zeradas já chega ao ótimo da co
 ## 16. Pendências de confirmação
 
 1. **Consumo e saldo das UCs:** confirmar no Orange se o saldo das UCs de Pajeú I é mesmo 0. O robô já confere sozinho se as UCs estão no rateio de outras usinas da mesma distribuidora visíveis no login e mostra o ganho descontando esse crédito; usinas fora do login não entram nessa conferência.
-2. **Consumo mensal:** confirmar se o consumo de cada mês (S4:T12) que a equipe usa é o total do Relatório Gerencial ou um total da página Unidade Rateio GD. A tela mostra os dois lado a lado.
-3. **Fórmula de economia TIM:** confirmar se a Replace usa custo cativo − fatura recebida − custos da GD, ou a coluna Despesa Total GD.
-4. **Valor do kWh:** se houver a tarifa de energia por subgrupo, informar para o ganho em R$ deixar de ser aproximado.
-5. **Sazonalidade:** com 12 meses de injeção lidos, a projeção pode usar o perfil mensal em vez da média.
+2. **Fórmula de economia TIM:** confirmar se a Replace usa custo cativo − fatura recebida − custos da GD, ou a coluna Despesa Total GD.
+3. **Valor do kWh:** se houver a tarifa de energia por subgrupo, informar para o ganho em R$ deixar de ser aproximado.
+4. **Sazonalidade:** com 12 meses de injeção lidos, a projeção pode usar o perfil mensal em vez da média.
 
 ## 17. Glossário
 

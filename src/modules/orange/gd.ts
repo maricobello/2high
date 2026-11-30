@@ -462,7 +462,7 @@ export interface PeriodoUsina {
 }
 
 export interface PeriodoAnalise {
-  /** AAAA-MM do primeiro mês com injeção na janela (início do período da análise). */
+  /** AAAA-MM do início do período da análise (janeiro do ano da base, em regra). */
   inicio: string;
   /** AAAA-MM da base. */
   fim: string;
@@ -476,8 +476,10 @@ export interface PeriodoAnalise {
 }
 
 /**
- * Período no padrão da "Análise de Rateios" (11/26): do primeiro mês com injeção até a base.
- * Contratada no período inteiro; injetada só nos meses com fatura da usina lida.
+ * Período no padrão da "Análise de Rateios" (11/26): de janeiro do ano da base até a base (como a
+ * equipe faz). Se a usina começou depois de janeiro, começa no primeiro mês com dados; se o ano da
+ * base ainda não tem injeção lida, volta aos 12 meses até a base. Contratada e gerada no período
+ * inteiro; injetada só nos meses com fatura da usina lida.
  */
 export function periodoAnalise(painel: Record<string, number | string> | undefined, base: string): PeriodoAnalise | null {
   if (!painel) return null;
@@ -490,9 +492,14 @@ export function periodoAnalise(painel: Record<string, number | string> | undefin
     if (comp > base) continue;
     (m[3] === "Injetada" ? inj : est).set(comp, numeroOrange(v));
   }
-  const mesesComInjecao = [...inj.entries()].filter(([, v]) => v > 0).map(([c]) => c).sort();
-  if (!mesesComInjecao.length) return null;
-  const inicio = mesesComInjecao[0];
+  const comInjecao = [...inj.entries()].filter(([, v]) => v > 0).map(([c]) => c).sort();
+  if (!comInjecao.length) return null;
+  const janeiro = `${base.slice(0, 4)}-01`;
+  const comDados = [...new Set([...comInjecao, ...[...est.entries()].filter(([, v]) => v > 0).map(([c]) => c)])].sort();
+  const doAno = comInjecao.filter((c) => c >= janeiro);
+  // ano da base com injeção lida: de janeiro (ou do 1º mês com dados, se a usina começou depois)
+  const inicio = doAno.length ? (comDados.find((c) => c >= janeiro) ?? janeiro) : comInjecao[0];
+  const mesesComInjecao = comInjecao.filter((c) => c >= inicio);
   const [ai, mi] = inicio.split("-").map(Number);
   const [af, mf] = base.split("-").map(Number);
   const mesesPeriodo = (af - ai) * 12 + (mf - mi) + 1;

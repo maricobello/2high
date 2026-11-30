@@ -477,3 +477,49 @@ describe("UCs compartilhadas com outras usinas", () => {
     expect(info?.detalhe).toMatch(/nas 1 outras usinas da CELPE/);
   }, 60000);
 });
+
+describe("período da análise como a equipe faz", () => {
+  it("começa em janeiro do ano da base, conta a injeção só dos meses lidos e o contrato no período todo", async () => {
+    const { periodoAnalise } = await import("@/modules/orange/gd");
+    // out–dez/2025 com sol forte ficam de fora: a equipe começa em janeiro do ano da base
+    const painel: Record<string, number> = {};
+    for (const m of ["10", "11", "12"]) Object.assign(painel, { [`Resumo.${m}/2025.Injetada`]: 336000, [`Resumo.${m}/2025.Estimada`]: 220800 });
+    for (let m = 1; m <= 9; m++) {
+      const mm = String(m).padStart(2, "0");
+      painel[`Resumo.${mm}/2026.Estimada`] = 218400;
+      painel[`Resumo.${mm}/2026.Injetada`] = [1, 3, 5, 8, 9].includes(m) ? 203740.6 : 0;
+    }
+    const p = periodoAnalise(painel, "2026-09")!;
+    expect(p).toMatchObject({ inicio: "2026-01", mesesPeriodo: 9, mesesInjetada: 5, contratada: 218400 * 9 });
+    expect(p.injetada).toBeCloseTo(203740.6 * 5);
+    // ano da base ainda sem injeção lida: volta aos 12 meses até a base
+    const cedo = periodoAnalise({ "Resumo.11/2025.Injetada": 100, "Resumo.11/2025.Estimada": 90, "Resumo.01/2026.Estimada": 90 }, "2026-01")!;
+    expect(cedo).toMatchObject({ inicio: "2025-11", mesesPeriodo: 3, mesesInjetada: 1 });
+    // usina que começou no meio do ano: começa no primeiro mês com dados
+    const nova = periodoAnalise({ "Resumo.04/2026.Estimada": 50, "Resumo.05/2026.Injetada": 40, "Resumo.05/2026.Estimada": 50 }, "2026-06")!;
+    expect(nova).toMatchObject({ inicio: "2026-04", mesesPeriodo: 3, mesesInjetada: 1, contratada: 100 });
+  });
+
+  it("o consumo do mês vem da Energia Total Consumida da página Unidade Rateio GD", async () => {
+    const { rateioSobDemanda } = await import("@/modules/orange/sob-demanda");
+    const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { headers: { "content-type": "application/json" } });
+    const uc = (inst: string, pct: number) => ({ id_Usina: 10, Id_Empresa: 1, Nr_Numero_Instalacao: inst, Tx_Apelido: `UC-${inst}`, Tx_SubGrupo: "B3", Nr_Percentual: pct, Nr_Saldo_Kwh: 0, Nr_Saldo_Kwh_F: "1.633,81", Nr_MediaConsumoCompensavel_Kwh: 3000, Nr_MediaEnergiaCompensada_Kwh: 2800, Nr_EnergiaTotalConsumida_Kwh: 3100.29 });
+    const cliente = {
+      texto: async () => ({ url: "/GestaoUsinaGD/Index", status: 200, html: `<div data-main-form-filter data-url="/GestaoUsinaGD/Filtrar"></div>` }),
+      pedir: async (c: string) => {
+        if (c.startsWith("/cadastrousinagd")) return resp(USINAS);
+        if (c.startsWith("/unidaderateiogd")) return resp({ data: [uc("7001234", 60), uc("7005678", 40)] });
+        if (c.startsWith("/gestaousinagd/resumo")) return resp({ data: { Nr_Status: 2 } });
+        if (c.startsWith("/GestaoUsinaGD/GetClientesUsina")) return resp({ data: [{ Id: 7, Titulo: "TIM" }] });
+        if (c.startsWith("/GestaoUsinaGD/Filtrar")) return resp({ success: true, data: { Resumo: Object.fromEntries(["01", "02", "03"].map((m) => [`${m}/2026`, { Injetada: 5000, Estimada: 6000 }])) } });
+        return resp(LISTA);
+      },
+    } as unknown as ClienteOrange;
+    const r = await rateioSobDemanda(cliente, 10, "2026-10");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.consumoCompetencias[0]).toMatchObject({ fonte: "unidadeRateio", kwh: 6200.58, relatorioKwh: 5150 });
+    // saldo só no campo formatado: lido (1.633,81 por UC)
+    expect(r.resumo.planilha.saldoKwh).toBe(3268);
+  }, 60000);
+});
