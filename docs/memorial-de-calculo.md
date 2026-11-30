@@ -36,7 +36,7 @@ Tudo vem do Orange System, com o login configurado no servidor (variáveis `ORAN
 |---|---|---|---|
 | Lista de usinas | Cadastro de usinas GD | `GET /cadastrousinagd/usinausuario` | Id_Usina, Tx_NomeUsina, DistribuidoraNome |
 | UCs do rateio | Unidade Rateio GD | `POST /unidaderateiogd/getpercentualrateiobyidsusina` | Nr_Percentual, Nr_Saldo_Kwh, Nr_MediaConsumoCompensavel_Kwh, Nr_MediaEnergiaCompensada_Kwh, Nr_RsKwh, Tx_SubGrupo, Tx_Apelido |
-| Relatório Gerencial | Gestão de Usinas GD | `GET /GestaoUsinaGD/List` (com a versão aprovada) | consumo, compensado, saldo, tarifa e colunas em R$ por UC |
+| Relatório Gerencial | Gestão de Usinas GD | `GET /GestaoUsinaGD/List` (com a versão aprovada) | consumo, compensado, saldo, tarifa e colunas em R$ por UC (base e os 2 meses anteriores) |
 | Versões do relatório | Gestão de Usinas GD | mesma resposta (`relatoriosGerencial`) | Id, aprovação, data e responsável |
 | Energia da usina | Gestão de Usinas (bloco Energia) | filtro lido da própria tela | Injetada, Estimada e Compensada por mês; Geração realizada do período |
 
@@ -66,16 +66,21 @@ Regras de leitura:
 
 ## 4. Período, injeção, contrato e geração
 
-O robô lê o bloco Energia dos 12 meses até a base e considera só os meses em que a **Injetada é maior que zero**. O Orange registra 0 quando a fatura da usina ainda não foi lida.
+Segue o modelo "Análise de Rateios" (11/26) da equipe: cada linha do cabeçalho tem os próprios meses (coluna "Meses c/ Dados").
 
 ```
-meses        = nº de meses com Injetada > 0
-injeção/mês  = Σ Injetada desses meses ÷ meses
-contratada   = Σ Estimada desses meses           (contratada/mês = contratada ÷ meses, D6 da planilha)
-gerada       = máx( Geração realizada do período × contratada ÷ Estimada do período ; Σ Injetada )
+início        = primeiro mês com Injetada > 0 nos 12 meses até a base
+fim           = mês da base (último Relatório Gerencial aprovado)
+contratada    = Σ Estimada de todos os meses do período        D6 = meses do período
+gerada        = Geração realizada do período                    D7 = meses do período
+injetada      = Σ Injetada dos meses com fatura da usina lida   D8 = esses meses
+consumida     = Σ consumo das UCs nos últimos 3 meses           D9 = 3
+média por mês = total da linha ÷ meses da própria linha         (coluna E)
 ```
 
-A geração só vem somada no período. Por isso ela é proporcional à Estimada dos meses usados e nunca fica abaixo da injeção, porque a usina não injeta mais do que gera.
+O Orange registra Injetada 0 quando a fatura da usina ainda não foi lida, por isso a injeção só conta os meses lidos. O consumo de cada mês é o total de consumo do Relatório Gerencial daquele mês (versão aprovada quando houver). A tela mostra ao lado os totais da página Unidade Rateio GD do mesmo mês, para conferir qual número a equipe usa (seção 16).
+
+A projeção usa as médias por mês: injeção = E8, contrato = E6, consumo = E9.
 
 ## 5. Projeção mês a mês
 
@@ -143,15 +148,17 @@ senão:                            agregar = 0
 
 O consumo médio vem do Relatório Gerencial; sem ele, é estimado pela lista de UCs.
 
-A planilha modelo baixada pela tela vem preenchida com as mesmas fórmulas da planilha da Replace (colunas L a N da "Análise do Rateio"):
+A planilha baixada (pelo robô ou pela tela) é o modelo "Análise de Rateios" (11/26), com as mesmas fórmulas da equipe (colunas L a Q):
 
 ```
-L = saldo × 30%   se (compensável total + agregado > injeção), senão 0
+L = saldo × 30%   se (E10 compensável + E13 agregado > E8 injeção média), senão 0
 M = se L > compensável: compensável × M8;  senão: compensável − L
-N = M ÷ Σ M
+N = M ÷ Σ M          O = N × injeção média          P = se saldo > 0: compensável − O
 ```
 
-O "Máximo Compensável" (M8) não tem valor fixo. Ele sai de uma busca de 0% a 200% com a projeção completa em cada ponto e o mesmo critério do otimizador. Quando nenhuma UC é afetada pelo M8, vale a cobertura efetiva do rateio otimizado.
+- As UCs que o otimizador retira ficam com **M = 0**, como o analista faz à mão. A aba "Notas" lista as UCs com novo rateio zero e as sem consumo compensável com saldo.
+- As colunas R e S trazem o **percentual proposto pelo otimizador** e a ação de cada UC. É esse o rateio recomendado; a coluna N é a fórmula da planilha.
+- O "Máximo Compensável" (M8) sai de uma busca de 0% a 200% com a projeção completa e o mesmo critério do otimizador, já com as retiradas zeradas. Se a planilha importada já tinha um M8 que rende o mesmo, ele é mantido.
 
 ## 8. Linha de corte e ações por UC
 
@@ -243,6 +250,19 @@ Resultado:
 
 **Leitura honesta:** a aritmética confere. Mas o ganho depende de uma premissa que os dados não sustentam bem. O compensado médio das UCs (1.119.303 kWh/mês) é 2,4 vezes a injeção da usina, 94 UCs compensam mais do que o compensável e todas vieram com saldo 0. Enquanto isso não for esclarecido no Orange, o ganho de Pajeú I deve ser tratado como uma faixa de **+31.512 a +729.488 kWh em 12 meses**, não como um número exato.
 
+### Segundo exemplo: planilha da equipe (CPFL Paulista, base 09/26)
+
+A planilha que a equipe preencheu à mão, importada na ferramenta: 132 UCs, 136.650 kWh de saldo (46 UCs com saldo).
+
+| Conferência | Resultado |
+|---|---|
+| Cabeçalho refeito pela ferramenta (LibreOffice) | igual ao da equipe: contratada 218.400/mês, gerada 200.651, injeção 203.740,6, consumo 308.452,88, compensável 288.780,47, saldo 136.649,85, agregar 0 |
+| UCs retiradas pelo otimizador | as mesmas 2 que a equipe zerou à mão: uma com saldo de 28 meses de consumo, outra sem consumo compensável |
+| Compensado em 12 meses | rateio atual 2.500.116 kWh; fórmula da equipe (M8 10%) 2.561.196; otimizador 2.561.196 |
+| Saldo parado no fim | atual 81.421 kWh; proposto 20.341 kWh |
+
+Nesta usina, a fórmula da equipe com as 2 UCs zeradas já chega ao ótimo da compensação: o ganho sobre o rateio atual é de +61.080 kWh em 12 meses, e o otimizador confirma as mesmas decisões.
+
 ## 15. Grau de confiança de cada número
 
 | Número | Origem | Confiança | Observação |
@@ -261,9 +281,10 @@ Resultado:
 ## 16. Pendências de confirmação
 
 1. **Consumo e saldo das UCs:** confirmar no Orange se o saldo das UCs de Pajeú I é mesmo 0. O robô já confere sozinho se as UCs estão no rateio de outras usinas da mesma distribuidora visíveis no login e mostra o ganho descontando esse crédito; usinas fora do login não entram nessa conferência.
-2. **Fórmula de economia TIM:** confirmar se a Replace usa custo cativo − fatura recebida − custos da GD, ou a coluna Despesa Total GD.
-3. **Valor do kWh:** se houver a tarifa de energia por subgrupo, informar para o ganho em R$ deixar de ser aproximado.
-4. **Sazonalidade:** com 12 meses de injeção lidos, a projeção pode usar o perfil mensal em vez da média.
+2. **Consumo mensal:** confirmar se o consumo de cada mês (S4:T12) que a equipe usa é o total do Relatório Gerencial ou um total da página Unidade Rateio GD. A tela mostra os dois lado a lado.
+3. **Fórmula de economia TIM:** confirmar se a Replace usa custo cativo − fatura recebida − custos da GD, ou a coluna Despesa Total GD.
+4. **Valor do kWh:** se houver a tarifa de energia por subgrupo, informar para o ganho em R$ deixar de ser aproximado.
+5. **Sazonalidade:** com 12 meses de injeção lidos, a projeção pode usar o perfil mensal em vez da média.
 
 ## 17. Glossário
 

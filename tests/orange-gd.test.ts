@@ -260,7 +260,19 @@ describe("rateio sob demanda", () => {
     if (!r.ok) return;
     expect(r.resumo).toMatchObject({ ucs: 2, status: "Optimal" });
     expect(r.arquivos.map((a) => a.tipo)).toEqual(["rateio", "ucs", "relatorio"]);
-    expect(r.avisos.join(" ")).toMatch(/3 mês/);
+    // período da análise: do 1º mês com injeção (01/2026) até a base (10/2026); injeção em 3 meses
+    expect(r.avisos.join(" ")).toMatch(/Injeção média com 3 de 10 meses do período \(01\/2026 a 10\/2026\)/);
+    // consumo dos últimos 3 meses: Relatório Gerencial e totais da Unidade Rateio GD lado a lado
+    expect(r.consumoCompetencias.map((x) => x.competencia)).toEqual(["2026-10", "2026-09", "2026-08"]);
+    expect(r.consumoCompetencias[0].relatorioKwh).toBe(5150);
+    expect(r.consumoCompetencias[0].unidadeRateio).toMatchObject({ Nr_Saldo_Kwh: 2700.5, Nr_MediaConsumoCompensavel_Kwh: 5000, Nr_MediaEnergiaCompensada_Kwh: 4850 });
+    // a planilha sai no modelo novo e a ferramenta lê de volta os meses de cada linha
+    const { importarSheets } = await import("@/modules/rateio/grid");
+    const arq = r.arquivos.find((a) => a.tipo === "rateio")!;
+    expect(arq.nome).toMatch(/^Analise_Rateio_/);
+    const volta = importarSheets(await lerXlsx(new Uint8Array(Buffer.from(arq.base64, "base64")).buffer)).usinas.find((x) => x.ucs.length);
+    expect(volta?.cabecalhoAnalise).toMatchObject({ mesesPeriodo: 10, mesesInjetada: 3, injetada: 15000, contratada: 18000 });
+    expect(volta?.meses).toBe(3);
     // sem IA configurada no teste: vale o parecer padrão, com os números do cálculo
     expect(r.parecer.fonte).toBe("template");
     expect(r.parecer.texto.length).toBeGreaterThan(50);
@@ -278,7 +290,8 @@ describe("rateio sob demanda", () => {
     expect(r.resumo.compensadoMesPropostoKwh).toBeGreaterThan(0);
     expect(r.resumo.tarifaMediaKwh).toBeCloseTo(0.88);
     expect(r.resumo.ganhoRsAno).toBeCloseTo(r.resumo.ganhoKwhAno * 0.88, -1);
-    expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(1);
+    // lista do rateio da base + totais da Unidade Rateio GD dos 3 últimos meses
+    expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(4);
     const outra = await rateioSobDemanda(cliente, 999, "2026-10");
     expect(outra).toEqual({ ok: false, erro: "Usina não encontrada no Orange para este usuário." });
   }, 60000);

@@ -15,8 +15,9 @@ O objetivo é fazer os rateios de GD da Replace (usinas da TIM e de outros clien
    - **Economia no mês da base**: custo cativo − fatura recebida − custos da GD (modelos TIM 40 a 43) ou a economia UC a UC do Orange (outros modelos);
    - **Rateio anterior: previsto × realizado**: a compensação prevista no último rateio desta usina contra a compensada no Orange nos meses seguintes à base dele;
    - parecer técnico (IA com guarda de números; texto padrão se a IA falhar) e a tabela das maiores mudanças.
-4. O resultado também abre na ferramenta abaixo (gráficos e tabela completa). **Baixar planilha do rateio** entrega a planilha modelo preenchida.
-5. Cada rateio fica guardado no banco (`orange/rateios.json` e a planilha em `orange/coletas/AAAA-MM/`), com a previsão usada no acompanhamento do próximo.
+4. O resultado também abre na ferramenta abaixo (gráficos e tabela completa). **Baixar planilha do rateio** entrega o modelo **"Análise de Rateios" (11/26)** da equipe preenchido: período do 1º mês com injeção até a base, meses de cada linha ("Meses c/ Dados"), consumo dos últimos 3 meses, fórmulas da equipe, UCs retiradas com M = 0, aba "Notas" e o rateio do otimizador nas colunas R e S. A ferramenta também lê esse modelo quando ele é enviado.
+5. O quadro **Consumo das UCs por mês** mostra, para os 3 últimos meses, o consumo do Relatório Gerencial (usado na conta) e os totais da página Unidade Rateio GD, para conferir qual número a equipe usa.
+6. Cada rateio fica guardado no banco (`orange/rateios.json` e a planilha em `orange/coletas/AAAA-MM/`), com a previsão usada no acompanhamento do próximo.
 
 ## Acompanhamento da carteira
 

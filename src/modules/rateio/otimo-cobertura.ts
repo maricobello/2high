@@ -137,10 +137,12 @@ export interface LinhaPlanilha {
  *   M = L > compensável ? compensável × M8 : compensável − L
  *   N = M ÷ ΣM
  */
-export function rateioPlanilha(linhas: LinhaPlanilha[], injecao: number, agregado: number, maximo: number, p: Pick<Parametros, "casasDecimais" | "pctMinimo">): number[] {
+export function rateioPlanilha(linhas: LinhaPlanilha[], injecao: number, agregado: number, maximo: number, p: Pick<Parametros, "casasDecimais" | "pctMinimo">, zeradas?: boolean[]): number[] {
   const compTotal = linhas.reduce((a, l) => a + l.comp, 0);
   const queima = compTotal + agregado > injecao;
-  const m = linhas.map((l) => {
+  // zeradas: UCs com M = 0 (no modelo novo, as que o rateio retira, como o analista faz à mão)
+  const m = linhas.map((l, i) => {
+    if (zeradas?.[i]) return 0;
     const usoSaldo = l.saldo > 0 && queima ? l.saldo * 0.3 : 0;
     return Math.max(0, usoSaldo > l.comp ? l.comp * maximo : l.comp - usoSaldo);
   });
@@ -168,17 +170,18 @@ export interface SugestaoPlanilha extends SugestaoCobertura {
  * efetivo do rateio do sistema. `anterior` (o valor que a planilha usava) só serve para
  * mostrar o ganho.
  */
-export function sugerirMaximoPlanilha(u: Usina, r: ResultadoUsina, p: Parametros, anterior?: number | null): SugestaoPlanilha | null {
+export function sugerirMaximoPlanilha(u: Usina, r: ResultadoUsina, p: Parametros, anterior?: number | null, opcoes: { zerarRetiradas?: boolean } = {}): SugestaoPlanilha | null {
   const E = injecaoMensal(u);
   const linhas = r.linhas.filter((l) => l.origem === "atual" || l.pctProposto > 0);
   if (E <= 0 || !linhas.length) return null;
   const base = linhas.map((l) => ({ saldo: Math.max(0, l.saldoKwh), comp: Math.max(0, l.compensavelKwh) }));
+  const zeradas = opcoes.zerarRetiradas ? linhas.map((l) => l.acao === "retirar") : undefined;
   const agregado = r.indicadores.compensavelAgregado;
   const compTotal = base.reduce((a, l) => a + l.comp, 0);
-  const ucsAfetadas = compTotal + agregado > E ? base.filter((l) => l.saldo * 0.3 > l.comp).length : 0;
+  const ucsAfetadas = compTotal + agregado > E ? base.filter((l, i) => !zeradas?.[i] && l.saldo * 0.3 > l.comp).length : 0;
   const alvo = linhas.map((l) => l.pctProposto);
   const avaliar = (m: number): PontoCobertura => {
-    const pct = rateioPlanilha(base, E, agregado, m, p);
+    const pct = rateioPlanilha(base, E, agregado, m, p, zeradas);
     const sim = base.map((l, i) => ({ pct: pct[i], saldo: l.saldo, comp: l.comp }));
     const med = simular(sim, u, p);
     return {
@@ -201,6 +204,8 @@ export function sugerirMaximoPlanilha(u: Usina, r: ResultadoUsina, p: Parametros
     curva = [melhor];
   }
   const atual = anterior != null ? avaliar(anterior) : melhor;
+  // o valor que o analista já usa fica quando rende o mesmo (empate no critério do otimizador)
+  if (anterior != null && anterior >= 0 && ucsAfetadas && atual.valor >= melhor.valor - TOL) melhor = atual;
   return { cobertura: melhor.cobertura, ganhoKwh: melhor.compensadoMedio - atual.compensadoMedio, atual, melhor, curva, compensadoSistema: r.proposto.compensadoTotal, ucsAfetadas, semEfeito: !ucsAfetadas };
 }
 

@@ -28,7 +28,10 @@ import {
   gerencialDaUsina,
   listarUsinas,
   painelDaUsina,
+  numeroOrange,
+  periodoAnalise,
   periodoDoPainel,
+  somasUnidadeRateio,
   planilhaGerencial,
   planilhaUcs,
   ucsDoRateio,
@@ -50,6 +53,8 @@ export type RespostaRateio =
       economia: EconomiaBase | null;
       /** Quanto o rateio anterior desta usina bateu: previsto × compensado no Orange depois da base dele. */
       acompanhamento: AcompanhamentoRateio | null;
+      /** Consumo dos últimos 3 meses: Relatório Gerencial (usado) e totais da página Unidade Rateio GD (para conferir). */
+      consumoCompetencias: { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null }[];
       avisos: string[];
       arquivos: {
         nome: string;
@@ -316,11 +321,43 @@ export async function rateioSobDemanda(
     );
 
   const per = periodoDoPainel(painel);
-  if (!per)
+  const pa = periodoAnalise(painel, competencia);
+  if (!per || !pa)
     return json({
       ok: false,
       erro: "O Orange não tem injeção registrada dessa usina nos últimos 12 meses (bloco Energia da Gestão de Usinas).",
     });
+
+  // padrão da "Análise de Rateios" (11/26): geração do período inteiro (do 1º mês com injeção até a
+  // base) e consumo dos últimos 3 meses; o consumo vem do Relatório Gerencial e, para conferir, os
+  // totais da página Unidade Rateio GD de cada mês
+  const mesAntes = (comp: string, n: number) => {
+    const [a, m] = comp.split("-").map(Number);
+    const d = new Date(Date.UTC(a, m - 1 - n, 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  };
+  const ultimos3 = [0, 1, 2].map((n) => mesAntes(competencia, n));
+  const relatorioDoMes = (comp: string) =>
+    comp === competencia
+      ? Promise.resolve(ger)
+      : gerencialDaUsina(c, u, comp, { soAprovado: true })
+          .then((g) => (g.status === "ok" ? g : gerencialDaUsina(c, u, comp)))
+          .catch(() => null);
+  const [geradaPeriodo, relatorios, totaisUcs] = await Promise.all([
+    pa.inicio === inicio12
+      ? Promise.resolve(numeroOrange(painel?.["serie:Geração realizada"]))
+      : filtroP
+          .then((f) => painelDaUsina(c, u, pa.inicio, competencia, f))
+          .then((p) => numeroOrange(p["serie:Geração realizada"]))
+          .catch(() => 0),
+    Promise.all(ultimos3.map(relatorioDoMes)),
+    Promise.all(ultimos3.map((comp) => somasUnidadeRateio(c, u, comp).catch(() => null))),
+  ]);
+  const consumoCompetencias = ultimos3.map((comp, i) => {
+    const g = relatorios[i];
+    return { competencia: comp, relatorioKwh: g?.status === "ok" && g.totais.consumoKwh > 0 ? Math.round(g.totais.consumoKwh * 100) / 100 : null, unidadeRateio: totaisUcs[i] };
+  });
+  const consumo = consumoCompetencias.filter((x) => x.relatorioKwh != null).map((x) => ({ competencia: x.competencia, kwh: x.relatorioKwh! }));
 
   const arqUcs = await planilhaUcs(ucs);
   const abas = await lerXlsx(buf(arqUcs));
@@ -328,25 +365,40 @@ export async function rateioSobDemanda(
     ? await planilhaGerencial(u.nome, competencia, ger.linhas)
     : null;
   if (arqRel) abas.push(...(await lerXlsx(buf(arqRel))));
+  // a conta usa um número de meses (os da injeção): contratada e gerada entram pela média do período
+  const porMesInj = (total: number) => (pa.mesesPeriodo > 0 ? (total / pa.mesesPeriodo) * pa.mesesInjetada : 0);
   const usina = usinaDasPlanilhas(abas, {
     nome: u.nome,
     distribuidora: u.distribuidora,
-    inicio: per.inicio,
-    fim: per.fim,
-    meses: per.meses,
-    contratadaPeriodo: per.contratada,
-    injetadaPeriodo: per.injetada,
-    geradaPeriodo: per.gerada,
+    inicio: pa.inicio,
+    fim: competencia,
+    meses: pa.mesesInjetada,
+    contratadaPeriodo: porMesInj(pa.contratada),
+    injetadaPeriodo: pa.injetada,
+    geradaPeriodo: Math.max(porMesInj(geradaPeriodo), pa.injetada),
   });
   if (!usina)
     return json({
       ok: false,
       erro: "Não foi possível montar a usina com os dados do Orange.",
     });
-  if (per.meses < 12)
+  if (consumo.length) usina.consumoMensal = [...consumo].reverse().map((x) => ({ mes: x.competencia, kwh: x.kwh }));
+  usina.cabecalhoAnalise = {
+    inicio: `${pa.inicio}-01`,
+    fim: `${competencia}-01`,
+    mesesPeriodo: pa.mesesPeriodo,
+    contratada: pa.contratada,
+    gerada: geradaPeriodo,
+    injetada: pa.injetada,
+    mesesInjetada: pa.mesesInjetada,
+    consumo,
+    mesesConsumo: Math.min(3, consumo.length),
+  };
+  if (pa.mesesInjetada < pa.mesesPeriodo)
     avisos.push(
-      `Injeção média calculada com ${per.meses} mês(es) que têm fatura da usina lida no Orange (${per.inicio.slice(5)}/${per.inicio.slice(0, 4)} a ${per.fim.slice(5)}/${per.fim.slice(0, 4)}).`,
+      `Injeção média com ${pa.mesesInjetada} de ${pa.mesesPeriodo} meses do período (${pa.inicio.slice(5)}/${pa.inicio.slice(0, 4)} a ${competencia.slice(5)}/${competencia.slice(0, 4)}): só esses têm a fatura da usina lida no Orange.`,
     );
+  if (consumo.length < 3) avisos.push(`Consumo médio das UCs com ${consumo.length} mês(es) de Relatório Gerencial (o modelo usa os últimos 3).`);
 
   const { resumo, planilha, resultado, params } = await rateioAutomatico(usina);
   // parecer: só totais e apelidos vão para a IA; se demorar ou falhar, vale o texto padrão
@@ -395,10 +447,11 @@ export async function rateioSobDemanda(
     mudancas,
     economia,
     acompanhamento,
+    consumoCompetencias,
     avisos: [...avisos, ...resumo.avisos],
     arquivos: [
       {
-        nome: `Rateio_${base}_${competencia}.xlsx`,
+        nome: `Analise_Rateio_${base}_${competencia}.xlsx`,
         base64: planilha.toString("base64"),
         tipo: "rateio" as const,
       },

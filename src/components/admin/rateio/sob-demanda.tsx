@@ -44,6 +44,7 @@ type Resposta = {
   mudancas?: Mudanca[];
   economia?: Economia | null;
   acompanhamento?: Acompanhamento | null;
+  consumoCompetencias?: { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null }[];
   avisos?: string[];
   arquivos?: Arquivo[];
   guardado?: boolean;
@@ -222,6 +223,64 @@ function Confiabilidade({ r }: { r: Resumo }) {
         </ul>
       )}
       {atencao > 0 && <p className="mt-3 text-xs text-muted">Confira esses pontos no Orange antes de aplicar o rateio.</p>}
+    </div>
+  );
+}
+
+const CAMPOS_UC: Record<string, string> = {
+  Nr_MediaConsumoCompensavel_Kwh: "Σ consumo compensável",
+  Nr_MediaEnergiaCompensada_Kwh: "Σ consumo compensado",
+  Nr_Saldo_Kwh: "Σ saldo",
+};
+
+/** Consumo dos últimos 3 meses: o do Relatório Gerencial (entra na conta) e os totais da Unidade Rateio GD, para conferir. */
+function ConsumoCompetencias({ linhas }: { linhas: { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null }[] }) {
+  const outros = [...new Set(linhas.flatMap((l) => Object.keys(l.unidadeRateio ?? {})))].filter((k) => !CAMPOS_UC[k]);
+  const conhecidos = Object.keys(CAMPOS_UC).filter((k) => linhas.some((l) => l.unidadeRateio?.[k] != null));
+  return (
+    <div className="rounded-2xl border border-border bg-background/40 p-5">
+      <Rotulo>Consumo das UCs por mês</Rotulo>
+      <p className="mt-2 text-xs text-muted">O consumo médio do modelo (C9 ÷ D9) usa o Relatório Gerencial. Ao lado, os totais da página Unidade Rateio GD do mesmo mês, para conferir qual bate com a planilha.</p>
+      <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+        <table className="w-full text-sm">
+          <thead className="bg-background/60 text-left text-xs text-muted">
+            <tr>
+              <th className="px-3 py-2 font-medium">Mês</th>
+              <th className="px-3 py-2 text-right font-medium">Relatório Gerencial (usado)</th>
+              {conhecidos.map((k) => (
+                <th key={k} className="px-3 py-2 text-right font-medium">
+                  Unidade Rateio GD: {CAMPOS_UC[k]}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map((l) => (
+              <tr key={l.competencia} className="border-t border-border">
+                <td className="px-3 py-2">{mes(l.competencia)}</td>
+                <td className="px-3 py-2 text-right font-medium tabular-nums">{l.relatorioKwh != null ? kwh(l.relatorioKwh) : "sem relatório"}</td>
+                {conhecidos.map((k) => (
+                  <td key={k} className="px-3 py-2 text-right tabular-nums text-muted">
+                    {l.unidadeRateio?.[k] != null ? kwh(l.unidadeRateio[k]) : "-"}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {outros.length > 0 && (
+        <details className="mt-2 text-xs">
+          <summary className="cursor-pointer text-muted">Outros totais da página Unidade Rateio GD</summary>
+          <ul className="mt-2 space-y-1">
+            {outros.map((k) => (
+              <li key={k} className="font-mono">
+                {k}: {linhas.map((l) => `${mes(l.competencia)} ${l.unidadeRateio?.[k] != null ? num(l.unidadeRateio[k]) : "-"}`).join(" · ")}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
@@ -486,6 +545,8 @@ export function RateioSobDemanda({ onAbrir }: { onAbrir: (files: File[]) => void
             <EconomiaCard e={res.economia ?? null} />
             <AcompanhamentoCard a={res.acompanhamento ?? null} />
           </div>
+
+          {!!res.consumoCompetencias?.length && <ConsumoCompetencias linhas={res.consumoCompetencias} />}
 
           {res.parecer && (
             <div className="rounded-2xl border border-border bg-background/40 p-5">

@@ -695,8 +695,8 @@ export function RateioWorkspace() {
       const data = new Date().toISOString().slice(0, 10);
       const nomeArq = (u: Usina) => u.nome.replace(/[^\w\-À-ÿ]+/g, "-");
       if (formato === "modelo") {
-        const { preencherModelo } = await import("@/modules/rateio/planilha-modelo");
-        const arquivos = await Promise.all(itens.map(async ({ u, r, candidatas }) => ({ nome: `Modelo_Rateio_${nomeArq(u)}_${data}.xlsx`, blob: await preencherModelo(u, r, candidatas, estado.params) })));
+        const { preencherAnalise } = await import("@/modules/rateio/planilha-analise");
+        const arquivos = await Promise.all(itens.map(async ({ u, r, candidatas }) => ({ nome: `Analise_Rateio_${nomeArq(u)}_${data}.xlsx`, blob: await preencherAnalise(u, r, candidatas, estado.params) })));
         if (arquivos.length === 1) baixar(arquivos[0].blob, arquivos[0].nome);
         else {
           const JSZip = (await import("jszip")).default;
@@ -752,8 +752,8 @@ export function RateioWorkspace() {
   }
 
   async function modeloBranco() {
-    const { modeloEmBranco } = await import("@/modules/rateio/planilha-modelo");
-    baixar(await modeloEmBranco(), "Modelo_Rateio_Usinas_GD.xlsx");
+    const { modeloAnaliseEmBranco } = await import("@/modules/rateio/planilha-analise");
+    baixar(await modeloAnaliseEmBranco(), "Analise_Rateio_Usina_GD.xlsx");
   }
 
   function carregarExemplo() {

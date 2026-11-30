@@ -293,6 +293,11 @@ export interface DadosUsinaPlanilha {
   consumoMensal: ConsumoMes[];
   maximoCompensavel: number | null;
   demanda: { contratadaKw: number | null; registradaKw: number | null; despesaUltrapassagem: number | null } | null;
+  /**
+   * Modelo novo (11/26): cada linha tem os próprios meses ("Meses c/ Dados"). Contratada e gerada
+   * valem no período inteiro; injetada só nos meses com fatura lida; consumo, nos últimos meses.
+   */
+  mesesPorLinha?: { contratada: number; gerada: number; injetada: number; consumida: number } | null;
 }
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -312,6 +317,18 @@ export function parseDadosUsina(grid: Grid): DadosUsinaPlanilha | null {
   const d: DadosUsinaPlanilha = { nome: "", periodoInicio: "", periodoFim: "", meses: 0, energiaContratadaPeriodo: 0, energiaGeradaPeriodo: 0, energiaInjetadaPeriodo: 0, consumoMensal: [], maximoCompensavel: null, demanda: null };
   const limit = Math.min(grid.length, 30);
   const vistos = new Set<string>();
+  // modelo novo (11/26): coluna "Meses c/ Dados"; o valor fica na coluna à esquerda dela
+  let colMeses: number | null = null;
+  const mesesLinha = { contratada: 0, gerada: 0, injetada: 0, consumida: 0 };
+  const mesesDaLinha = (row: Cell[]) => {
+    const v = colMeses != null ? row[colMeses] : null;
+    return typeof v === "number" && v > 0 && v <= 60 ? Math.round(v) : 0;
+  };
+  const valorLinha = (row: Cell[], num: () => number) => {
+    if (colMeses == null) return num();
+    const v = row[colMeses - 1];
+    return typeof v === "number" ? v : typeof v === "string" && /^[\d.,]+$/.test(v.trim()) ? toNumber(v) : 0;
+  };
   for (let r = 0; r < limit; r++) {
     const row = grid[r] ?? [];
     for (let c = 0; c < row.length; c++) {
@@ -335,17 +352,36 @@ export function parseDadosUsina(grid: Grid): DadosUsinaPlanilha | null {
       };
       if (label.startsWith("periodo da analise")) {
         once("periodo", () => {
-          d.periodoInicio = dateText(row[c + 2]);
-          d.periodoFim = dateText(row[c + 3]);
+          // as duas primeiras datas à direita (no modelo novo, "Meses c/ Dados" fica entre elas)
+          const datas: string[] = [];
+          for (let k = c + 1; k < Math.min(row.length, c + 7) && datas.length < 2; k++) {
+            const t = dateText(row[k]);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(t)) datas.push(t);
+          }
+          d.periodoInicio = datas[0] ?? "";
+          d.periodoFim = datas[1] ?? "";
         });
       } else if (label.startsWith("numero de meses")) {
         once("meses", () => (d.meses = num()));
       } else if (label.startsWith("energia contratada no")) {
-        once("contratada", () => (d.energiaContratadaPeriodo = num()));
+        once("contratada", () => {
+          d.energiaContratadaPeriodo = valorLinha(row, num);
+          mesesLinha.contratada = mesesDaLinha(row);
+        });
       } else if (label.startsWith("energia gerada no")) {
-        once("gerada", () => (d.energiaGeradaPeriodo = num()));
+        once("gerada", () => {
+          d.energiaGeradaPeriodo = valorLinha(row, num);
+          mesesLinha.gerada = mesesDaLinha(row);
+        });
       } else if (label.startsWith("energia injetada no")) {
-        once("injetada", () => (d.energiaInjetadaPeriodo = num()));
+        once("injetada", () => {
+          d.energiaInjetadaPeriodo = valorLinha(row, num);
+          mesesLinha.injetada = mesesDaLinha(row);
+        });
+      } else if (label.startsWith("energia consumida no")) {
+        once("consumida", () => (mesesLinha.consumida = mesesDaLinha(row)));
+      } else if (/^meses c\/? ?dados$/.test(label)) {
+        colMeses = c;
       } else if (/^(demanda contratada|demanda registrada|despesa com ultrapassagem)/.test(label) && !vistos.has(label)) {
         vistos.add(label);
         const v = num();
@@ -372,8 +408,50 @@ export function parseDadosUsina(grid: Grid): DadosUsinaPlanilha | null {
   }
   // modelo em branco: rótulos sem valores não viram usina
   if (found < 3 || !(d.meses > 0 || d.energiaInjetadaPeriodo > 0 || d.energiaGeradaPeriodo > 0 || d.energiaContratadaPeriodo > 0)) return null;
+  // modelo novo: o consumo médio é dos últimos meses informados em "Meses c/ Dados" (ex.: 3)
+  const modeloNovo = colMeses != null;
+  if (modeloNovo && mesesLinha.consumida > 0) d.consumoMensal = d.consumoMensal.slice(0, mesesLinha.consumida);
   d.consumoMensal.reverse(); // a planilha lista do mês mais recente para o mais antigo
+  if (modeloNovo && mesesLinha.injetada > 0) {
+    d.mesesPorLinha = { ...mesesLinha };
+    d.meses = mesesLinha.injetada;
+  }
   return d;
+}
+
+
+/**
+ * Modelo novo: a conta usa um número de meses só (o da injeção). Contratada e gerada viram a média do
+ * período inteiro × meses da injeção, e o cabeçalho original fica guardado para refazer a planilha.
+ */
+function periodoModeloNovo(d: DadosUsinaPlanilha): Partial<Usina> {
+  const m = d.mesesPorLinha;
+  if (!m || !(m.injetada > 0)) return {};
+  const porMes = (total: number, meses: number) => (meses > 0 ? total / meses : 0);
+  const mesesPeriodo = m.contratada || m.gerada || m.injetada;
+  const fimComp = d.periodoFim.slice(0, 7);
+  const consumo = [...d.consumoMensal].reverse().map((c, i) => {
+    const [a, mm] = fimComp ? fimComp.split("-").map(Number) : [0, 0];
+    const t = a * 12 + (mm - 1) - i;
+    const comp = /^\d{4}-\d{2}$/.test(c.mes) ? c.mes : fimComp ? `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}` : c.mes;
+    return { competencia: comp, kwh: c.kwh };
+  });
+  return {
+    meses: m.injetada,
+    energiaContratadaPeriodo: porMes(d.energiaContratadaPeriodo, m.contratada || mesesPeriodo) * m.injetada,
+    energiaGeradaPeriodo: Math.max(porMes(d.energiaGeradaPeriodo, m.gerada || mesesPeriodo) * m.injetada, 0),
+    cabecalhoAnalise: {
+      inicio: d.periodoInicio,
+      fim: d.periodoFim,
+      mesesPeriodo,
+      contratada: d.energiaContratadaPeriodo,
+      gerada: d.energiaGeradaPeriodo,
+      injetada: d.energiaInjetadaPeriodo,
+      mesesInjetada: m.injetada,
+      consumo,
+      mesesConsumo: m.consumida || consumo.length,
+    },
+  };
 }
 
 /** Nome curto da usina: "#299 - TIM CAMERGE CELESC CGH BOTELHO" -> "CGH BOTELHO". */
@@ -482,6 +560,8 @@ export function usinaVazia(nome = "Nova usina"): Usina {
 export function importarSheets(sheets: Sheet[]): Importacao {
   const imp: Importacao = { usinas: [], candidatas: [], calendario: [], maximoCompensavel: null, avisos: [] };
   for (const { name, grid } of sheets) {
+    // aba "Notas" do modelo novo: repete UCs da análise (as zeradas), não é outra lista
+    if (norm(name) === "notas") continue;
     const cal = parseCalendario(grid);
     if (cal && cal.length) {
       imp.calendario.push(...cal);
@@ -530,6 +610,7 @@ export function importarSheets(sheets: Sheet[]): Importacao {
             energiaInjetadaPeriodo: dados.energiaInjetadaPeriodo,
             consumoMensal: dados.consumoMensal,
             maximoCompensavelPlanilha: dados.maximoCompensavel,
+            ...periodoModeloNovo(dados),
             demanda: dados.demanda
               ? { ...dados.demanda, ultrapassagemKw: dados.demanda.registradaKw != null && dados.demanda.contratadaKw != null ? Math.max(0, dados.demanda.registradaKw - dados.demanda.contratadaKw) : null, fonte: "planilha" as const }
               : null,

@@ -107,6 +107,27 @@ export interface Usina {
   maximoCompensavelPlanilha?: number | null;
   /** De onde vieram meses, contratada, gerada e injetada do período. */
   fontePeriodo?: "painel" | "planilha" | "manual" | null;
+  /**
+   * Cabeçalho do modelo "Análise de Rateios" (11/26) como a planilha mostra: contratada e gerada no
+   * período inteiro, injetada só nos meses com fatura lida, consumo dos últimos meses. A conta usa
+   * as médias por mês; aqui ficam os totais e os meses de cada linha para refazer a planilha igual.
+   */
+  cabecalhoAnalise?: CabecalhoAnalise | null;
+}
+
+export interface CabecalhoAnalise {
+  /** AAAA-MM-DD */
+  inicio: string;
+  fim: string;
+  mesesPeriodo: number;
+  contratada: number;
+  gerada: number;
+  injetada: number;
+  mesesInjetada: number;
+  /** Consumo das UCs por competência (AAAA-MM), do mais recente para o mais antigo. */
+  consumo: { competencia: string; kwh: number }[];
+  /** Quantos meses de consumo entram na média (C9 ÷ D9 da planilha). */
+  mesesConsumo: number;
 }
 
 export interface Parametros {

@@ -202,6 +202,30 @@ export const REGRAS_TIM = new Set([40, 41, 42, 43]);
  * custo cativo = consumo × tarifa cativo; custo GD = demanda (fatura da usina) + arrendamento + O&M;
  * economia = custo cativo − (fatura recebida + custo GD). Nos demais modelos, os campos do próprio relatório.
  */
+/**
+ * Soma de cada campo numérico da lista Unidade Rateio GD de uma usina numa competência (para achar o
+ * "total por competência" que compõe o consumo mensal). Campos formatados (_F) só entram quando o
+ * campo numérico não vem.
+ */
+export async function somasUnidadeRateio(c: ClienteOrange, u: UsinaGd, competencia: string): Promise<Record<string, number>> {
+  const j = await pedirJson(c, "/unidaderateiogd/getpercentualrateiobyidsusina", {
+    method: "POST",
+    body: JSON.stringify({ usinaIds: [u.id], competencia: mesAno(competencia) }),
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+  const somas: Record<string, number> = {};
+  for (const r of lista(j)) {
+    if (Number(campo(r, "id_Usina", "Id_Usina")) !== u.id) continue;
+    for (const [k, v] of Object.entries(r)) {
+      if (/^id|_id$|^Id_|Instalacao|Percentual|RsKwh|ZerarSaldo/i.test(k)) continue;
+      const base = k.replace(/_F$/, "");
+      if (k !== base && r[base] != null && numeroOrange(r[base]) !== 0) continue;
+      if (typeof v === "number" || (typeof v === "string" && NUMERICO.test(v))) somas[base] = (somas[base] ?? 0) + numeroOrange(v);
+    }
+  }
+  return Object.fromEntries(Object.entries(somas).map(([k, v]) => [k, Math.round(v * 100) / 100]));
+}
+
 export function somarGerencial(j: Obj): TotaisGerencial {
   const t: TotaisGerencial = { ucs: 0, consumoKwh: 0, compensadoKwh: 0, saldoKwh: 0, custoCativoRs: 0, faturaRecebidaRs: 0, economiaRs: 0, custoGdRs: 0 };
   const d = (j.data ?? {}) as Obj;
@@ -435,6 +459,46 @@ export interface PeriodoUsina {
   /** Energia estimada do contrato nos meses considerados (usada como contratada). */
   contratada: number;
   fonteContratada: "estimada";
+}
+
+export interface PeriodoAnalise {
+  /** AAAA-MM do primeiro mês com injeção na janela (início do período da análise). */
+  inicio: string;
+  /** AAAA-MM da base. */
+  fim: string;
+  mesesPeriodo: number;
+  /** Σ Estimada de todos os meses do período (contrato). */
+  contratada: number;
+  injetada: number;
+  mesesInjetada: number;
+  /** Meses com injeção (AAAA-MM). */
+  mesesComInjecao: string[];
+}
+
+/**
+ * Período no padrão da "Análise de Rateios" (11/26): do primeiro mês com injeção até a base.
+ * Contratada no período inteiro; injetada só nos meses com fatura da usina lida.
+ */
+export function periodoAnalise(painel: Record<string, number | string> | undefined, base: string): PeriodoAnalise | null {
+  if (!painel) return null;
+  const est = new Map<string, number>();
+  const inj = new Map<string, number>();
+  for (const [k, v] of Object.entries(painel)) {
+    const m = /^Resumo\.(\d{2})\/(\d{4})\.(Injetada|Estimada)$/.exec(k);
+    if (!m) continue;
+    const comp = `${m[2]}-${m[1]}`;
+    if (comp > base) continue;
+    (m[3] === "Injetada" ? inj : est).set(comp, numeroOrange(v));
+  }
+  const mesesComInjecao = [...inj.entries()].filter(([, v]) => v > 0).map(([c]) => c).sort();
+  if (!mesesComInjecao.length) return null;
+  const inicio = mesesComInjecao[0];
+  const [ai, mi] = inicio.split("-").map(Number);
+  const [af, mf] = base.split("-").map(Number);
+  const mesesPeriodo = (af - ai) * 12 + (mf - mi) + 1;
+  const contratada = [...est.entries()].filter(([c]) => c >= inicio && c <= base).reduce((a, [, v]) => a + Math.max(0, v), 0);
+  const injetada = mesesComInjecao.reduce((a, c) => a + inj.get(c)!, 0);
+  return { inicio, fim: base, mesesPeriodo, contratada, injetada, mesesInjetada: mesesComInjecao.length, mesesComInjecao };
 }
 
 /** Energia compensada de cada mês no bloco Energia (só meses com valor), do mais antigo ao mais novo. */

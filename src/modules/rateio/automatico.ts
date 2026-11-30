@@ -10,7 +10,7 @@ import { analisarProjeto, injecaoMensal, simular } from "./engine";
 import { importarSheets } from "./grid";
 import { sugerirMaximoPlanilha } from "./otimo-cobertura";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER } from "./otimizador";
-import { preencherModelo } from "./planilha-modelo";
+import { preencherAnalise } from "./planilha-analise";
 import { PARAMETROS_PADRAO, type Parametros, type ResultadoUsina, type Usina } from "./types";
 import { tarifaPorSubgrupo, valorCompensado } from "./valor";
 import type { Sheet } from "./grid";
@@ -216,7 +216,7 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
     status = String(sol.Status);
   }
   for (const v of resultado.validacoes ?? []) if (!v.ok && v.nivel === "erro") avisos.push(`${v.titulo}: ${v.detalhe}`);
-  const blob = await preencherModelo(u, resultado, [], p);
+  const blob = await preencherAnalise(u, resultado, [], p);
   const planilha = Buffer.from(await blob.arrayBuffer());
   const carga = cargaContrato(u, p.metaContrato);
   const acoes = { manter: 0, aumentar: 0, reduzir: 0, retirar: 0, incluir: 0 };
@@ -225,7 +225,7 @@ export async function rateioAutomatico(u: Usina, params: Partial<Parametros> = {
   const retiradas = resultado.linhas.filter((l) => l.acao === "retirar" && l.saldoKwh > 0).map(mesesSaldo).filter(Number.isFinite);
   const mantidas = resultado.linhas.filter((l) => l.acao !== "retirar" && l.pctProposto > 0).map(mesesSaldo).filter(Number.isFinite);
   const r1 = (n: number) => Math.round(n * 10) / 10;
-  const sug = sugerirMaximoPlanilha(u, resultado, p);
+  const sug = sugerirMaximoPlanilha(u, resultado, p, u.maximoCompensavelPlanilha, { zerarRetiradas: true });
   const mesesSim = resultado.proposto.meses.length || p.mesesSimulacao || 12;
   const vAtual = valorCompensado(resultado, "atual", p);
   const vProposto = valorCompensado(resultado, "proposto", p);
