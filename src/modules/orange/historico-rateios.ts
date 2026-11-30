@@ -21,6 +21,23 @@ export interface RateioGuardado {
   compensadoMesPropostoKwh?: number;
   compensadoMesAtualKwh?: number;
   ganhoRsAno?: number | null;
+  /**
+   * Entradas e conferências do cálculo (sem números de instalação), para auditar o rateio depois:
+   * período, médias da planilha, consumo por mês, alertas de qualidade e faixa do ganho.
+   */
+  detalhe?: DetalheRateio;
+}
+
+export interface DetalheRateio {
+  periodo: unknown;
+  planilha: ResumoRateioAuto["planilha"];
+  saldoFinalAtualKwh: number;
+  saldoFinalPropostoKwh: number;
+  acoes: ResumoRateioAuto["acoes"];
+  sensibilidade: ResumoRateioAuto["sensibilidade"];
+  qualidade: string[];
+  consumoCompetencias: unknown;
+  avisos: string[];
 }
 
 const INDICE = "orange/rateios.json";
@@ -36,13 +53,13 @@ export async function listarRateios(): Promise<RateioGuardado[]> {
 const nomeArq = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.-]+/g, "_").slice(0, 60);
 
 /** Guarda a planilha e o resumo; falha do banco não derruba o rateio (só não fica no histórico). */
-export async function guardarRateio(usinaId: number, usina: string, competencia: string, resumo: ResumoRateioAuto, planilha: Buffer): Promise<RateioGuardado | null> {
+export async function guardarRateio(usinaId: number, usina: string, competencia: string, resumo: ResumoRateioAuto, planilha: Buffer, detalhe?: DetalheRateio): Promise<RateioGuardado | null> {
   try {
     const em = new Date().toISOString();
     const chave = `orange/coletas/${competencia}/rateio_${nomeArq(usina)}_${em.replace(/[^\d]/g, "").slice(0, 14)}.xlsx`;
     const s = storage();
     await s.save(chave, planilha, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    const item: RateioGuardado = { usinaId, usina, competencia, em, chave, ganhoKwhAno: resumo.ganhoKwhAno, ucs: resumo.ucs, status: resumo.status, cargaContratoPct: resumo.cargaContratoPct, retirar: resumo.acoes.retirar, compensadoMesPropostoKwh: resumo.compensadoMesPropostoKwh, compensadoMesAtualKwh: resumo.compensadoMesAtualKwh, ganhoRsAno: resumo.ganhoRsAno };
+    const item: RateioGuardado = { usinaId, usina, competencia, em, chave, ganhoKwhAno: resumo.ganhoKwhAno, ucs: resumo.ucs, status: resumo.status, cargaContratoPct: resumo.cargaContratoPct, retirar: resumo.acoes.retirar, compensadoMesPropostoKwh: resumo.compensadoMesPropostoKwh, compensadoMesAtualKwh: resumo.compensadoMesAtualKwh, ganhoRsAno: resumo.ganhoRsAno, ...(detalhe ? { detalhe } : {}) };
     const lista = [item, ...(await listarRateios())].slice(0, 100);
     await s.remove(INDICE).catch(() => {});
     await s.save(INDICE, Buffer.from(JSON.stringify(lista), "utf8"), "application/json");

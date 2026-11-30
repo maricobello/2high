@@ -21,7 +21,18 @@ export async function POST(req: Request) {
     const r = await rateioSobDemanda(await clienteLogado(), usinaId, competencia, anteriores);
     if (!r.ok) return json(r);
     const planilha = r.arquivos.find((a) => a.tipo === "rateio");
-    const guardado = planilha ? await guardarRateio(usinaId, r.usina, r.competencia, r.resumo, Buffer.from(planilha.base64, "base64")) : null;
+    const detalhe = {
+      periodo: r.periodo,
+      planilha: r.resumo.planilha,
+      saldoFinalAtualKwh: r.resumo.saldoFinalAtualKwh,
+      saldoFinalPropostoKwh: r.resumo.saldoFinalPropostoKwh,
+      acoes: r.resumo.acoes,
+      sensibilidade: r.resumo.sensibilidade,
+      qualidade: r.resumo.qualidade.map((q) => q.titulo),
+      consumoCompetencias: r.consumoCompetencias,
+      avisos: r.avisos.filter((a) => !a.startsWith("Base:")),
+    };
+    const guardado = planilha ? await guardarRateio(usinaId, r.usina, r.competencia, r.resumo, Buffer.from(planilha.base64, "base64"), detalhe) : null;
     return json({ ...r, guardado: Boolean(guardado) });
   } catch (err) {
     if (err instanceof ErroOrange) return json({ ok: false, erro: err.message });

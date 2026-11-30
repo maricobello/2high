@@ -364,10 +364,14 @@ describe("histórico de rateios", () => {
     const { guardarRateio, listarRateios } = await import("@/modules/orange/historico-rateios");
     const resumo = { ganhoKwhAno: 1000, ucs: 10, status: "Optimal", cargaContratoPct: 95, acoes: { retirar: 2 } } as never;
     const a = await guardarRateio(1, "UFV A", "2026-09", resumo, Buffer.from("x"));
-    const b = await guardarRateio(2, "UFV B", "2026-10", resumo, Buffer.from("y"));
+    const detalhe = { periodo: { mesesPeriodo: 9, mesesInjetada: 5 }, planilha: { injecaoMesKwh: 203741 }, saldoFinalAtualKwh: 1, saldoFinalPropostoKwh: 0, acoes: { retirar: 2 }, sensibilidade: null, qualidade: ["Saldo zero em todas as 12 UCs"], consumoCompetencias: [], avisos: [] } as never;
+    const b = await guardarRateio(2, "UFV B", "2026-10", resumo, Buffer.from("y"), detalhe);
     expect(a?.chave).toMatch(/^orange\/coletas\/2026-09\/rateio_UFV_A_\d{14}\.xlsx$/);
     expect((await listarRateios()).map((r) => r.usina)).toEqual(["UFV B", "UFV A"]);
     expect(guardado.get(b!.chave)?.toString()).toBe("y");
+    // as entradas do cálculo ficam guardadas para auditar o rateio depois
+    expect((await listarRateios())[0].detalhe).toMatchObject({ periodo: { mesesInjetada: 5 }, qualidade: ["Saldo zero em todas as 12 UCs"] });
+    expect((await listarRateios())[1].detalhe).toBeUndefined();
   });
 });
 

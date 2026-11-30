@@ -17,6 +17,7 @@ import { montarResumo, parecerPadrao, type ResumoParecer } from "@/modules/ratei
 import { lerXlsx } from "@/modules/rateio/xlsx";
 import type { ClienteOrange } from "./cliente";
 import type { RateioGuardado } from "./historico-rateios";
+import type { CabecalhoAnalise } from "@/modules/rateio/types";
 import { emParalelo } from "./coleta";
 import {
   compensadaDoPainel,
@@ -55,6 +56,8 @@ export type RespostaRateio =
       acompanhamento: AcompanhamentoRateio | null;
       /** Consumo dos últimos 3 meses: Relatório Gerencial (usado) e totais da página Unidade Rateio GD (para conferir). */
       consumoCompetencias: { competencia: string; relatorioKwh: number | null; unidadeRateio: Record<string, number> | null }[];
+      /** Cabeçalho da análise (período, contratada, gerada, injetada e meses de cada linha). */
+      periodo: Omit<CabecalhoAnalise, "consumo"> | null;
       avisos: string[];
       arquivos: {
         nome: string;
@@ -448,6 +451,18 @@ export async function rateioSobDemanda(
     economia,
     acompanhamento,
     consumoCompetencias,
+    periodo: usina.cabecalhoAnalise
+      ? {
+          inicio: usina.cabecalhoAnalise.inicio,
+          fim: usina.cabecalhoAnalise.fim,
+          mesesPeriodo: usina.cabecalhoAnalise.mesesPeriodo,
+          contratada: usina.cabecalhoAnalise.contratada,
+          gerada: usina.cabecalhoAnalise.gerada,
+          injetada: usina.cabecalhoAnalise.injetada,
+          mesesInjetada: usina.cabecalhoAnalise.mesesInjetada,
+          mesesConsumo: usina.cabecalhoAnalise.mesesConsumo,
+        }
+      : null,
     avisos: [...avisos, ...resumo.avisos],
     arquivos: [
       {
