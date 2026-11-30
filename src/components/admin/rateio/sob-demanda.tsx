@@ -235,14 +235,14 @@ const CAMPOS_UC: Record<string, string> = {
   Nr_Saldo_Kwh: "saldo",
 };
 
-/** Consumo dos últimos 3 meses: o que entra na conta (Energia Total Consumida da Unidade Rateio GD) e o do Relatório Gerencial. */
+/** Consumo de cada mês do período: o que entra na conta (Energia Total Consumida da Unidade Rateio GD) e o do Relatório Gerencial. */
 function ConsumoCompetencias({ linhas }: { linhas: LinhaConsumo[] }) {
   const outros = [...new Set(linhas.flatMap((l) => Object.keys(l.unidadeRateio ?? {})))].filter((k) => !CAMPOS_UC[k]);
   const conhecidos = Object.keys(CAMPOS_UC).filter((k) => linhas.some((l) => l.unidadeRateio?.[k] != null));
   return (
     <div className="rounded-2xl border border-border bg-background/40 p-5">
       <Rotulo>Consumo das UCs por mês</Rotulo>
-      <p className="mt-2 text-xs text-muted">O consumo médio do modelo (C9 ÷ D9) usa a &quot;Energia Total Consumida&quot; da página Unidade Rateio GD de cada mês; sem ela, o consumo do Relatório Gerencial.</p>
+      <p className="mt-2 text-xs text-muted">Consumo médio do modelo (C9 ÷ D9) = soma de todos os meses do período ÷ meses com consumo. Cada mês usa a &quot;Energia Total Consumida&quot; da página Unidade Rateio GD; sem ela, o consumo do Relatório Gerencial.</p>
       <div className="mt-3 overflow-x-auto rounded-xl border border-border">
         <table className="w-full text-sm">
           <thead className="bg-background/60 text-left text-xs text-muted">
@@ -265,7 +265,7 @@ function ConsumoCompetencias({ linhas }: { linhas: LinhaConsumo[] }) {
                   {l.kwh != null ? kwh(l.kwh) : l.relatorioKwh != null ? kwh(l.relatorioKwh) : "-"}
                   {l.fonte && <span className="block text-[11px] font-normal text-muted">{l.fonte === "unidadeRateio" ? "Unidade Rateio GD" : "Relatório Gerencial"}</span>}
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums text-muted">{l.relatorioKwh != null ? kwh(l.relatorioKwh) : "sem relatório"}</td>
+                <td className="px-3 py-2 text-right tabular-nums text-muted">{l.relatorioKwh != null ? kwh(l.relatorioKwh) : "-"}</td>
                 {conhecidos.map((k) => (
                   <td key={k} className="px-3 py-2 text-right tabular-nums text-muted">
                     {l.unidadeRateio?.[k] != null ? kwh(l.unidadeRateio[k]) : "-"}

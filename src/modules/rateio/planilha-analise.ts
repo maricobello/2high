@@ -3,7 +3,7 @@
  *
  * Diferenças para o modelo anterior: cada linha do cabeçalho tem os próprios meses ("Meses c/
  * Dados": contratada e gerada no período inteiro, injetada só nos meses com fatura lida, consumo
- * nos últimos 3 meses), as fórmulas usam a coluna E (médias por mês) e a aba "Notas" lista as UCs
+ * de todos os meses com dado), as fórmulas usam a coluna E (médias por mês) e a aba "Notas" lista as UCs
  * com novo rateio zero e as sem consumo compensável com saldo.
  *
  * O rateio continua sendo o do otimizador: as UCs que ele retira ficam com M = 0 (como o analista
@@ -63,7 +63,7 @@ export function cabecalhoAnalise(u: Usina): CabecalhoAnalise & { estimados: Set<
     injetada: c.injetada ?? 0,
     mesesInjetada: c.meses,
     consumo: consumo.map((x) => ({ competencia: x.competencia, kwh: x.kwh })),
-    mesesConsumo: Math.min(3, consumo.length),
+    mesesConsumo: consumo.length,
     estimados: new Set(consumo.filter((x) => x.estimado).map((x) => x.competencia)),
   };
 }
@@ -114,8 +114,16 @@ export async function preencherAnalise(u: Usina, r: ResultadoUsina, candidatas: 
       nota.font = NOTA;
     }
   });
-  const nCons = Math.max(1, Math.min(cab.mesesConsumo || 3, consumo.length || 1, 9));
-  ws.getCell("C9").value = { formula: `SUM(T4:T${3 + nCons})` };
+  // consumo médio = soma de todos os meses com consumo ÷ quantos são (D9); a tabela tem 9 linhas
+  const comConsumo = cab.consumo.filter((c) => c.kwh > 0);
+  const nCons = Math.max(1, Math.min(cab.mesesConsumo || comConsumo.length || 1, comConsumo.length || 1));
+  if (nCons <= 9) ws.getCell("C9").value = { formula: `SUM(T4:T${3 + nCons})` };
+  else {
+    ws.getCell("C9").value = Math.round(comConsumo.slice(0, nCons).reduce((a, c) => a + c.kwh, 0) * 100) / 100;
+    const nota = ws.getCell("U12");
+    nota.value = `C9 soma os ${nCons} meses; a tabela mostra os 9 mais recentes`;
+    nota.font = NOTA;
+  }
   ws.getCell("D9").value = nCons;
   // máximo compensável: ótimo para estas fórmulas, com as UCs retiradas pelo sistema zeradas
   const sug = sugerirMaximoPlanilha(u, r, p, u.maximoCompensavelPlanilha, { zerarRetiradas: true });

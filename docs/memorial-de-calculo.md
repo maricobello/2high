@@ -75,11 +75,12 @@ fim           = mês da base (último Relatório Gerencial aprovado)
 contratada    = Σ Estimada de todos os meses do período        D6 = meses do período
 gerada        = Geração realizada do período                    D7 = meses do período
 injetada      = Σ Injetada dos meses com fatura da usina lida   D8 = esses meses
-consumida     = Σ "Energia Total Consumida" das UCs nos últimos 3 meses (Unidade Rateio GD)   D9 = 3
+consumida     = Σ "Energia Total Consumida" das UCs em todos os meses do período (Unidade Rateio GD)
+                D9 = meses com consumo (a média divide pela quantidade certa de competências)
 média por mês = total da linha ÷ meses da própria linha         (coluna E)
 ```
 
-O Orange registra Injetada 0 quando a fatura da usina ainda não foi lida, por isso a injeção só conta os meses lidos. O consumo de cada mês é o total "Energia Total Consumida" da página Unidade Rateio GD naquela competência; sem ele, o consumo do Relatório Gerencial (os dois coincidem). Conferido com a planilha da equipe: os três meses batem ao centavo.
+O Orange registra Injetada 0 quando a fatura da usina ainda não foi lida, por isso a injeção só conta os meses lidos. O consumo de cada mês é o total "Energia Total Consumida" da página Unidade Rateio GD naquela competência; sem ele, o consumo do Relatório Gerencial daquele mês. Conferido com a planilha da equipe: os meses batem ao centavo. A planilha da equipe usou só os 3 últimos meses por ser um recorte daquela usina; a regra é somar todos os meses do período e dividir pelos que têm consumo. O Relatório Gerencial pode vir incompleto (em Pajeú I, agosto/2026 somava 38.015 kWh contra 921.029 na Unidade Rateio GD), por isso ele é só reserva.
 
 Por que janeiro: com a janela de 12 meses, a usina da CPFL Paulista entrava com out–dez/2025 (sol forte) e a injeção média subia de 203.741 para 241.550 kWh/mês, inflando o ganho. A equipe usa o ano da base.
 

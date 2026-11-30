@@ -262,9 +262,10 @@ describe("rateio sob demanda", () => {
     expect(r.arquivos.map((a) => a.tipo)).toEqual(["rateio", "ucs", "relatorio"]);
     // período da análise: do 1º mês com injeção (01/2026) até a base (10/2026); injeção em 3 meses
     expect(r.avisos.join(" ")).toMatch(/Injeção média com 3 de 10 meses do período \(01\/2026 a 10\/2026\)/);
-    // consumo dos últimos 3 meses: Relatório Gerencial e totais da Unidade Rateio GD lado a lado
-    expect(r.consumoCompetencias.map((x) => x.competencia)).toEqual(["2026-10", "2026-09", "2026-08"]);
-    expect(r.consumoCompetencias[0].relatorioKwh).toBe(5150);
+    // consumo de todos os meses do período (01 a 10/2026); sem total na Unidade Rateio GD, vale o Relatório Gerencial
+    expect(r.consumoCompetencias.map((x) => x.competencia)).toEqual(["2026-10", "2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"]);
+    expect(r.consumoCompetencias.every((x) => x.fonte === "relatorio" && x.kwh === 5150)).toBe(true);
+    expect(r.periodo?.mesesConsumo).toBe(10);
     expect(r.consumoCompetencias[0].unidadeRateio).toMatchObject({ Nr_Saldo_Kwh: 2700.5, Nr_MediaConsumoCompensavel_Kwh: 5000, Nr_MediaEnergiaCompensada_Kwh: 4850 });
     // a planilha sai no modelo novo e a ferramenta lê de volta os meses de cada linha
     const { importarSheets } = await import("@/modules/rateio/grid");
@@ -290,8 +291,8 @@ describe("rateio sob demanda", () => {
     expect(r.resumo.compensadoMesPropostoKwh).toBeGreaterThan(0);
     expect(r.resumo.tarifaMediaKwh).toBeCloseTo(0.88);
     expect(r.resumo.ganhoRsAno).toBeCloseTo(r.resumo.ganhoKwhAno * 0.88, -1);
-    // lista do rateio da base + totais da Unidade Rateio GD dos 3 últimos meses
-    expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(4);
+    // lista do rateio da base + totais da Unidade Rateio GD de cada um dos 10 meses do período
+    expect(chamadas.filter((x) => x.startsWith("/unidaderateiogd"))).toHaveLength(11);
     const outra = await rateioSobDemanda(cliente, 999, "2026-10");
     expect(outra).toEqual({ ok: false, erro: "Usina não encontrada no Orange para este usuário." });
   }, 60000);
