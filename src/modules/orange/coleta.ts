@@ -16,6 +16,7 @@ import { clienteLogado, type ClienteOrange } from "./cliente";
 import { rateioAutomatico, usinaDasPlanilhas } from "@/modules/rateio/automatico";
 import { lerXlsx } from "@/modules/rateio/xlsx";
 import { filtroGestao, gerencialDaUsina, listarUsinas, painelDaUsina, periodoDoPainel, planilhaGerencial, planilhaUcs, ucsDoRateio, type FiltroGestao, type GerencialUsina, type UsinaGd } from "./gd";
+import { gravarTabela, linhasFaturas, linhasGeracao, linhasRateio, linhasUsinas, type TabelaOrange } from "./tabelas";
 
 export type TipoColeta = "ucs" | "relatorio" | "energia" | "fatura" | "rateio";
 
@@ -64,6 +65,8 @@ export interface IndiceColeta {
   /** Ids das usinas com UCs já baixadas nesta competência. */
   ucsFeitas?: number[];
   usinas?: number;
+  /** Linhas gravadas nas tabelas do Orange no banco nesta competência (migração 0007). */
+  tabelas?: Partial<Record<TabelaOrange, number>>;
 }
 
 const CONFIG = "orange/config.json";
@@ -201,12 +204,25 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
     erros: [],
     gerencial: opcoes.refazerUcs ? [] : (mesma?.gerencial ?? []),
     ucsFeitas: opcoes.refazerUcs ? [] : (mesma?.ucsFeitas ?? []),
+    tabelas: opcoes.refazerUcs ? {} : { ...mesma?.tabelas },
+  };
+
+  // tabelas no banco: uma falha aqui não para a coleta (fica um aviso)
+  let erroTabelas = "";
+  const tabela = async (nome: TabelaOrange, linhas: Parameters<typeof gravarTabela>[1]) => {
+    try {
+      const n = await gravarTabela(nome, linhas);
+      if (n) indice.tabelas = { ...indice.tabelas, [nome]: (indice.tabelas?.[nome] ?? 0) + n };
+    } catch (e) {
+      erroTabelas ||= e instanceof Error ? e.message : "falha";
+    }
   };
 
   // usinas da TIM primeiro (foco do rateio); depois as demais
   const usinas = filtrarUsinas(await listarUsinas(c), config?.filtroUsinas).sort((a, b) => Number(/\bTIM\b/i.test(b.nome)) - Number(/\bTIM\b/i.test(a.nome)));
   indice.usinas = usinas.length;
   if (!usinas.length) indice.erros.push("Nenhuma usina de GD visível para este usuário no Orange.");
+  else await tabela("orange_usinas", linhasUsinas(usinas));
 
   // 1) UCs do rateio: uma planilha por usina (até metade do tempo; o resto continua na próxima)
   let bancoFora = false;
@@ -224,6 +240,7 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
       indice.erros.push(`UCs do rateio (${lote.length} usina(s)): ${e instanceof Error ? e.message : "falha"}`);
       return;
     }
+    await tabela("orange_rateio", linhasRateio(ucs, competencia));
     await emParalelo(lote, 8, Number.POSITIVE_INFINITY, async (u) => {
       const daUsina = ucs.filter((x) => x.usinaId === u.id);
       baixadasAgora.add(u.id);
@@ -279,6 +296,8 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
           g.painelErro = e instanceof Error ? e.message : "falha";
         }
       } else if (filtroErro) g.painelErro = filtroErro;
+      await tabela("orange_faturas", linhasFaturas(u.id, competencia, g.cliente, linhas));
+      await tabela("orange_geracao", linhasGeracao(u.id, g.painel));
       // rateio automático: UCs do rateio + Relatório Gerencial + dados da usina (Gestão de Usinas)
       const per = periodoDoPainel(g.painel);
       const arqUcs = indice.arquivos.find((a) => a.tipo === "ucs" && a.usina === u.nome);
@@ -319,6 +338,7 @@ export async function coletar(config: ConfigColeta | null, competencia = compete
     }
   });
   indice.pendentes = faltam.length - lidas + aguardandoUcs;
+  if (erroTabelas) indice.erros.push(`Dados lidos do Orange, mas as tabelas do banco não foram gravadas (${erroTabelas}). Confira se a migração 0007_orange_tabelas foi aplicada.`);
   if (bancoFora) indice.erros.push(`Dados baixados do Orange, mas não guardados: o banco do site está fora do ar. No Rateio GD, use "Buscar no Orange", que busca na hora sem o banco.`);
 
   // 3) receitas extras, se houver

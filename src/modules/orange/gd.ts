@@ -51,6 +51,14 @@ export interface LinhaGerencial {
   compensadoKwh: number;
   tarifa: number;
   minimoRs: number;
+  /** Modelo do relatório (TipoRemuneracaoVariavel). */
+  modelo: number | null;
+  saldoMensalKwh: number;
+  /** Custo cativo: fatura simulada (ou consumo × tarifa cativo no modelo TIM). */
+  custoCativoRs: number;
+  faturaRecebidaRs: number;
+  custoGdRs: number;
+  economiaRs: number;
 }
 
 export interface GerencialUsina {
@@ -178,24 +186,53 @@ const linhasDoRelatorio = (j: Obj): Obj[] => {
   return grupos.flatMap((g) => (Array.isArray(g.aaData) ? (g.aaData as Obj[]) : []));
 };
 
-export function linhasGerencial(j: Obj): LinhaGerencial[] {
-  return linhasDoRelatorio(j)
-    .map((r) => ({
-      id: txt(r, "Id_Empresa", "Id"),
-      nova: txt(r, "UnidadeConsumidoraNova", "UnidadeConsumidora", "Nr_Instalacao"),
-      antiga: txt(r, "UnidadeConsumidoraAntiga"),
-      apelido: txt(r, "Tx_Apelido"),
-      pct: num(r, "PercentualRateioCompetencia"),
-      consumoKwh: num(r, "NrEnergiaTotalConsumida"),
-      compensadoKwh: num(r, "NrEnergiaCompensada"),
-      tarifa: num(r, "NrTarifaCativo", "NrTarifaDefault"),
-      minimoRs: num(r, "NrValorConsumoMinimo"),
-    }))
-    .filter((l) => /\d/.test(l.nova));
-}
-
 /** Modelos de relatório da TIM no Orange (TipoRemuneracaoVariavel 40 a 43). */
 export const REGRAS_TIM = new Set([40, 41, 42, 43]);
+
+/** Custo cativo, fatura recebida, custo da GD e economia de uma linha, pela regra do modelo (ver somarGerencial). */
+function valoresDaLinha(r: Obj, tim: boolean) {
+  const recebida = num(r, "NrFaturaRecebida");
+  if (tim) {
+    const cativo = num(r, "NrEnergiaTotalConsumida") * num(r, "NrTarifaCativo", "NrTarifaDefault");
+    const gd = num(r, "NrFaturaUsina") + num(r, "Locacao") + num(r, "OperacaoManutencao") + num(r, "AluguelTerreno");
+    return { cativo, recebida, gd, economia: cativo - recebida - gd };
+  }
+  return { cativo: num(r, "NrFaturaSimulada"), recebida, gd: num(r, "Nr_DespesaTotal_Final"), economia: num(r, "NrEconomiaUC") };
+}
+
+const gruposDoRelatorio = (j: Obj): Obj[] => {
+  const d = (j.data ?? {}) as Obj;
+  return Array.isArray(d.list) ? (d.list as Obj[]) : [];
+};
+
+export function linhasGerencial(j: Obj): LinhaGerencial[] {
+  return gruposDoRelatorio(j)
+    .flatMap((g) => {
+      const modelo = Number.isFinite(Number(g.TipoRemuneracaoVariavel)) ? Number(g.TipoRemuneracaoVariavel) : null;
+      const tim = modelo != null && REGRAS_TIM.has(modelo);
+      return (Array.isArray(g.aaData) ? (g.aaData as Obj[]) : []).map((r) => {
+        const v = valoresDaLinha(r, tim);
+        return {
+          id: txt(r, "Id_Empresa", "Id"),
+          nova: txt(r, "UnidadeConsumidoraNova", "UnidadeConsumidora", "Nr_Instalacao"),
+          antiga: txt(r, "UnidadeConsumidoraAntiga"),
+          apelido: txt(r, "Tx_Apelido"),
+          pct: num(r, "PercentualRateioCompetencia"),
+          consumoKwh: num(r, "NrEnergiaTotalConsumida"),
+          compensadoKwh: num(r, "NrEnergiaCompensada"),
+          tarifa: num(r, "NrTarifaCativo", "NrTarifaDefault"),
+          minimoRs: num(r, "NrValorConsumoMinimo"),
+          modelo,
+          saldoMensalKwh: num(r, "NrSaldoMensal"),
+          custoCativoRs: v.cativo,
+          faturaRecebidaRs: v.recebida,
+          custoGdRs: v.gd,
+          economiaRs: v.economia,
+        };
+      });
+    })
+    .filter((l) => /\d/.test(l.nova));
+}
 
 /**
  * Totais do Relatório Gerencial. No modelo TIM o Orange não traz custo cativo nem economia prontos:
@@ -228,29 +265,18 @@ export async function somasUnidadeRateio(c: ClienteOrange, u: UsinaGd, competenc
 
 export function somarGerencial(j: Obj): TotaisGerencial {
   const t: TotaisGerencial = { ucs: 0, consumoKwh: 0, compensadoKwh: 0, saldoKwh: 0, custoCativoRs: 0, faturaRecebidaRs: 0, economiaRs: 0, custoGdRs: 0 };
-  const d = (j.data ?? {}) as Obj;
-  const grupos = Array.isArray(d.list) ? (d.list as Obj[]) : [];
-  for (const g of grupos) {
+  for (const g of gruposDoRelatorio(j)) {
     const tim = REGRAS_TIM.has(Number(g.TipoRemuneracaoVariavel));
     for (const r of Array.isArray(g.aaData) ? (g.aaData as Obj[]) : []) {
       t.ucs++;
-      const consumo = num(r, "NrEnergiaTotalConsumida");
-      const recebida = num(r, "NrFaturaRecebida");
-      t.consumoKwh += consumo;
+      const v = valoresDaLinha(r, tim);
+      t.consumoKwh += num(r, "NrEnergiaTotalConsumida");
       t.compensadoKwh += num(r, "NrEnergiaCompensada");
       t.saldoKwh += num(r, "NrSaldoMensal");
-      t.faturaRecebidaRs += recebida;
-      if (tim) {
-        const cativo = consumo * num(r, "NrTarifaCativo", "NrTarifaDefault");
-        const gd = num(r, "NrFaturaUsina") + num(r, "Locacao") + num(r, "OperacaoManutencao") + num(r, "AluguelTerreno");
-        t.custoCativoRs += cativo;
-        t.custoGdRs += gd;
-        t.economiaRs += cativo - recebida - gd;
-      } else {
-        t.custoCativoRs += num(r, "NrFaturaSimulada");
-        t.custoGdRs += num(r, "Nr_DespesaTotal_Final");
-        t.economiaRs += num(r, "NrEconomiaUC");
-      }
+      t.faturaRecebidaRs += v.recebida;
+      t.custoCativoRs += v.cativo;
+      t.custoGdRs += v.gd;
+      t.economiaRs += v.economia;
     }
   }
   return t;

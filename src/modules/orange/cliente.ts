@@ -12,6 +12,19 @@ export const ORANGE_URL = "https://sistema.orangesystem.com.br";
 
 export class ErroOrange extends Error {}
 
+/** Ações do Orange que gravam algo: o robô nunca as chama, em nenhum método. */
+const NUNCA = /abrircadeado|aprovarversao|criarversao|recalcularenergia|importartotalgd|salvaralteracoesdespesatotal|insertschedule|deletetotvs/i;
+/** Verbos de gravação: bloqueados em POST (as leituras do robô por POST são login, listas e filtros). */
+const GRAVA = /salvar|editar|aprovar|reprovar|excluir|remover|inativar|delete|insert|update|upload|enviar|importar|recalcular|criar|gravar|alterar|cancelar|token|informe/i;
+
+/** Lança se o pedido seria uma ação de gravação no Orange (o robô é somente leitura). */
+export function conferirSomenteLeitura(caminho: string, metodo = "GET") {
+  const rota = caminho.split("?")[0];
+  if (NUNCA.test(rota) || (metodo.toUpperCase() !== "GET" && rota !== "/Login/Login" && GRAVA.test(rota))) {
+    throw new ErroOrange(`Pedido bloqueado: ${rota} grava dados no Orange e o robô é somente leitura.`);
+  }
+}
+
 export class ClienteOrange {
   private cookies = new Map<string, string>();
 
@@ -32,6 +45,7 @@ export class ClienteOrange {
 
   /** Requisição com a sessão; segue redirecionamentos guardando os cookies de cada passo. */
   async pedir(caminho: string, init: RequestInit = {}, passos = 6): Promise<Response> {
+    conferirSomenteLeitura(new URL(caminho, this.base).pathname, init.method);
     let url = new URL(caminho, this.base).toString();
     let opcoes: RequestInit = init;
     for (let i = 0; i < passos; i++) {

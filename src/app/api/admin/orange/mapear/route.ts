@@ -2,6 +2,7 @@ import { z } from "zod";
 import { errorResponse, json } from "@/lib/api";
 import { requireAdmin } from "@/modules/auth/admin";
 import { clienteLogado, ErroOrange } from "@/modules/orange/cliente";
+import { listarUsinas } from "@/modules/orange/gd";
 import { mapearOrange } from "@/modules/orange/mapear";
 
 export const runtime = "nodejs";
@@ -16,7 +17,9 @@ export async function POST(req: Request) {
     await requireAdmin();
     const { extras } = corpo.parse(await req.json().catch(() => ({})));
     const c = await clienteLogado();
-    const mapa = await mapearOrange(c, extras);
+    // tela de cadastro de uma usina (abas Dados Gerais, Geração, Clientes…): só abre, não salva
+    const [primeira] = await listarUsinas(c).catch(() => []);
+    const mapa = await mapearOrange(c, primeira ? [...extras, `/CadastroUsinaGD/Editar/${primeira.id}`] : extras);
     return json({ ok: true, geradoEm: new Date().toISOString(), ...mapa });
   } catch (err) {
     if (err instanceof ErroOrange) return json({ ok: false, erro: err.message }, { status: 200 });

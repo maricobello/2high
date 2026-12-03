@@ -101,18 +101,44 @@ export async function mapearPagina(c: ClienteOrange, caminho: string): Promise<P
 /** Telas de GD e rateio que interessam ao robô. */
 const ALVOS = /usina|rateio|unidade|gerencial|gd\b|geracao|energia|fatura|credito|saldo/i;
 
-export async function mapearOrange(c: ClienteOrange, extras: string[] = []): Promise<{ inicio: PaginaMapa; paginas: PaginaMapa[] }> {
+/** Telas de GD do Orange (v4.0.6871) a mapear sempre; a maioria só mostra dados depois do filtro de competência. */
+export const TELAS_GD = [
+  "/Empresa/Index",
+  "/Fatura/Listar",
+  "/AuditoriaFatura/Index",
+  "/CadastroUsinaGD/Index",
+  "/GestaoUsinaGD/GeracaoGD",
+  "/GestaoConsumoGD/Index",
+  "/GestaoConsumoGD/Financeiro",
+  "/ValidacaoReltatorioGerencial/Index",
+  "/GestaoUsinaGD/RelatorioGerencial",
+  "/RelatorioGD/GestaoMensalGD",
+  "/UnidadeRateioGD/Index",
+];
+
+/**
+ * Mapeia a tela inicial e as telas de GD (lista fixa, extras e links do menu), 4 por vez, até o prazo.
+ * Só abre telas e o JavaScript delas (GET); não envia filtros nem formulários.
+ */
+export async function mapearOrange(c: ClienteOrange, extras: string[] = [], prazoMs = 45_000): Promise<{ inicio: PaginaMapa; paginas: PaginaMapa[]; naoMapeadas: string[] }> {
+  const fim = Date.now() + prazoMs;
   const inicio = await mapearPagina(c, "/");
-  const alvos = [...new Set([...extras, "/GestaoUsinaGD/RelatorioGerencial", ...inicio.links.filter((l) => ALVOS.test(`${l.texto} ${l.href}`)).map((l) => l.href)])]
+  const alvos = [...new Set([...extras, ...TELAS_GD, ...inicio.links.filter((l) => ALVOS.test(`${l.texto} ${l.href}`)).map((l) => l.href)])]
     .filter((h) => h.startsWith("/") && !/logout|sair|login/i.test(h))
-    .slice(0, 14);
+    .slice(0, 24);
   const paginas: PaginaMapa[] = [];
-  for (const a of alvos) {
-    try {
-      paginas.push(await mapearPagina(c, a));
-    } catch (e) {
-      paginas.push({ caminho: a, status: 0, titulo: `erro: ${e instanceof Error ? e.message : "falha"}`, links: [], formularios: [], botoes: [], tabelas: [], scripts: [], endpoints: [] });
+  let i = 0;
+  const trabalhador = async () => {
+    while (i < alvos.length && Date.now() < fim) {
+      const a = alvos[i++];
+      try {
+        paginas.push(await mapearPagina(c, a));
+      } catch (e) {
+        paginas.push({ caminho: a, status: 0, titulo: `erro: ${e instanceof Error ? e.message : "falha"}`, links: [], formularios: [], botoes: [], tabelas: [], scripts: [], endpoints: [] });
+      }
     }
-  }
-  return { inicio, paginas };
+  };
+  await Promise.all(Array.from({ length: 4 }, trabalhador));
+  const feitas = new Set(paginas.map((p) => p.caminho));
+  return { inicio, paginas: alvos.filter((a) => feitas.has(a)).map((a) => paginas.find((p) => p.caminho === a)!), naoMapeadas: alvos.filter((a) => !feitas.has(a)) };
 }

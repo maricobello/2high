@@ -4,7 +4,7 @@ import { Bot, CheckCircle2, CircleDashed, Copy, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 
-type Mapa = { ok: boolean; erro?: string; inicio?: { links: unknown[] }; paginas?: { caminho: string; titulo: string; status: number; endpoints: string[]; formularios: unknown[] }[] };
+type Mapa = { ok: boolean; erro?: string; inicio?: { links: unknown[] }; paginas?: { caminho: string; titulo: string; status: number; endpoints: string[]; formularios: unknown[] }[]; naoMapeadas?: string[] };
 type Totais = { ucs: number; consumoKwh: number; compensadoKwh: number; saldoKwh: number; custoCativoRs: number; faturaRecebidaRs: number; economiaRs: number; custoGdRs: number };
 type Rateio = { ucs: number; ganhoKwhAno: number; cargaContratoPct: number | null; saldoFinalPropostoKwh: number; status: string; chave: string };
 type Gerencial = { usinaId: number; usina: string; competencia: string; cliente: string; status: "ok" | "nao_processado" | "sem_dados"; totais: Totais; regras?: number[]; somas?: Record<string, number>; painel?: Record<string, number | string>; rateio?: Rateio; rateioErro?: string };
@@ -106,10 +106,12 @@ export function RoboOrange() {
   }
 
   async function mapear() {
+    // telas que faltaram por tempo na rodada anterior vão primeiro
+    const extras = mapa?.naoMapeadas?.slice(0, 10) ?? [];
     setOcupado("mapa");
     setMapa(null);
     try {
-      setMapa((await (await fetch("/api/admin/orange/mapear", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Mapa);
+      setMapa((await (await fetch("/api/admin/orange/mapear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extras }) })).json()) as Mapa);
     } catch {
       setMapa({ ok: false, erro: "Não foi possível falar com o servidor." });
     } finally {
@@ -266,7 +268,10 @@ export function RoboOrange() {
               <p className="text-attention">Não mapeou: {mapa.erro}</p>
             ) : (
               <div className="flex flex-wrap items-center gap-3">
-                <span>Mapa pronto: {mapa.paginas?.length ?? 0} telas.</span>
+                <span>
+                  Mapa pronto: {mapa.paginas?.length ?? 0} telas, {new Set(mapa.paginas?.flatMap((p) => p.endpoints)).size} endereços.
+                  {mapa.naoMapeadas?.length ? ` Faltaram ${mapa.naoMapeadas.length} por tempo: clique de novo.` : ""}
+                </span>
                 <Button size="sm" variant="ghost" onClick={() => copiar(JSON.stringify(mapa))}>
                   <Copy className="size-4" /> {copiado ? "Copiado" : "Copiar diagnóstico"}
                 </Button>
