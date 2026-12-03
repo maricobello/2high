@@ -524,3 +524,25 @@ describe("período da análise como a equipe faz", () => {
     expect(r.resumo.planilha.saldoKwh).toBe(3268);
   }, 60000);
 });
+
+describe("captura no Supabase", () => {
+  it("monta as linhas de energia por mês e das UCs do rateio com saldo", async () => {
+    const { linhasEnergia, linhasRateio } = await import("@/modules/orange/banco");
+    const energia = linhasEnergia(348, { "Resumo.09/2026.Injetada": "203.740,6", "Resumo.09/2026.Estimada": 218400, "Resumo.09/2026.Compensada": 241170, "Resumo.08/2026.Injetada": 0, "serie:Geração realizada": 1 });
+    expect(energia).toEqual(
+      expect.arrayContaining([
+        { id_usina: 348, competencia: "2026-09-01", injetada_kwh: 203740.6, estimada_kwh: 218400, compensada_kwh: 241170 },
+        { id_usina: 348, competencia: "2026-08-01", injetada_kwh: 0, estimada_kwh: null, compensada_kwh: null },
+      ]),
+    );
+    const uc = { usinaId: 348, usina: "U", idUnidade: "82614", instalacao: "3.542.844.035-54", apelido: "SP-1", subgrupo: "B3", pct: 1.09, saldoKwh: 35278.72, compensavelKwh: 1261.54, compensadoKwh: 2523.09, rsKwh: 0.9, compensavelMesKwh: 1300, energiaTotalKwh: 1400.5 };
+    const linhas = linhasRateio(348, "2026-09", [uc, { ...uc, pct: 2 }]);
+    expect(linhas).toHaveLength(1); // a mesma instalação vem uma vez só
+    expect(linhas[0]).toMatchObject({ competencia: "2026-09-01", instalacao: "354284403554", instalacao_formatada: "3.542.844.035-54", percentual: 2, saldo_kwh: 35278.72, consumo_compensavel_mes_kwh: 1300, energia_total_consumida_kwh: 1400.5 });
+  });
+
+  it("sem banco configurado, não guarda e não reclama", async () => {
+    const { gravarCaptura } = await import("@/modules/orange/banco");
+    expect(await gravarCaptura({ usinas: [{ id: 1, nome: "U", apelido: "", distribuidora: "X" }] })).toEqual({ linhas: {}, falhas: [] });
+  });
+});

@@ -19,6 +19,7 @@ import type { ClienteOrange } from "./cliente";
 import type { RateioGuardado } from "./historico-rateios";
 import type { CabecalhoAnalise } from "@/modules/rateio/types";
 import { emParalelo } from "./coleta";
+import { gravarCaptura } from "./banco";
 import {
   compensadaDoPainel,
   type FiltroGestao,
@@ -32,7 +33,7 @@ import {
   numeroOrange,
   periodoAnalise,
   periodoDoPainel,
-  somasUnidadeRateio,
+  unidadeRateioDoMes,
   planilhaGerencial,
   planilhaUcs,
   ucsDoRateio,
@@ -295,6 +296,7 @@ export async function rateioSobDemanda(
   const [ano, mes] = competencia.split("-").map(Number);
   const ini = new Date(Date.UTC(ano, mes - 12, 1));
   const inicio12 = `${ini.getUTCFullYear()}-${String(ini.getUTCMonth() + 1).padStart(2, "0")}`;
+  const falhaOutras: { erro: string | null } = { erro: null };
   const filtroP = filtroGestao(c);
   filtroP.catch(() => {});
   const [ger, painel, outras] = await Promise.all([
@@ -316,7 +318,10 @@ export async function rateioSobDemanda(
         return undefined;
       }),
     // UCs desta usina que também estão no rateio de outras usinas da mesma distribuidora (só consulta)
-    creditoDeOutrasUsinas(c, u, todasUsinas, ucs, competencia, inicio12, filtroP).catch(() => null),
+    creditoDeOutrasUsinas(c, u, todasUsinas, ucs, competencia, inicio12, filtroP).catch((e: unknown) => {
+      falhaOutras.erro = e instanceof Error ? e.message : "falha";
+      return null;
+    }),
   ]);
   if (ger?.status === "nao_processado")
     avisos.push(
@@ -341,6 +346,7 @@ export async function rateioSobDemanda(
   };
   const mesesDoPeriodo = Array.from({ length: Math.min(12, pa.mesesPeriodo) }, (_, n) => mesAntes(competencia, n));
   const totaisUcs = new Map<string, Record<string, number> | null>();
+  const ucsPorMes = new Map<string, UcRateio[]>([[competencia, ucs]]);
   const [geradaPeriodo] = await Promise.all([
     pa.inicio === inicio12
       ? Promise.resolve(numeroOrange(painel?.["serie:Geração realizada"]))
@@ -349,7 +355,9 @@ export async function rateioSobDemanda(
           .then((p) => numeroOrange(p["serie:Geração realizada"]))
           .catch(() => 0),
     emParalelo(mesesDoPeriodo, 4, t0 + 30_000, async (comp) => {
-      totaisUcs.set(comp, await somasUnidadeRateio(c, u, comp).catch(() => null));
+      const mesUr = await unidadeRateioDoMes(c, u, comp).catch(() => null);
+      totaisUcs.set(comp, mesUr?.somas ?? null);
+      if (mesUr?.ucs.length) ucsPorMes.set(comp, mesUr.ucs);
     }),
   ]);
   const consumoUr = (comp: string) => {
@@ -358,6 +366,7 @@ export async function rateioSobDemanda(
   };
   // Relatório Gerencial: o da base (já lido) e, como reserva, o dos meses sem total na Unidade Rateio GD
   const relatorios = new Map<string, number | null>();
+  const relatoriosLidos: { competencia: string; ger: GerencialUsina }[] = ger?.status === "ok" ? [{ competencia, ger }] : [];
   relatorios.set(competencia, ger?.status === "ok" && ger.totais.consumoKwh > 0 ? Math.round(ger.totais.consumoKwh * 100) / 100 : null);
   await emParalelo(
     mesesDoPeriodo.filter((comp) => comp !== competencia && consumoUr(comp) == null),
@@ -368,6 +377,7 @@ export async function rateioSobDemanda(
         .then((x) => (x.status === "ok" ? x : gerencialDaUsina(c, u, comp)))
         .catch(() => null);
       relatorios.set(comp, g?.status === "ok" && g.totais.consumoKwh > 0 ? Math.round(g.totais.consumoKwh * 100) / 100 : null);
+      if (g?.status === "ok") relatoriosLidos.push({ competencia: comp, ger: g });
     },
   );
   const consumoCompetencias = mesesDoPeriodo.map((comp) => {
@@ -444,6 +454,15 @@ export async function rateioSobDemanda(
       titulo: "Nenhuma UC desta usina está no rateio de outra usina",
       detalhe: `Conferido nas ${outras.verificadas} outras usinas da ${u.distribuidora} visíveis no seu login do Orange, na mesma competência.`,
     });
+  else
+    // a conferência não aconteceu: deixa registrado o porquê (sem ela, crédito de outra usina passa despercebido)
+    resumo.qualidade.push({
+      nivel: "info",
+      titulo: "UCs em outras usinas: não conferido",
+      detalhe: falhaOutras.erro
+        ? `A consulta às outras usinas falhou (${falhaOutras.erro.slice(0, 120)}).`
+        : `Nenhuma outra usina com a distribuidora "${u.distribuidora || "sem nome"}" no seu login do Orange.`,
+    });
   // o relatório traz saldo nas UCs mas a lista do rateio veio zerada: o saldo não chegou ao cálculo
   if (ger?.status === "ok" && ger.totais.saldoKwh > 0 && !usina.ucs.some((x) => x.saldoKwh > 0))
     resumo.qualidade.unshift({
@@ -459,6 +478,14 @@ export async function rateioSobDemanda(
   const mudancas = mudancasDoRateio(resultado);
   const economia = ger ? economiaDoGerencial(ger, aprovado?.status === "ok" && Boolean(aprovado.versao)) : null;
   const acompanhamento = acompanharAnterior(anteriores, u.id, competencia, painel);
+  // guarda no Supabase o que foi lido (usinas, energia, UCs com saldo e Relatório Gerencial por competência)
+  const captura = await gravarCaptura({
+    usinas: todasUsinas,
+    energia: painel ? [{ usinaId: u.id, painel }] : [],
+    rateios: [...ucsPorMes.entries()].map(([comp, lista]) => ({ usinaId: u.id, competencia: comp, ucs: lista })),
+    relatorios: relatoriosLidos.map((r) => ({ usinaId: u.id, competencia: r.competencia, ger: r.ger })),
+  }).catch((e: unknown) => ({ linhas: {}, falhas: [e instanceof Error ? e.message : "falha"] }));
+  if (captura.falhas.length) avisos.push(`Banco: parte da leitura do Orange não foi guardada (${captura.falhas.join("; ").slice(0, 200)}).`);
   const base = nomeArq(u.nome);
   return json({
     ok: true,

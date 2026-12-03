@@ -37,6 +37,21 @@ Fica em **Rateio GD › Conexão com o Orange**. Não há mais agenda mensal: o 
 - **Economia:** o quadro soma a economia do Relatório Gerencial de cada usina (mesma regra do item 3).
 - **Banco:** o banco é o projeto Supabase **aferi**. No plano gratuito ele pausa por inatividade; para reativar, use **Restore project**.
 
+## Dados guardados no Supabase
+
+Cada rateio sob demanda grava o que leu do Orange (migração `supabase/migrations/0007_orange_dados.sql`), por usina e competência:
+
+| Tabela | Conteúdo | Chave |
+|---|---|---|
+| `orange_usinas` | usinas do login (nome, apelido, distribuidora) | id_usina |
+| `orange_energia_mensal` | injetada, estimada (contrato) e compensada de cada mês (bloco Energia) | id_usina, competência |
+| `orange_rateio_uc` | UCs do rateio de cada mês do período: percentual, saldo de créditos, compensável (médio e do mês), compensado, energia total consumida, R$/kWh | id_usina, competência, instalação (só dígitos) |
+| `orange_relatorio_gerencial` | totais do Relatório Gerencial (versão aprovada quando houver): consumo, compensado, saldo, custo cativo, fatura recebida, custos da GD, economia e soma de cada coluna | id_usina, competência |
+
+O login do Orange fica só nas variáveis `ORANGE_USUARIO` e `ORANGE_SENHA` da Vercel (sensíveis). O acesso funciona do servidor (região São Paulo), sem captcha. O robô só faz consultas; um teste confere que nenhuma ação de gravação do Orange é chamada.
+
+**Mapear telas** (Rateio GD › Conexão com o Orange) visita as telas de empresas, faturas, validação de faturas, cadastro e ficha da usina, geração, consumo, financeiro, validação do relatório, relatório gerencial, gestão mensal e unidade rateio, e lista as chamadas que cada uma faz. O mapa (só a estrutura, sem dados de cliente) fica guardado em `orange/mapa.json` para programar as próximas capturas.
+
 ## Endereços do Orange (somente consulta)
 
 Todos foram tirados do JavaScript público das telas. A sessão é aberta pelo login do formulário.

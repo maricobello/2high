@@ -28,6 +28,10 @@ export interface UcRateio {
   compensavelKwh: number;
   compensadoKwh: number;
   rsKwh: number;
+  /** Consumo compensável da própria competência (não a média). */
+  compensavelMesKwh?: number;
+  /** "Energia Total Consumida" da UC na competência. */
+  energiaTotalKwh?: number;
 }
 
 export interface TotaisGerencial {
@@ -155,6 +159,8 @@ export function lerUcs(j: Obj, usinas: UsinaGd[]): UcRateio[] {
         saldoKwh: num(r, "Nr_Saldo_Kwh", "Nr_Saldo_Kwh_F"),
         compensavelKwh: num(r, "Nr_MediaConsumoCompensavel_Kwh", "Nr_MediaConsumoCompensavel_Kwh_F"),
         compensadoKwh: num(r, "Nr_MediaEnergiaCompensada_Kwh", "Nr_MediaEnergiaCompensada_Kwh_F"),
+        compensavelMesKwh: num(r, "Nr_ConsumoCompensavel_Kwh", "Nr_ConsumoCompensavel_Kwh_F"),
+        energiaTotalKwh: num(r, "Nr_EnergiaTotalConsumida_Kwh", "Nr_EnergiaTotalConsumida_Kwh_F"),
         rsKwh: num(r, "Nr_RsKwh", "Nr_RsKwh_F"),
       };
     })
@@ -208,6 +214,11 @@ export const REGRAS_TIM = new Set([40, 41, 42, 43]);
  * campo numérico não vem.
  */
 export async function somasUnidadeRateio(c: ClienteOrange, u: UsinaGd, competencia: string): Promise<Record<string, number>> {
+  return (await unidadeRateioDoMes(c, u, competencia)).somas;
+}
+
+/** Lista Unidade Rateio GD de uma usina numa competência: as UCs (lidas) e a soma de cada campo numérico. */
+export async function unidadeRateioDoMes(c: ClienteOrange, u: UsinaGd, competencia: string): Promise<{ ucs: UcRateio[]; somas: Record<string, number> }> {
   const j = await pedirJson(c, "/unidaderateiogd/getpercentualrateiobyidsusina", {
     method: "POST",
     body: JSON.stringify({ usinaIds: [u.id], competencia: mesAno(competencia) }),
@@ -223,7 +234,10 @@ export async function somasUnidadeRateio(c: ClienteOrange, u: UsinaGd, competenc
       if (typeof v === "number" || (typeof v === "string" && NUMERICO.test(v))) somas[base] = (somas[base] ?? 0) + numeroOrange(v);
     }
   }
-  return Object.fromEntries(Object.entries(somas).map(([k, v]) => [k, Math.round(v * 100) / 100]));
+  return {
+    ucs: lerUcs(j, [u]).filter((x) => x.usinaId === u.id),
+    somas: Object.fromEntries(Object.entries(somas).map(([k, v]) => [k, Math.round(v * 100) / 100])),
+  };
 }
 
 export function somarGerencial(j: Obj): TotaisGerencial {
