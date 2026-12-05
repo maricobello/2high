@@ -12,83 +12,54 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const out = join(root, "tests/prints");
 await mkdir(out, { recursive: true });
 const html = await readFile(join(root, "dist/index.html"));
-const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(html); }).listen(0);
+const server = createServer(async (req, res) => {
+  const p = new URL(req.url, "http://x").pathname;
+  if (p.startsWith("/art/")) {
+    try { const b = await readFile(join(root, "dist", p.replace(/\.\./g, ""))); res.writeHead(200, { "content-type": "image/webp" }); return res.end(b); }
+    catch { res.writeHead(404); return res.end(); }
+  }
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(html);
+}).listen(0);
 const url = `http://localhost:${server.address().port}/`;
-const PLAY_SECS = +(process.argv[2] || 60);
+const PLAY_SECS = +(process.argv[2] || 90);
 
 const browser = await chromium.launch();
 const errors = [];
 
 async function playFor(page, secs, tag) {
   const end = Date.now() + secs * 1000;
-  let shots = 0, actions = 0, shotGame = false;
+  let turns = 0, shot = false;
   page.setDefaultTimeout(2500);
   while (Date.now() < end) {
-    try { if (await step()) return { over: true, actions }; }
-    catch (e) { if (!/Timeout|detached|not attached|intercepts|outside/.test(e.message)) throw e; await page.waitForTimeout(150); }
+    try {
+      if (await page.locator(".result").count()) return { over: true, turns };
+      const co = page.locator(".coach [data-co=next]");
+      if (await co.count()) {
+        if (!shot) { await page.screenshot({ path: join(out, `${tag}-tutorial.png`) }); }
+        await co.click(); await page.waitForTimeout(150); continue;
+      }
+      const go = page.locator('.mt-bar [data-act="go"]:not([disabled])');
+      if (!(await go.count())) { await page.waitForTimeout(200); continue; }
+      for (let k = 0; k < 4; k++) {
+        const hc = page.locator(".mt-hand .hc:not(.cant)");
+        const n = await hc.count();
+        if (!n) break;
+        await hc.nth(Math.floor(Math.random() * n)).click();
+        const alts = page.locator(".alt.can");
+        const m = await alts.count();
+        if (!m) break;
+        await alts.nth(Math.floor(Math.random() * m)).locator(".side.me").click({ force: true });
+        await page.waitForTimeout(120);
+      }
+      turns++;
+      if (turns === 3 && !shot) { shot = true; await page.screenshot({ path: join(out, `${tag}-partida.png`) }); }
+      await go.click();
+      await page.waitForTimeout(900);
+      if (turns === 2) await page.screenshot({ path: join(out, `${tag}-revelando.png`) });
+    } catch (e) { if (!/Timeout|detached|not attached|intercepts|outside/.test(e.message)) throw e; await page.waitForTimeout(150); }
   }
   page.setDefaultTimeout(30000);
-  return { over: false, actions };
-
-  async function step() {
-    if (await page.locator(".result").count()) return true;
-    const pr = page.locator("#prompt:not([hidden]) .pr-in");
-    if (await pr.count()) {
-      const opt = pr.locator("[data-opt]");
-      const ids = await opt.evaluateAll((els) => els.map((e) => e.dataset.opt));
-      if (ids.includes("first")) await pr.locator('[data-opt="first"]').click();
-      else if (ids.includes("no")) await pr.locator('[data-opt="no"]').click();
-      else if (ids.includes("ok")) await pr.locator('[data-opt="ok"]').click();
-      else if (ids.includes("__ok")) {
-        const ok = pr.locator('[data-opt="__ok"]');
-        let guard = 0;
-        while (await ok.isDisabled() && guard < ids.length) {
-          const cand = pr.locator(".po:not(.on)").nth(0);
-          if (!(await cand.count())) break;
-          await cand.click();
-          guard++;
-        }
-        if (await ok.isDisabled() && ids.includes("__skip")) await pr.locator('[data-opt="__skip"]').click();
-        else if (!(await ok.isDisabled())) await ok.click();
-        else await pr.locator(".po").first().click();
-      } else if (ids.length) await opt.first().click();
-      actions++;
-      await page.waitForTimeout(120);
-      return;
-    }
-    if (await page.locator("#insp:not([hidden])").count()) {
-      const acts = page.locator("#insp .insp-acts .btn");
-      if (await acts.count()) {
-        if (shots === 0) { await page.screenshot({ path: join(out, `${tag}-inspetor.png`) }); shots++; }
-        await acts.first().click();
-      } else await page.locator('#insp [data-act="close-insp"]').click();
-      actions++;
-      await page.waitForTimeout(150);
-      return;
-    }
-    if (await page.locator(".actbar.targeting").count()) {
-      const t = page.locator(".match .tgt").first();
-      if (await t.count()) await t.click({ force: true }); else await page.locator('[data-act="cancel-target"]').click();
-      actions++;
-      return;
-    }
-    const pass = page.locator('.actbar [data-act="pass"]:not([disabled])');
-    if (await pass.count()) {
-      const grand = page.locator('[data-act="grand"]');
-      if (await grand.count()) { await grand.click(); return; }
-      const playable = page.locator(".match .playable");
-      const n = await playable.count();
-      if (n && Math.random() < 0.85) {
-        await playable.nth(Math.floor(Math.random() * n)).click({ force: true });
-        await page.waitForTimeout(150);
-        if (!(await page.locator("#insp:not([hidden])").count())) await pass.click().catch(() => {});
-      } else await pass.click().catch(() => {});
-      actions++;
-      if (actions >= 12 && !shotGame && !(await page.locator(".banner, .showcase:not([hidden]), .modal").count())) { shotGame = true; await page.waitForTimeout(400); await page.screenshot({ path: join(out, `${tag}-partida.png`) }); }
-      return;
-    }
-    await page.waitForTimeout(200);
-  }
+  return { over: false, turns };
 }
 
 for (const [tag, ctxOpts] of [["pc", { viewport: { width: 1366, height: 820 }, deviceScaleFactor: 1 }], ["cel", { ...devices["iPhone 13"] }]]) {
@@ -118,7 +89,7 @@ for (const [tag, ctxOpts] of [["pc", { viewport: { width: 1366, height: 820 }, d
     if (go === "decksScreen") {
       await page.click("[data-copy]");
       await page.waitForSelector(".builder");
-      await page.locator("#bpool .cslot").first().click();
+      await page.locator("#bpool .cslot").nth(14).click();
       await page.screenshot({ path: join(out, `${tag}-montagem.png`) });
       if (tag === "cel") { await page.click('[data-tab="deck"]'); await page.screenshot({ path: join(out, `${tag}-montagem-lista.png`) }); }
       await page.click(".tb-back");
@@ -132,10 +103,10 @@ for (const [tag, ctxOpts] of [["pc", { viewport: { width: 1366, height: 820 }, d
   await page.waitForSelector(".deckpick");
   await page.screenshot({ path: join(out, `${tag}-escolher-baralho.png`) });
   await page.click(".deckpick [data-ok]");
-  await page.waitForSelector(".match");
+  await page.waitForSelector(".mt");
   const r = await playFor(page, PLAY_SECS, tag);
   await page.screenshot({ path: join(out, `${tag}-${r.over ? "resultado" : "partida-final"}.png`) });
-  console.log(`[${tag}] online=${!!online} ações=${r.actions} terminou=${r.over}`);
+  console.log(`[${tag}] online=${!!online} turnos=${r.turns} terminou=${r.over}`);
   await ctx.close();
 }
 

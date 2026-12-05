@@ -107,16 +107,16 @@ export function watchRoom(id, onPlaying) {
   return () => { done = true; clearInterval(iv); sb.removeChannel(ch); };
 }
 
-// Canal da partida: guarda as decisões em ordem e entrega a quem pedir.
+// Canal da partida: guarda as jogadas de cada turno (uma por jogador) e entrega a quem pedir.
 export class Link {
   constructor(matchId, me) {
     this.id = matchId;
     this.me = me;
     this.store = new Map();
-    this.seq = 0;
     this.waiters = [];
     this.onStatus = null;
   }
+  key(player, t) { return `${player}:${t}`; }
   async start() {
     await this.fetch();
     this.initial = this.store.size;
@@ -131,34 +131,32 @@ export class Link {
     heartbeat(this.id).then((s) => this.onBeat?.(s)).catch(() => {});
   }
   async fetch() {
-    const from = this.store.size;
-    const { data, error } = await sb.from("moves").select("seq, player, payload").eq("match_id", this.id).gte("seq", from).order("seq");
+    const { data, error } = await sb.from("moves").select("seq, player, t, payload").eq("match_id", this.id).order("seq");
     if (error) throw error;
     for (const r of data) this.add(r);
   }
   add(r) {
-    if (this.store.has(r.seq)) return;
-    this.store.set(r.seq, r);
+    const t = r.t ?? r.payload?.t;
+    const k = this.key(r.player, t);
+    if (this.store.has(k)) return;
+    this.store.set(k, r.payload);
     const w = this.waiters;
     this.waiters = [];
     w.forEach((f) => f());
   }
-  replaying() { return this.store.has(this.seq); }
-  take() { return this.store.get(this.seq++).payload; }
-  async next() {
-    const s = this.seq;
-    while (!this.store.has(s)) await new Promise((r) => this.waiters.push(r));
-    this.seq++;
-    return this.store.get(s).payload;
+  has(player, t) { return this.store.has(this.key(player, t)); }
+  get(player, t) { return this.store.get(this.key(player, t)); }
+  async wait(player, t) {
+    while (!this.has(player, t)) await new Promise((r) => this.waiters.push(r));
+    return this.get(player, t);
   }
-  async push(payload) {
-    const s = this.seq++;
-    this.store.set(s, { seq: s, player: this.me, payload });
-    for (let i = 0; i < 5; i++) {
-      try { await rpc("push_move", { p_match: this.id, p_seq: s, p_payload: payload }); return; }
+  async push(t, plays) {
+    const payload = { t, plays };
+    this.store.set(this.key(this.me, t), payload);
+    for (let i = 0; i < 6; i++) {
+      try { await rpc("push_play", { p_match: this.id, p_t: t, p_payload: payload }); return; }
       catch (e) {
-        if (/fora de ordem/.test(e.message)) { await this.fetch().catch(() => {}); return; }
-        if (/encerrada/.test(e.message)) return;
+        if (/encerrada|já enviada/.test(e.message)) return;
         await new Promise((r) => setTimeout(r, 600 * (i + 1)));
       }
     }
@@ -172,41 +170,28 @@ export class Link {
   }
 }
 
-// Controladores das partidas online.
+// Controladores das partidas online. Cada turno: o jogador local escolhe e envia;
+// o remoto só espera a jogada chegar. Ao recarregar, as jogadas salvas são refeitas.
 export function onlineLocal(ui, link) {
   return {
-    kind: "human",
-    async getAction() {
-      if (link.replaying()) return link.take().a;
-      ui.catchUp();
-      const a = await ui.awaitAction();
-      const clean = { t: a.t, uid: a.uid, key: a.key, target: a.target, rk: a.rk, lvl: a.lvl };
-      await link.push({ a: clean });
-      return clean;
-    },
-    async choose(g, pid, spec) {
-      if (spec.kind === "view") return link.store.has(link.seq) && ui.fast ? [] : ui.prompt(spec);
-      if (link.replaying()) return link.take().v;
-      ui.catchUp();
-      const v = await ui.prompt(spec);
-      await link.push({ v });
-      return v;
+    async plan(g, pid) {
+      if (link.has(pid, g.t)) return link.get(pid, g.t).plays;
+      ui.catchUp?.();
+      const plays = await ui.plan(g, pid);
+      await link.push(g.t, plays);
+      return plays;
     },
   };
 }
 export function onlineRemote(ui, link) {
   return {
-    kind: "remote",
-    async getAction() {
-      if (!link.replaying()) ui.catchUp();
-      return (await link.next()).a;
-    },
-    async choose(g, pid, spec) {
-      if (spec.kind === "view") return [];
-      if (!link.replaying()) { ui.catchUp(); ui.setStatus(`${g.P(pid).name} está escolhendo…`); }
-      const v = (await link.next()).v;
-      ui.setStatus("");
-      return v;
+    async plan(g, pid) {
+      if (link.has(pid, g.t)) return link.get(pid, g.t).plays;
+      ui.catchUp?.();
+      ui.setOppStatus?.("thinking");
+      const p = await link.wait(pid, g.t);
+      ui.setOppStatus?.("ready");
+      return p.plays;
     },
   };
 }

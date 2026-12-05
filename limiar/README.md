@@ -1,29 +1,37 @@
-# Limiar
+# Limiar: Três Altares
 
-Card game online baseado no livro de regras "Iniciativa Limiar" (v0.6): três seitas, rituais com PR/VR,
-intensidades I–III e Grande Ritual. Partidas contra a máquina, com amigos (sala por código/link) e
-ranqueadas (Elo), pacotes de 3 cartas a cada 2 horas, coleção e montagem de baralhos.
+Card game online com os personagens e seitas da "Iniciativa Limiar". Partida curta: 6 turnos e 3 altares;
+a energia cresce a cada turno (turno 1 = 1, turno 6 = 6), os dois jogadores colocam personagens em segredo
+e as cartas viram juntas. Vence quem tiver mais força em 2 dos 3 altares (empate: força total).
 
-- `src/engine.js` motor de regras determinístico (mesma semente + mesmas decisões = mesma partida)
-- `src/ai.js` adversário da máquina (3 níveis)
-- `src/match.js` tela da partida; `src/main.js` demais telas; `src/net.js` Supabase e sincronização
-- `supabase/` esquema, funções e cartas (projeto `limiar-jogo`)
+Partidas contra a máquina (3 níveis), com amigos (sala por código/link) e ranqueadas (Elo), pacotes de
+3 cartas a cada 2 horas, coleção e montagem de baralhos (12 personagens diferentes).
+
+- `src/cards.js` 30 personagens, 8 altares, baralhos iniciais (e os textos para gerar a arte)
+- `src/engine.js` motor determinístico (mesma semente + mesmas jogadas = mesma partida)
+- `src/ai.js` máquina: testa combinações de cartas e altares numa cópia da partida
+- `src/match.js` tela da partida e tutorial; `src/main.js` demais telas; `src/net.js` Supabase e sincronização
+- `art/` retratos e altares em WebP, gerados com FLUX (Pollinations, grátis) por `scripts/arte.py`
+- `supabase/` esquema, funções e cartas (projeto `limiar-jogo`); `03_tres_altares.sql` é a mecânica atual
 
 ## Comandos
 
 ```
 npm ci
-npm test          # 360 partidas IA x IA + simulação online (dois motores)
-npm run dev       # build + servidor em http://localhost:5174
-npm run build     # dist/index.html (arquivo único)
-node tests/smoke.mjs 60   # navegador: PC e celular, prints em tests/prints/
+npm test                      # regras, IA x IA e simulação online (dois motores)
+npm run dev                   # build + servidor em http://localhost:5174
+npm run build                 # dist/index.html + dist/art/
+node tests/smoke.mjs 90       # navegador: PC e celular contra a máquina, prints em tests/prints/
+node tests/online.mjs [url]   # dois navegadores online de verdade (cria contas zzteste_*; apague depois)
+node scripts/sql-cartas.mjs   # INSERT das cartas para o banco
 ```
 
 `?demo=pacote` mostra a abertura de pacote sem servidor.
 
 ## Online
 
-Login só com apelido (login anônimo do Supabase: precisa estar ligado em Authentication → Providers).
-Cada navegador roda o motor inteiro; só as decisões vão para a tabela `moves`. Por isso um cliente
-modificado consegue ver a mão do adversário: aceitável para jogar entre amigos, não para torneio com prêmio.
-O resultado é confirmado pelos dois lados (quem admite derrota encerra na hora; divergência vira "disputed").
+Login só com apelido (login anônimo do Supabase). Cada navegador roda o motor inteiro; só as jogadas de
+cada turno vão para a tabela `moves` (uma por jogador por turno, função `push_play`). Ao recarregar,
+as jogadas salvas são refeitas. Um cliente modificado consegue ver a mão do adversário: aceitável para
+jogar entre amigos, não para torneio com prêmio. O resultado é confirmado pelos dois lados (quem admite
+derrota encerra na hora; empate e vitória precisam dos dois; divergência vira "disputed").

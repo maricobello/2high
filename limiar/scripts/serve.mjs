@@ -10,7 +10,8 @@ createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
   try {
     const body = await readFile(join(root, path.endsWith("/") ? `${path}index.html` : path));
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    const type = path.endsWith(".webp") ? "image/webp" : "text/html; charset=utf-8";
+    res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
     res.end(body);
   } catch {
     res.writeHead(404).end("não encontrado");
