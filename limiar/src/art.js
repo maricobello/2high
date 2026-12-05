@@ -1,5 +1,5 @@
-// Arte das cartas: selos geométricos gerados a partir do nome de cada carta.
-import { DEFS, AFF_NAME, TYPE_NAME, RARITY_NAME } from "./cards.js";
+// Arte das cartas: retratos (art/*.webp) sobre um selo geométrico de reserva.
+import { DEFS, SEITAS, RARITY_NAME } from "./cards.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -65,44 +65,30 @@ export function monogram(d) {
   return (w[0]?.[0] || "") + (w.length > 1 ? w[w.length - 1][0] : w[0]?.[1] || "");
 }
 
-export const affClass = (d) => "a-" + (d.aff ? (d.aff.find((a) => a !== "N") || "N") : d.type === "mat" ? "M" : "X");
-const affLabel = (d) => (d.aff || []).map((a) => `<i class="aff aff-${a}" title="${AFF_NAME[a]}">${a === "K" ? "K" : a}</i>`).join("");
+export const affClass = (d) => "a-" + (d?.s || "N");
+const artOf = (d) => `art/${d.artId || d.id}.webp`;
+export const portrait = (d, lazy = true) => `<span class="pt">${sigil(d.id)}<img src="${artOf(d)}" alt="" ${lazy ? 'loading="lazy"' : ""} decoding="async" onerror="this.remove()"></span>`;
 
-// Texto de regras com termos-chave destacados.
-const KEYS = ["Suprima", "Suprime", "Supressão", "Atrase", "Atrasar", "Corrompa", "Contamine", "Proteja", "Acelere", "Desfaça", "Busque", "busque", "Recupere", "recupere", "Mob", "Manifestação", "Alternância"];
-const keyRe = new RegExp(`\\b(${KEYS.join("|")})\\b`, "g");
-export const ruleText = (t) => esc(t).replace(keyRe, "<b>$1</b>");
-
-// Carta completa (mão, inspeção, coleção, pacotes).
-export function cardHTML(id, { size = "m", key, extra = "", rarity = true, foil = false, count, owned, attrs = "" } = {}) {
+// Carta de personagem (mão, coleção, pacotes, detalhes).
+export function cardHTML(id, { size = "m", extra = "", foil = false, count, owned, attrs = "", pow, lazy = true } = {}) {
   const d = DEFS[id];
   if (!d) return "";
-  const cls = ["card", `t-${d.type}`, affClass(d), `sz-${size}`, rarity && d.rarity ? `r-${d.rarity}` : "", foil ? "foil" : "", extra].join(" ");
-  const top =
-    d.type === "cond" ? `<span class="cf-cost" title="Mobilização">${d.mob === "esp" ? "✦" : d.mob}</span>`
-    : d.type === "ritual" ? `<span class="cf-cost" title="Preparação">PR ${d.pr}</span>`
-    : d.type === "interv" ? `<span class="cf-cost" title="Custo em AP">${d.ap} AP</span>`
-    : d.type === "mat" ? `<span class="cf-cost cf-vr" title="Valor Ritualístico">${d.vr}</span>`
-    : "";
-  const stats = d.type === "cond"
-    ? `<div class="cf-stats"><span class="st-imp" title="Impacto">${d.imp}</span><span class="st-int" title="Integridade">${d.int}</span>${d.rr ? `<span class="st-rr" title="Resistência Ritualística">${d.rr}</span>` : ""}</div>`
-    : "";
-  let body = "";
-  if (size === "l") {
-    if (d.type === "ritual") {
-      body = `<div class="cf-levels">${d.texts.map((t, i) => `<div class="lv"><span class="lv-n">${["I", "II", "III"][i]}</span><span class="lv-c">${d.costs[i]} VR</span><span class="lv-t">${ruleText(t)}</span></div>`).join("")}</div>`;
-    } else if (d.type === "grand") {
-      body = `<div class="cf-text">${d.mandatory.map((m) => esc(DEFS[m].name)).join(", ")} concluídos. ${ruleText(d.text)} Executor de ${AFF_NAME[d.aff[0]]}.</div>`;
-    } else if (d.text) body = `<div class="cf-text">${ruleText(d.text)}</div>`;
-  }
-  const meta = size === "l" ? `<div class="cf-meta">${TYPE_NAME[d.type]}${d.rarity ? ` · <span class="rar rar-${d.rarity}">${RARITY_NAME[d.rarity]}</span>` : ""}</div>` : "";
+  const cls = ["card", affClass(d), `sz-${size}`, d.rarity ? `r-${d.rarity}` : "", foil ? "foil" : "", extra].join(" ");
+  const p = pow ?? d.pow;
+  const pc = p > d.pow ? "up" : p < d.pow ? "down" : "";
+  const text = size === "m" || size === "l" ? `<div class="cd-text">${esc(d.text || "Sem habilidade.")}</div>` : "";
+  const meta = size === "l" ? `<div class="cd-meta">${esc(SEITAS[d.s]?.name || "")}${d.rarity ? ` · <span class="rar rar-${d.rarity}">${RARITY_NAME[d.rarity]}</span>` : ""}</div>` : "";
   const cnt = count != null ? `<span class="cf-count${owned === 0 ? " zero" : ""}">${count}</span>` : "";
-  return `<div class="${cls}" ${key ? `data-k="${key}"` : ""} ${attrs}>
-    <div class="cf-top">${top}<span class="cf-affs">${affLabel(d)}</span></div>
-    <div class="cf-art">${sigil(id)}${d.type === "cond" ? `<span class="cf-mono">${esc(monogram(d))}</span>` : d.type === "mat" ? `<span class="cf-mono cf-big">${d.vr}</span>` : ""}</div>
-    <div class="cf-name">${esc(d.name)}</div>${d.sub ? `<div class="cf-sub">${esc(d.sub)}</div>` : ""}
-    ${body}${stats}${meta}${cnt}
+  return `<div class="${cls}" ${attrs}>
+    ${portrait(d, lazy)}
+    ${d.token ? "" : `<span class="cd-cost" title="Custo">${d.cost}</span>`}
+    <span class="cd-pow ${pc}" title="Força">${p}</span>
+    <div class="cd-body"><div class="cd-name">${esc(d.name)}</div>${text}${meta}</div>${cnt}
   </div>`;
+}
+
+export function altarArt(a) {
+  return `<img class="al-img" src="art/altar-${a.id}.webp" alt="" decoding="async" onerror="this.remove()">`;
 }
 
 export function cardBack(key, extra = "") {

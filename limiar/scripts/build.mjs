@@ -1,6 +1,7 @@
 // Junta o jogo num HTML único (JS, CSS e fontes embutidos) em dist/index.html.
 import { build } from "esbuild";
-import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rm, cp } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
@@ -35,4 +36,5 @@ const page = html.replace(STYLE, () => `<style>${css}</style>`).replace(SCRIPT, 
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 await writeFile(join(dist, "index.html"), page);
+if (existsSync(join(root, "art"))) await cp(join(root, "art"), join(dist, "art"), { recursive: true });
 console.log(`dist/index.html ${(page.length / 1024).toFixed(0)} KB`);

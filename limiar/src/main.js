@@ -1,9 +1,9 @@
 // Telas do jogo: entrada, início, pacotes, coleção, baralhos, ranking e partidas.
-import { DEFS, DECKS, AFF_NAME, TYPE_NAME, RARITY_NAME, ALL_CARDS } from "./cards.js";
-import { Game, starterDeck, validateDeck } from "./engine.js";
+import { DEFS, SEITAS, RARITY_NAME, POOL, STARTERS, DECK_SIZE, ALTARS, isStarter } from "./cards.js";
+import { Game, validateDeck } from "./engine.js";
 import { aiController } from "./ai.js";
 import { MatchUI } from "./match.js";
-import { cardHTML, cardBack, esc, LOGO, sigil, rupturaSVG, affClass } from "./art.js";
+import { cardHTML, cardBack, esc, LOGO, rupturaSVG, affClass, portrait } from "./art.js";
 import * as F from "./fx.js";
 import { sfx, isMuted, setMuted, unlockAudio, buzz } from "./audio.js";
 import * as N from "./net.js";
@@ -11,14 +11,15 @@ import * as N from "./net.js";
 const app = document.getElementById("app");
 const S = {
   online: false, user: null, profile: null, coll: {}, decks: [], pack: null, packSkew: 0,
-  openMatch: null, aiLevel: +(localStorage.getItem("limiar.ai") ?? 1), deckPick: localStorage.getItem("limiar.deck") || "starter:bsb",
+  openMatch: null, aiLevel: +(localStorage.getItem("limiar.ai") ?? 1), deckPick: localStorage.getItem("limiar.deck") || "starter:C",
 };
+const ALTAR_NAME = (id) => ALTARS.find((a) => a.id === id)?.name || id;
 const RANKS = [[1500, "Guardião do Limiar"], [1350, "Arauto"], [1200, "Ocultista"], [1050, "Condutor"], [900, "Iniciado"], [0, "Curioso"]];
 const rankOf = (elo) => RANKS.find(([m]) => elo >= m)[1];
 const RAR_ORDER = { comum: 0, incomum: 1, rara: 2, lendaria: 3 };
 const RAR_COLOR = { comum: "#b8b0c4", incomum: "#5fc8b4", rara: "#5b9bff", lendaria: "#ffb547" };
 const AI_NAMES = ["Aprendiz", "Ocultista", "Arauto"];
-const POOL = ALL_CARDS.filter((d) => d.type !== "grand");
+const AI_LEVELS = ["facil", "normal", "dificil"];
 let cleanup = [];
 let pollPack = 0;
 
@@ -67,13 +68,24 @@ const fmtTime = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
 };
-const factionOf = (deck) => (DEFS[deck.grand]?.aff?.[0]) || "N";
-const deckFaction = (deck) => Object.values(DECKS).find((d) => d.aff === factionOf(deck));
-function owned(id) { return (DEFS[id]?.qty || 0) + (S.coll[id]?.qty || 0); }
+// seita que mais aparece no baralho
+function deckSeita(data) {
+  const n = { C: 0, K: 0, D: 0 };
+  for (const id of data?.cards || []) if (DEFS[id]) n[DEFS[id].s]++;
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0];
+}
+function owned(id) { return (isStarter(id) ? 1 : 0) + (S.coll[id]?.qty || 0); }
+function deckErrors(data) {
+  const errs = validateDeck(data);
+  const miss = (data?.cards || []).filter((id) => DEFS[id] && !owned(id));
+  if (miss.length) errs.push(`Você não tem: ${miss.map((id) => DEFS[id].name).join(", ")}`);
+  return errs;
+}
+const deckFace = (data) => [...(data?.cards || [])].filter((id) => DEFS[id]).sort((a, b) => DEFS[b].cost - DEFS[a].cost || DEFS[b].pow - DEFS[a].pow).slice(0, 3).map((id) => `<span class="df ${affClass(DEFS[id])}">${portrait(DEFS[id])}</span>`).join("");
 function localDecks() { try { return JSON.parse(localStorage.getItem("limiar.localDecks") || "[]"); } catch { return []; } }
 function setLocalDecks(list) { localStorage.setItem("limiar.localDecks", JSON.stringify(list)); }
 function allDecks() {
-  const starters = Object.values(DECKS).map((d) => ({ id: "starter:" + d.id, name: d.name, data: starterDeck(d.id), starter: true }));
+  const starters = Object.entries(STARTERS).map(([k, d]) => ({ id: "starter:" + k, name: d.name, data: { cards: [...d.cards] }, starter: true }));
   const mine = (S.online ? S.decks : localDecks()).map((d) => ({ id: d.id, name: d.name, data: d.data, starter: false }));
   return [...mine, ...starters];
 }
@@ -140,7 +152,7 @@ function nickScreen(err = "") {
     <div class="nk-art">${rupturaSVG(2, 5, "big")}</div>
     <div class="nk-box">
       <h1 class="wordmark">Limiar</h1>
-      <p class="nk-lede">Duelo de cartas entre três seitas. Conclua cinco rituais antes do adversário e rompa o Limiar.</p>
+      <p class="nk-lede">Duelo rápido de cartas: seis turnos, três altares. Tenha mais força em dois deles e vença.</p>
       <form id="nickf" autocomplete="off">
         <label for="nick">Como quer ser chamado</label>
         <input id="nick" name="nick" maxlength="16" placeholder="seu_apelido" pattern="[A-Za-z0-9_À-ÿ]{3,16}" required autofocus>
@@ -213,24 +225,24 @@ function home() {
     </header>
     ${resume}
     <section class="home-hero">
-      <div class="hh-tri">${rupturaSVG(3, 5, "big")}</div>
+      <div class="hh-tri hh-fan">${["vigia", "mensageiro", "algoz"].map((id) => cardHTML(id, { size: "s", lazy: false })).join("")}</div>
       <div class="hh-copy">
-        <h1>Cinco rituais.<br>Um Limiar.</h1>
-        <p>Mobilize Condutores, prepare rituais e rompa o Limiar antes da seita rival.</p>
+        <h1>Três altares.<br>Seis turnos.</h1>
+        <p>Coloque personagens nos altares em segredo. Quem tiver mais força em 2 dos 3 vence.</p>
       </div>
     </section>
     <nav class="modes">
       <button class="mode m-rank" data-go="ranked" ${S.online ? "" : "disabled"}>
-        <span class="md-ico">${sigil("colapso_limiar")}</span>
+        <span class="md-ico a-C">${portrait(DEFS.mensageiro, false)}</span>
         <span class="md-t"><b>Ranqueada</b><small>${S.online ? "Adversário do seu nível. Vitória vale pontos e 1 pacote." : "Disponível ao entrar com apelido."}</small></span>
       </button>
       <button class="mode m-friend" data-go="friend" ${S.online ? "" : "disabled"}>
-        <span class="md-ico">${sigil("grande_vigilia")}</span>
+        <span class="md-ico a-D">${portrait(DEFS.padre, false)}</span>
         <span class="md-t"><b>Jogar com um amigo</b><small>Crie uma sala e mande o código ou o link.</small></span>
       </button>
       <button class="mode m-ai" data-go="playAI">
-        <span class="md-ico">${sigil("sete_mortes")}</span>
-        <span class="md-t"><b>Treinar contra a máquina</b><small>Sem relógio. Três níveis de dificuldade.</small></span>
+        <span class="md-ico a-K">${portrait(DEFS.besta, false)}</span>
+        <span class="md-t"><b>Treinar contra a máquina</b><small>Sem relógio. Bom para aprender. Três níveis.</small></span>
       </button>
     </nav>
     ${packWidget()}
@@ -254,11 +266,11 @@ function home() {
 
 // ---------------------------------------------------------------- escolher baralho
 function deckTile(d, on) {
-  const f = deckFaction(d.data) || DECKS.bsb;
-  const errs = d.starter ? [] : validateDeck(d.data);
-  return `<button class="dtile ${affClass(DEFS[d.data.grand])} ${on ? "on" : ""}" data-deck="${esc(d.id)}" ${errs.length ? "disabled" : ""}>
-    <span class="dt-sig">${sigil(d.data.grand)}</span>
-    <span class="dt-t"><b>${esc(d.name)}</b><small>${d.starter ? `Inicial · ${esc(f.force)}` : `Seu baralho · ${esc(AFF_NAME[factionOf(d.data)])}`}</small></span>
+  const errs = d.starter ? [] : deckErrors(d.data);
+  const sk = deckSeita(d.data);
+  return `<button class="dtile a-${sk} ${on ? "on" : ""}" data-deck="${esc(d.id)}" ${errs.length ? "disabled" : ""}>
+    <span class="dt-face">${deckFace(d.data)}</span>
+    <span class="dt-t"><b>${esc(d.name)}</b><small>${d.starter ? "Inicial" : "Seu baralho"} · ${esc(SEITAS[sk].name)}${errs.length ? ` · ${esc(errs[0])}` : ""}</small></span>
   </button>`;
 }
 function chooseDeck({ title, ai = false, go = "Jogar" }) {
@@ -271,7 +283,7 @@ function chooseDeck({ title, ai = false, go = "Jogar" }) {
       <p class="mo-sub">Seu baralho</p>
       <div class="dtiles">${list.map((d) => deckTile(d, d.id === pick)).join("")}</div>
       ${ai ? `<p class="mo-sub">Dificuldade</p><div class="seg">${AI_NAMES.map((n, i) => `<button class="${i === level ? "on" : ""}" data-lv="${i}">${n}</button>`).join("")}</div>
-      <p class="mo-sub">Baralho da máquina</p><div class="seg">${[["random", "Sorteado"], ...Object.values(DECKS).map((d) => [d.id, d.name])].map(([id, n]) => `<button class="${id === opp ? "on" : ""}" data-op="${id}">${esc(n)}</button>`).join("")}</div>` : ""}
+      <p class="mo-sub">Baralho da máquina</p><div class="seg">${[["random", "Sorteado"], ...Object.entries(STARTERS).map(([k, d]) => [k, d.name])].map(([id, n]) => `<button class="${id === opp ? "on" : ""}" data-op="${id}">${esc(n)}</button>`).join("")}</div>` : ""}
       <div class="mo-acts"><button class="btn ghost" data-close>Voltar</button><button class="btn primary" data-ok>${esc(go)}</button></div>`;
     let done = false;
     const m = modal(render(), {
@@ -309,7 +321,7 @@ function matchShell() {
 async function playAI() {
   const r = await chooseDeck({ title: "Treinar contra a máquina", ai: true });
   if (!r) return;
-  const ids = Object.keys(DECKS);
+  const ids = Object.keys(STARTERS);
   const oppId = r.opp === "random" ? ids[Math.floor(Math.random() * ids.length)] : r.opp;
   const name = S.profile?.nick || "Você";
   const root = matchShell();
@@ -321,19 +333,20 @@ async function playAI() {
     onExit: async (why) => { if (why === "concede" && await confirmBox("Conceder a partida?", "O treino termina como derrota.", "Conceder", true)) exit.res({ winner: 1, conceded: true }); },
   });
   F.setSpeed(1);
+  const brain = aiController({ level: AI_LEVELS[r.level], delay: 700, rand: Math.random });
+  const ai = { plan: async (g, pid) => { ui.setOppStatus("thinking"); const p = await brain.plan(g, pid); ui.setOppStatus("ready"); return p; } };
   const g = new Game({
-    decks: [r.deck.data, starterDeck(oppId)],
+    decks: [r.deck.data, { cards: [...STARTERS[oppId].cards] }],
     seed: (Math.random() * 2 ** 31) >>> 0,
-    goal: 5,
-    names: [name, `Máquina · ${DECKS[oppId].name}`],
-    controllers: [ui.controller(), aiController({ level: r.level, delay: 420, rand: Math.random })],
+    names: [name, `Máquina · ${STARTERS[oppId].name}`],
+    controllers: [ui.controller(), ai],
   });
   ui.attach(g);
   const res = await Promise.race([g.run().then((w) => ({ winner: w })), exitP]);
   g.over = true;
   ui.destroy();
   showResult({
-    win: res.winner === 0, g, me: 0,
+    winner: res.winner, g, me: 0,
     reason: res.conceded ? "Você concedeu a partida." : g.reason,
     sub: `Treino · ${AI_NAMES[r.level]}`,
     again: () => playAI(),
@@ -352,7 +365,7 @@ async function startOnline(id) {
   const ext = {};
   const extP = new Promise((res) => (ext.res = res));
   const ui = new MatchUI(root.querySelector("#mroot"), {
-    me, timer: 90,
+    me, timer: 60,
     labels: { menu: m.kind === "ranked" ? "Partida ranqueada. Conceder conta como derrota no ranking." : "Partida entre amigos. Conceder conta como derrota." },
     onExit: async (why) => {
       if (why !== "concede") return;
@@ -364,7 +377,7 @@ async function startOnline(id) {
   const ctrls = [];
   ctrls[me] = N.onlineLocal(ui, link);
   ctrls[1 - me] = N.onlineRemote(ui, link);
-  const g = new Game({ decks: [m.deck0, m.deck1], seed: Number(m.seed), goal: m.goal, names: [m.nick0, m.nick1], controllers: ctrls });
+  const g = new Game({ decks: [m.deck0, m.deck1], seed: Number(m.seed), names: [m.nick0, m.nick1], controllers: ctrls });
   if (link.initial > 0) { ui.fast = true; F.setSpeed(0); } else F.setSpeed(1);
   ui.attach(g);
   link.onStatus = (row) => { if (row.status === "done" || row.status === "disputed") ext.res({ winner: row.winner, delta: row.elo_delta, row }); };
@@ -408,7 +421,7 @@ async function startOnline(id) {
   N.getProfile().then((p) => { if (p) S.profile = p; }).catch(() => {});
   const win = res.winner === me;
   showResult({
-    win, g, me,
+    winner: res.winner, g, me,
     reason: res.abandon ? `${g.P(1 - me).name} abandonou a partida.` : res.conceded ? (win ? `${g.P(1 - me).name} concedeu a partida.` : "Você concedeu a partida.") : res.row && !res.engine ? (win ? `${g.P(1 - me).name} concedeu a partida.` : "A partida foi encerrada.") : g.reason,
     sub: m.kind === "ranked" ? "Ranqueada" : "Entre amigos",
     delta: m.kind === "ranked" ? delta : null,
@@ -417,31 +430,30 @@ async function startOnline(id) {
   });
 }
 
-function showResult({ win, g, me, reason, sub, delta, pack, again }) {
-  const st = g.P(me).stats;
-  const root = screen("result " + (win ? "won" : "lost"), `
-    <div class="res-tri">${rupturaSVG(win ? 5 : g.P(me).concluded.length, 5, "big")}</div>
+function showResult({ winner, g, me, reason, sub, delta, pack, again }) {
+  const win = winner === me, draw = winner === -1;
+  const snap = g.snap();
+  const rows = g.altars.map((A, i) => {
+    const a = snap.tot[i][me], b = snap.tot[i][1 - me];
+    return `<li class="${a > b ? "w" : b > a ? "l" : "t"}"><b>${esc(ALTAR_NAME(A.id))}</b><span>${a}<i>×</i>${b}</span></li>`;
+  }).join("");
+  const root = screen("result " + (win ? "won" : draw ? "draw" : "lost"), `
     <p class="res-sub">${esc(sub)}</p>
-    <h1 class="res-t">${win ? "Vitória" : "Derrota"}</h1>
+    <h1 class="res-t">${win ? "Vitória" : draw ? "Empate" : "Derrota"}</h1>
     <p class="res-why">${esc(reason || "")}</p>
-    ${delta != null ? `<div class="res-elo ${win ? "up" : "down"}"><b>${win ? "+" : "−"}${Math.abs(delta)}</b><span>pontos de ranking</span></div>` : ""}
+    ${delta != null && !draw ? `<div class="res-elo ${win ? "up" : "down"}"><b>${win ? "+" : "−"}${Math.abs(delta)}</b><span>pontos de ranking</span></div>` : ""}
     ${S.online && S.profile && delta != null ? `<p class="res-acc">${rankOf(S.profile.elo)} · ${S.profile.elo}</p>` : ""}
     ${pack ? `<p class="res-pack">${LOGO}<span>+1 pacote pela vitória</span></p>` : ""}
-    <dl class="res-stats">
-      <div><dt>Rituais concluídos</dt><dd>${g.P(me).concluded.length}</dd></div>
-      <div><dt>Execuções em III</dt><dd>${st.iii}</dd></div>
-      <div><dt>Dano causado</dt><dd>${st.damage}</dd></div>
-      <div><dt>Condutores derrotados</dt><dd>${st.kills}</dd></div>
-      <div><dt>Turnos</dt><dd>${g.t}</dd></div>
-    </dl>
+    <ul class="res-alts"><li class="hd"><b>Altar</b><span>Você × ${esc(g.P(1 - me).name)}</span></li>${rows}</ul>
     <div class="res-acts"><button class="btn ghost big" data-go="home">Início</button><button class="btn primary big" data-go="again">Jogar de novo</button></div>`);
   bindGo(root, { again });
   (win ? sfx.win : sfx.lose)();
   if (F.reduced()) return;
   const t = root.querySelector(".res-t");
   t.animate([{ letterSpacing: "0.4em", opacity: 0, filter: "blur(8px)" }, { letterSpacing: "0", opacity: 1, filter: "none" }], { duration: 700, easing: "cubic-bezier(.2,.8,.2,1)" });
+  root.querySelectorAll(".res-alts li:not(.hd)").forEach((li, i) => li.animate([{ opacity: 0, transform: "translateX(-16px)" }, { opacity: 1, transform: "none" }], { duration: 320, delay: 300 + i * 120, fill: "backwards" }));
   if (win) {
-    const c = F.center(root.querySelector(".res-tri"));
+    const c = F.center(t);
     setTimeout(() => { F.ring(c.x, c.y, "#ffb547", 520); F.burst(c.x, c.y, { color: "#ffb547", n: 46, spread: 260, size: 6, life: 1300 }); }, 250);
   }
 }
@@ -663,16 +675,17 @@ async function openPackFlow(demo) {
 
 function openCardModal(id) {
   const d = DEFS[id];
-  const o = owned(id), st = d.qty || 0, got = S.coll[id]?.qty || 0;
-  modal(`<div class="cm">${cardHTML(id, { size: "l", foil: (S.coll[id]?.foil || 0) > 0 })}
-    <div class="cm-info"><p><b>${o ? `Você tem ${o}` : "Você ainda não tem esta carta"}</b></p>
-    <p>${st ? `${st} no baralho inicial de ${esc(DECKS[d.deck]?.name || "")}` : "Não vem nos baralhos iniciais"}${got ? ` · ${got} de pacotes` : ""}.</p>
-    <p class="hint">Máximo de 3 cópias por baralho.</p></div></div>`, { cls: "cardview" });
+  const o = owned(id), got = S.coll[id]?.qty || 0;
+  modal(`<div class="cm">${cardHTML(id, { size: "l", foil: (S.coll[id]?.foil || 0) > 0, lazy: false })}
+    <div class="cm-info"><h3>${esc(d.name)}</h3>
+    <p class="cm-st"><span class="cm-c">${d.cost}</span> de custo · <span class="cm-p">${d.pow}</span> de força</p>
+    <p>${esc(d.text || "Sem habilidade: só força.")}</p>
+    <p class="hint">${isStarter(id) ? "Todo jogador já começa com esta carta." : o ? `Você ganhou esta carta${got > 1 ? ` ${got} vezes` : ""} em pacotes.` : "Você ainda não tem esta carta. Ela pode sair nos pacotes."} Cada carta entra uma vez por baralho.</p></div></div>`, { cls: "cardview" });
 }
 
 // ---------------------------------------------------------------- coleção
 function collection() {
-  const f = { deck: "all", type: "all", rar: "all", mine: false };
+  const f = { s: "all", rar: "all", mine: false };
   const root = screen("coll", `${topbar("Coleção")}
     <div class="coll-head">
       <p class="coll-prog" id="cprog"></p>
@@ -681,18 +694,18 @@ function collection() {
     <div class="cgrid" id="cgrid"></div>`);
   const total = POOL.length;
   const have = POOL.filter((d) => owned(d.id) > 0).length;
-  root.querySelector("#cprog").innerHTML = `<b>${have}</b> de ${total} cartas diferentes<span class="bar"><i style="width:${(have / total) * 100}%"></i></span>`;
+  root.querySelector("#cprog").innerHTML = `<b>${have}</b> de ${total} personagens<span class="bar"><i style="width:${(have / total) * 100}%"></i></span>`;
   const chips = (key, opts) => `<div class="chips" data-f="${key}">${opts.map(([v, l]) => `<button class="${f[key] === v ? "on" : ""}" data-v="${v}">${esc(l)}</button>`).join("")}</div>`;
   const draw = () => {
     root.querySelector("#cfil").innerHTML =
-      chips("deck", [["all", "Todas"], ...Object.values(DECKS).map((d) => [d.id, d.name])]) +
-      chips("type", [["all", "Todos os tipos"], ["cond", "Condutores"], ["ritual", "Rituais"], ["equip", "Equipamentos"], ["interv", "Intervenções"], ["cen", "Cenários"], ["mat", "Materiais"]]) +
+      chips("s", [["all", "Todas as seitas"], ...Object.values(SEITAS).map((x) => [x.id, x.name])]) +
       chips("rar", [["all", "Todas as raridades"], ...Object.entries(RARITY_NAME)]) +
       `<label class="chk"><input type="checkbox" ${f.mine ? "checked" : ""} data-mine> Só as que tenho</label>`;
-    const list = POOL.filter((d) => (f.deck === "all" || d.deck === f.deck) && (f.type === "all" || d.type === f.type) && (f.rar === "all" || d.rarity === f.rar) && (!f.mine || owned(d.id) > 0));
+    const list = POOL.filter((d) => (f.s === "all" || d.s === f.s) && (f.rar === "all" || d.rarity === f.rar) && (!f.mine || owned(d.id) > 0))
+      .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
     root.querySelector("#cgrid").innerHTML = list.map((d) => {
       const o = owned(d.id);
-      return `<button class="cslot ${o ? "" : "missing"}" data-id="${d.id}">${cardHTML(d.id, { size: "m", count: `×${o}`, owned: o, foil: (S.coll[d.id]?.foil || 0) > 0 })}</button>`;
+      return `<button class="cslot ${o ? "" : "missing"}" data-id="${d.id}">${cardHTML(d.id, { size: "m", foil: (S.coll[d.id]?.foil || 0) > 0 })}${o ? "" : `<i class="lock">Pacotes</i>`}</button>`;
     }).join("") || `<p class="empty">Nenhuma carta com esses filtros.</p>`;
   };
   draw();
@@ -710,12 +723,13 @@ function collection() {
 function decksScreen() {
   const list = allDecks();
   const root = screen("decks", `${topbar("Baralhos")}
-    <p class="lede">Os três baralhos iniciais são de todos. Para montar o seu, copie um deles e troque cartas com as que você ganhou nos pacotes.</p>
+    <p class="lede">Um baralho tem ${DECK_SIZE} personagens diferentes. Os três iniciais são de todos; copie um e troque cartas pelas que você ganhou nos pacotes.</p>
     <div class="dlist">${list.map((d) => {
-      const errs = validateDeck(d.data);
-      return `<div class="drow ${affClass(DEFS[d.data.grand])}">
-        <span class="dt-sig">${sigil(d.data.grand)}</span>
-        <span class="dt-t"><b>${esc(d.name)}</b><small>${d.starter ? "Inicial" : errs.length ? `Incompleto: ${esc(errs[0])}` : "Pronto para jogar"} · ${esc(DEFS[d.data.grand].name)}</small></span>
+      const errs = d.starter ? [] : deckErrors(d.data);
+      const sk = deckSeita(d.data);
+      return `<div class="drow a-${sk}">
+        <span class="dt-face">${deckFace(d.data)}</span>
+        <span class="dt-t"><b>${esc(d.name)}</b><small>${d.starter ? "Inicial" : errs.length ? `Incompleto: ${esc(errs[0])}` : "Pronto para jogar"} · ${esc(SEITAS[sk].name)}</small></span>
         <span class="dr-acts">${d.starter ? `<button class="btn sm" data-copy="${esc(d.id)}">Copiar e editar</button>` : `<button class="btn sm" data-edit="${esc(d.id)}">Editar</button><button class="btn sm ghost" data-del="${esc(d.id)}" aria-label="Apagar">Apagar</button>`}</span>
       </div>`;
     }).join("")}</div>`);
@@ -726,11 +740,11 @@ function decksScreen() {
     sfx.tap();
     if (b.dataset.copy) {
       const d = list.find((x) => x.id === b.dataset.copy);
-      return builder({ id: null, name: `${d.name} (meu)`, data: JSON.parse(JSON.stringify(d.data)) });
+      return builder({ id: null, name: `${d.name} (meu)`, data: { cards: [...d.data.cards] } });
     }
     if (b.dataset.edit) {
       const d = list.find((x) => x.id === b.dataset.edit);
-      return builder({ id: d.id, name: d.name, data: JSON.parse(JSON.stringify(d.data)) });
+      return builder({ id: d.id, name: d.name, data: { cards: [...(d.data.cards || [])] } });
     }
     if (b.dataset.del) {
       if (!await confirmBox("Apagar baralho?", "Essa ação não pode ser desfeita.", "Apagar", true)) return;
@@ -743,13 +757,10 @@ function decksScreen() {
   });
 }
 
-const TYPE_ORDER = ["cond", "ritual", "equip", "interv", "cen", "mat"];
 function builder(deck) {
   const d = deck.data;
-  const f = { deck: factionKey(d), type: "all" };
+  const f = { s: "all" };
   let tab = "pool";
-  function factionKey(x) { return Object.values(DECKS).find((k) => k.aff === factionOf(x))?.id || "all"; }
-  const count = (id) => d.main.filter((x) => x === id).length + d.mats.filter((x) => x === id).length;
   const root = screen("builder", `${topbar("Montar baralho", "decksScreen")}
     <div class="bd-tabs"><button data-tab="pool" class="on">Adicionar cartas</button><button data-tab="deck">Seu baralho <b id="bdcount"></b></button></div>
     <div class="bd">
@@ -757,84 +768,62 @@ function builder(deck) {
       <aside class="bd-deck" id="bdeck"></aside>
     </div>`);
   const draw = () => {
-    root.querySelector("#bdcount").textContent = `${d.main.length + d.mats.length}/59`;
+    root.querySelector("#bdcount").textContent = `${d.cards.length}/${DECK_SIZE}`;
     root.querySelector(".bd").dataset.tab = tab;
     root.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     const chips = (key, opts) => `<div class="chips" data-f="${key}">${opts.map(([v, l]) => `<button class="${f[key] === v ? "on" : ""}" data-v="${v}">${esc(l)}</button>`).join("")}</div>`;
-    root.querySelector("#bfil").innerHTML =
-      chips("deck", [["all", "Todas"], ...Object.values(DECKS).map((x) => [x.id, x.name])]) +
-      chips("type", [["all", "Tudo"], ["cond", "Condutores"], ["ritual", "Rituais"], ["equip", "Equip."], ["interv", "Interv."], ["cen", "Cenários"], ["mat", "Materiais"]]);
-    const pool = POOL.filter((x) => owned(x.id) > 0 && (f.deck === "all" || x.deck === f.deck) && (f.type === "all" || x.type === f.type));
-    root.querySelector("#bpool").innerHTML = pool.map((x) => {
-      const n = count(x.id), cap = Math.min(3, owned(x.id));
-      return `<button class="cslot ${n >= cap ? "maxed" : ""}" data-add="${x.id}">${cardHTML(x.id, { size: "m", count: `${n}/${cap}` })}</button>`;
-    }).join("");
-    const errs = validateDeck(d);
-    const groups = TYPE_ORDER.map((t) => {
-      const ids = [...new Set((t === "mat" ? d.mats : d.main).filter((id) => DEFS[id].type === t))].sort((a, b) => DEFS[a].name.localeCompare(DEFS[b].name));
-      if (!ids.length) return "";
-      const n = (t === "mat" ? d.mats : d.main).filter((id) => DEFS[id].type === t).length;
-      return `<h4>${TYPE_NAME[t]} <small>${n}</small></h4><ul>${ids.map((id) => `<li class="${affClass(DEFS[id])}">
-        <button class="bd-rm" data-rm="${id}" aria-label="Tirar uma">−</button>
-        <span class="bd-n">${count(id)}</span><span class="bd-name">${esc(DEFS[id].name)}</span>
-        ${t === "cen" ? `<button class="bd-pr ${d.principal === id ? "on" : ""}" data-pr="${id}" title="Cenário principal">${d.principal === id ? "Principal" : "Tornar principal"}</button>` : `<span class="bd-cost">${DEFS[id].type === "mat" ? DEFS[id].vr + " VR" : DEFS[id].type === "ritual" ? "PR " + DEFS[id].pr : ""}</span>`}
-      </li>`).join("")}</ul>`;
-    }).join("");
+    root.querySelector("#bfil").innerHTML = chips("s", [["all", "Todas"], ...Object.values(SEITAS).map((x) => [x.id, x.name])]);
+    const pool = POOL.filter((x) => owned(x.id) > 0 && (f.s === "all" || x.s === f.s)).sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    root.querySelector("#bpool").innerHTML = pool.map((x) => `<button class="cslot ${d.cards.includes(x.id) ? "inb" : ""}" data-add="${x.id}">${cardHTML(x.id, { size: "m" })}${d.cards.includes(x.id) ? `<i class="in-deck">No baralho</i>` : ""}</button>`).join("");
+    const errs = deckErrors(d);
+    const sorted = [...d.cards].sort((a, b) => DEFS[a].cost - DEFS[b].cost || DEFS[a].name.localeCompare(DEFS[b].name));
+    const curve = [1, 2, 3, 4, 5, 6].map((c) => d.cards.filter((id) => DEFS[id].cost === c).length);
+    const max = Math.max(3, ...curve);
     root.querySelector("#bdeck").innerHTML = `
       <label class="bd-lbl" for="dname">Nome</label><input id="dname" maxlength="40" value="${esc(deck.name)}">
-      <p class="bd-lbl">Grande Ritual</p>
-      <div class="seg grands">${["colapso_limiar", "sete_mortes", "grande_vigilia"].map((id) => `<button class="${d.grand === id ? "on" : ""} ${affClass(DEFS[id])}" data-grand="${id}">${sigil(id)}<span>${esc(DEFS[id].name)}</span></button>`).join("")}</div>
-      <p class="bd-req">Obrigatórios: ${DEFS[d.grand].mandatory.map((m) => `<span class="${d.main.includes(m) ? "ok" : ""}">${esc(DEFS[m].name)}</span>`).join(", ")}</p>
-      <div class="bd-meters"><span class="${d.main.length === 43 ? "ok" : ""}">Principal <b>${d.main.length}</b>/43</span><span class="${d.mats.length === 16 ? "ok" : ""}">Materiais <b>${d.mats.length}</b>/16</span></div>
-      <div class="bd-list">${groups || `<p class="empty">Toque nas cartas para adicionar.</p>`}</div>
-      ${errs.length ? `<ul class="bd-errs">${errs.slice(0, 4).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : `<p class="bd-ok">Baralho válido.</p>`}
+      <div class="bd-meters"><span class="${d.cards.length === DECK_SIZE ? "ok" : ""}">Cartas <b>${d.cards.length}</b>/${DECK_SIZE}</span></div>
+      <div class="curve" aria-label="Cartas por custo">${curve.map((n, i) => `<span><i style="height:${Math.round((n / max) * 46)}px"></i><b>${i + 1}</b></span>`).join("")}</div>
+      <p class="hint">Custo das cartas. Tenha algumas baratas para os primeiros turnos.</p>
+      <div class="bd-list"><ul>${sorted.map((id) => `<li class="${affClass(DEFS[id])}">
+        <button class="bd-rm" data-rm="${id}" aria-label="Tirar">−</button>
+        <span class="bd-n">${DEFS[id].cost}</span><span class="bd-name">${esc(DEFS[id].name)}</span><span class="bd-cost">força ${DEFS[id].pow}</span>
+      </li>`).join("") || `<li class="empty">Toque nas cartas para adicionar.</li>`}</ul></div>
+      ${errs.length ? `<ul class="bd-errs">${errs.slice(0, 3).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : `<p class="bd-ok">Baralho válido.</p>`}
       <button class="btn primary big" data-save ${errs.length ? "disabled" : ""}>Salvar baralho</button>`;
   };
   draw();
   bindGo(root);
   root.addEventListener("input", (e) => { if (e.target.id === "dname") deck.name = e.target.value; });
   root.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-tab],[data-f] [data-v],[data-add],[data-rm],[data-pr],[data-grand],[data-save]");
+    const t = e.target.closest("[data-tab],[data-f] [data-v],[data-add],[data-rm],[data-save]");
     if (!t) return;
     if (t.dataset.tab) { tab = t.dataset.tab; sfx.tap(); return draw(); }
     if (t.dataset.v) { f[t.parentElement.dataset.f] = t.dataset.v; sfx.tap(); return draw(); }
     if (t.dataset.add) {
-      const id = t.dataset.add, def = DEFS[id];
-      const cap = Math.min(3, owned(id));
-      const arr = def.type === "mat" ? d.mats : d.main;
-      if (count(id) >= cap) { toast(owned(id) < 3 ? `Você tem ${owned(id)} ${owned(id) > 1 ? "cópias" : "cópia"} desta carta.` : "Máximo de 3 cópias."); return; }
-      if (def.type === "mat" ? d.mats.length >= 16 : d.main.length >= 43) { toast(def.type === "mat" ? "Os materiais já têm 16 cartas." : "O baralho principal já tem 43 cartas. Tire uma antes."); return; }
-      arr.push(id);
-      if (def.type === "cen" && !d.main.includes(d.principal)) d.principal = id;
+      const id = t.dataset.add;
+      if (d.cards.includes(id)) { d.cards.splice(d.cards.indexOf(id), 1); sfx.tap(); return draw(); }
+      if (d.cards.length >= DECK_SIZE) { toast(`O baralho já tem ${DECK_SIZE} cartas. Tire uma antes.`); return; }
+      d.cards.push(id);
       sfx.card();
-      const k = t.querySelector(".card");
+      draw();
+      const k = root.querySelector(`[data-add="${id}"] .card`);
       if (k && !F.reduced()) k.animate([{ transform: "scale(.92)" }, { transform: "none" }], { duration: 160 });
-      return draw();
+      return;
     }
-    if (t.dataset.rm) {
-      const id = t.dataset.rm;
-      const arr = DEFS[id].type === "mat" ? d.mats : d.main;
-      arr.splice(arr.lastIndexOf(id), 1);
-      if (id === d.principal && !arr.includes(id)) d.principal = d.main.find((x) => DEFS[x].type === "cen") || null;
-      sfx.tap();
-      return draw();
-    }
-    if (t.dataset.pr) { d.principal = t.dataset.pr; sfx.tap(); return draw(); }
-    if (t.dataset.grand) { d.grand = t.dataset.grand; d.faction = factionKey(d); sfx.tap(); return draw(); }
+    if (t.dataset.rm) { d.cards.splice(d.cards.indexOf(t.dataset.rm), 1); sfx.tap(); return draw(); }
     if (t.hasAttribute("data-save")) {
       const name = (deck.name || "").trim() || "Meu baralho";
-      d.faction = factionKey(d);
       t.disabled = true;
       try {
         if (S.online) {
-          const id = await N.saveDeck(deck.id, name, d);
+          const id = await N.saveDeck(deck.id, name, { cards: d.cards });
           S.decks = await N.getDecks();
           S.deckPick = id;
         } else {
           const all = localDecks();
           const id = deck.id || "local:" + Date.now().toString(36);
           const i = all.findIndex((x) => x.id === id);
-          const row = { id, name, data: d };
+          const row = { id, name, data: { cards: d.cards } };
           if (i >= 0) all[i] = row; else all.unshift(row);
           setLocalDecks(all);
           S.deckPick = id;
@@ -873,15 +862,17 @@ async function ranking() {
 function rules() {
   const root = screen("rules", `${topbar("Como jogar")}
     <article class="rules-a">
-      <section><h3>Objetivo</h3><p>Cada seita tem um <b>Grande Ritual</b>. Ele fica disponível quando você conclui <b>5 rituais de nomes diferentes</b>, incluindo os 3 obrigatórios dele e a condição escrita na carta. Executar o Grande Ritual vence a partida. Quem precisa comprar e não tem cartas no baralho perde.</p></section>
-      <section><h3>Seu turno</h3><p>Você compra 1 carta e recebe 1 material. Depois tem <b>3 AP</b> para gastar como quiser:</p>
-        <ul><li><b>Mobilizar</b> um Condutor da mão (1 por turno).</li><li><b>Preparar</b> um ritual ligado a um Condutor com a mesma afinidade.</li><li><b>Equipar</b>, <b>atacar</b> Condutores inimigos, <b>sabotar</b> rituais rivais ou usar habilidades e intervenções.</li></ul>
-        <p>No fim do turno você pode <b>executar</b> um ritual pronto.</p></section>
-      <section><h3>Rituais</h3><p>Cada ritual tem um <b>PR</b> (preparação) que cai 1 por turno. Com PR 0 e o Condutor ativo, execute em intensidade <b>I, II ou III</b>, pagando o custo em VR com materiais de <b>nomes diferentes</b>. Intensidades altas têm efeitos maiores e causam <b>Desgaste</b> (dano) ao Condutor. Ritual executado vai para a sua Ruptura: o triângulo racha a cada um.</p></section>
-      <section><h3>Interferência</h3><p>O adversário pode <b>Atrasar</b> (+1 PR), <b>Corromper</b> (+VR no custo), <b>Contaminar</b> (+Desgaste) ou <b>Desfazer</b> seus rituais. <b>Proteger</b> anula a próxima interferência. Condutores <b>Suprimidos</b> não conduzem nem usam habilidades.</p></section>
-      <section><h3>As três seitas</h3>${Object.values(DECKS).map((x) => `<p class="${affClass(DEFS[x.grand])}"><b>${esc(x.name)}</b> · ${esc(x.force)}. ${esc(x.blurb)}</p>`).join("")}</section>
-      <section><h3>Online</h3><p>Ranqueadas valem pontos (Elo) e uma vitória dá 1 pacote extra. Todo jogador ganha 1 pacote a cada 2 horas (acumula até 3). Cada pacote tem 3 cartas: comum, incomum, rara ou lendária, às vezes brilhante. Use as cartas novas para montar seus baralhos: 43 no principal, 16 materiais e no máximo 3 cópias de cada.</p></section>
-      <section><h3>Na tela da partida</h3><p>Toque numa carta para ver o texto e as ações possíveis. Cartas que você pode usar agora brilham. O relógio de 90 segundos só vale nas partidas online.</p></section>
+      <section><h3>Em uma frase</h3><p>São <b>6 turnos</b> e <b>3 altares</b>. No fim, quem tiver <b>mais força em 2 dos 3 altares</b> vence. Empatou nos altares? Ganha quem somar mais força no total.</p></section>
+      <section><h3>Cada turno</h3><ul>
+        <li>Você ganha <b>energia igual ao número do turno</b> (turno 1 = 1, turno 6 = 6) e compra 1 carta.</li>
+        <li>Toque numa carta e depois num altar para colocá-la do seu lado. O número azul é o <b>custo</b>; o laranja é a <b>força</b>.</li>
+        <li>Toque em <b>Revelar</b>. Os dois escolhem em segredo e as cartas viram juntas. Quem está vencendo mais altares revela primeiro.</li>
+        <li>Energia que sobra não acumula. Cabem 4 personagens de cada lado por altar.</li></ul></section>
+      <section><h3>Habilidades</h3><p><b>Ao revelar</b> acontece uma vez, quando a carta vira (ex.: tirar força de um inimigo no mesmo altar). As outras valem enquanto a carta estiver lá (ex.: aliados aqui ganham +1).</p></section>
+      <section><h3>Altares</h3><p>Três altares são sorteados por partida, cada um com uma regra: bônus para uma seita, para cartas baratas ou caras, só 2 vagas, ou fecha depois do turno 4. Leia a placa no meio do altar.</p></section>
+      <section><h3>As três seitas</h3>${Object.values(SEITAS).map((x) => `<p class="a-${x.id}"><b>${esc(x.name)}</b> · ${esc(x.cult)}. ${esc(x.blurb)}</p>`).join("")}</section>
+      <section><h3>Online</h3><p>Ranqueadas valem pontos e a vitória dá 1 pacote extra. Todo jogador ganha 1 pacote a cada 2 horas (acumula até 3). Cada pacote tem 3 cartas e prefere as que você ainda não tem. Online, cada turno tem 60 segundos.</p></section>
+      <section><h3>Baralhos</h3><p>${DECK_SIZE} personagens diferentes. Todos começam com as cartas comuns e incomuns; raras e lendárias saem nos pacotes.</p></section>
     </article>`);
   bindGo(root);
 }
