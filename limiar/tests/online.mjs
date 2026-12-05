@@ -120,7 +120,56 @@ console.log("pacote:", got.join(", "));
 console.log("A:", ra.title, "|", ra.why, "|", ra.alts.replace(/\n/g, " / "));
 console.log("B:", rb.title, "|", rb.why, "|", rb.alts.replace(/\n/g, " / "));
 const opposite = { "Vitória": "Derrota", "Derrota": "Vitória", "Empate": "Empate" };
-const ok = opposite[ra.title.trim()] === rb.title.trim() && ra.why === rb.why;
+let ok = opposite[ra.title.trim()] === rb.title.trim() && ra.why === rb.why;
+
+async function concede(page) {
+  await page.click('[data-act="menu"]');
+  await page.click('[data-act="concede"]');
+  await page.click('.mo-acts [data-v="1"]');
+}
+async function skipCoach(page) {
+  for (let i = 0; i < 6; i++) { const co = page.locator(".coach [data-co=next]"); if (!(await co.count())) break; await co.click().catch(() => {}); }
+}
+// revanche: A pede na tela de resultado; B vê o convite e entra sem código
+await A.click('.res-acts [data-go="again"]');
+await A.waitForSelector(".waiting", { timeout: 15000 });
+await A.screenshot({ path: join(out, "A-revanche-esperando.png") });
+await B.waitForSelector(".btn.rm-ready", { timeout: 20000 });
+await B.screenshot({ path: join(out, "B-revanche-convite.png") });
+await B.click('.res-acts [data-go="again"]', { force: true });
+await Promise.all([A.waitForSelector(".mt", { timeout: 30000 }), B.waitForSelector(".mt", { timeout: 30000 })]);
+const rmNames = [await A.locator(".mt").count(), await B.locator(".mt").count()];
+console.log("revanche: os dois entraram", rmNames);
+await skipCoach(A);
+await concede(A);
+await Promise.all([A.waitForSelector(".result", { timeout: 30000 }), B.waitForSelector(".result", { timeout: 30000 })]);
+const rmA = await A.locator(".res-t").textContent(), rmB = await B.locator(".res-t").textContent();
+console.log("revanche:", rmA, "x", rmB);
+ok = ok && rmA.trim() === "Derrota" && rmB.trim() === "Vitória";
+// casual: busca automática junta os dois
+for (const P of [A, B]) {
+  await P.click('.res-acts [data-go="home"]');
+  await P.waitForSelector(".home");
+  await P.click('[data-go="friend"]');
+  await P.waitForSelector(".fr-auto");
+}
+await A.screenshot({ path: join(out, "A-casual.png") });
+await B.screenshot({ path: join(out, "B-casual.png") });
+for (const P of [A, B]) {
+  await P.click('.fr-auto [data-go="casual"]');
+  await P.waitForSelector(".deckpick");
+  await P.click(".deckpick [data-ok]");
+}
+await Promise.all([A.waitForSelector(".mt", { timeout: 40000 }), B.waitForSelector(".mt", { timeout: 40000 })]);
+console.log("casual: os dois entraram na mesma partida");
+await skipCoach(B);
+await concede(B);
+await Promise.all([A.waitForSelector(".result", { timeout: 30000 }), B.waitForSelector(".result", { timeout: 30000 })]);
+const csA = await A.locator(".res-sub").textContent(), csT = await A.locator(".res-t").textContent();
+console.log("casual:", csA, csT);
+await A.waitForTimeout(3000);
+await A.screenshot({ path: join(out, "A-casual-resultado.png") });
+ok = ok && csA.trim() === "Casual" && csT.trim() === "Vitória" && !(await A.locator(".res-elo").count());
 await browser.close();
 server?.close();
 if (errors.length) console.log("ERROS:\n" + [...new Set(errors)].join("\n"));
