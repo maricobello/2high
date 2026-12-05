@@ -37,7 +37,9 @@ async function player(tag, opts) {
 async function login(page, url, nick) {
   await page.goto(url);
   await page.waitForSelector("#nick", { timeout: 20000 });
+  await page.click('.nk-tabs [data-mode="signup"]');
   await page.fill("#nick", nick);
+  await page.fill("#pass", "senha-teste-123");
   await page.click("#nickf button[type=submit]");
 }
 
@@ -77,7 +79,7 @@ async function playMatch(page, tag, reloadAt = 0) {
   }
   page.setDefaultTimeout(30000);
   await page.waitForSelector(".result", { timeout: 30000 });
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(4000);
   await page.screenshot({ path: join(out, `${tag}-resultado.png`) });
   return { turns, title: await page.locator(".res-t").textContent(), why: await page.locator(".res-why").textContent(), alts: await page.locator(".res-alts").innerText() };
 }

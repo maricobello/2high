@@ -5,14 +5,19 @@ a energia cresce a cada turno (turno 1 = 1, turno 6 = 6), os dois jogadores colo
 e as cartas viram juntas. Vence quem tiver mais força em 2 dos 3 altares (empate: força total).
 
 Partidas contra a máquina (3 níveis), com amigos (sala por código/link) e ranqueadas (Elo), pacotes de
-3 cartas a cada 2 horas, coleção e montagem de baralhos (12 personagens diferentes).
+3 cartas a cada 2 horas, coleção e montagem de baralhos (12 personagens diferentes). Cada partida dá XP;
+cada nível e a primeira vitória do dia dão 1 pacote, e vitórias seguidas dão XP extra.
+
+Música e efeitos sonoros são sintetizados no navegador (`src/audio.js`, sem arquivos de áudio), com
+botões separados para música e som.
 
 - `src/cards.js` 30 personagens, 8 altares, baralhos iniciais (e os textos para gerar a arte)
 - `src/engine.js` motor determinístico (mesma semente + mesmas jogadas = mesma partida)
 - `src/ai.js` máquina: testa combinações de cartas e altares numa cópia da partida
 - `src/match.js` tela da partida e tutorial; `src/main.js` demais telas; `src/net.js` Supabase e sincronização
 - `art/` retratos e altares em WebP, gerados com FLUX (Pollinations, grátis) por `scripts/arte.py`
-- `supabase/` esquema, funções e cartas (projeto `limiar-jogo`); `03_tres_altares.sql` é a mecânica atual
+- `supabase/` esquema, funções e cartas (projeto `limiar-jogo`); `03_tres_altares.sql` é a mecânica atual,
+  `04_progresso.sql` o XP e os níveis, `functions/conta` a criação de senha
 
 ## Comandos
 
@@ -30,7 +35,9 @@ node scripts/sql-cartas.mjs   # INSERT das cartas para o banco
 
 ## Online
 
-Login só com apelido (login anônimo do Supabase). Cada navegador roda o motor inteiro; só as jogadas de
+Entrada com usuário e senha. Não há e-mail: a conta usa um endereço interno derivado do usuário, e a
+senha é gravada pela função `conta` (que confirma o endereço sem enviar nada). Contas antigas, só com
+apelido, continuam funcionando e veem um aviso para criar senha. Cada navegador roda o motor inteiro; só as jogadas de
 cada turno vão para a tabela `moves` (uma por jogador por turno, função `push_play`). Ao recarregar,
 as jogadas salvas são refeitas. Um cliente modificado consegue ver a mão do adversário: aceitável para
 jogar entre amigos, não para torneio com prêmio. O resultado é confirmado pelos dois lados (quem admite
