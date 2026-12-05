@@ -99,6 +99,7 @@ function bindGo(root, extra = {}) {
 async function boot() {
   const params = new URLSearchParams(location.search);
   S.joinCode = (params.get("sala") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) || null;
+  if (S.joinCode) history.replaceState(null, "", location.pathname);
   screen("loading", `<div class="boot">${LOGO}</div>`);
   if (params.get("demo") === "pacote") {
     // vitrine da abertura de pacote, sem servidor (para testes e prints)
@@ -115,6 +116,7 @@ async function boot() {
   if (S.profile) {
     S.online = true;
     await loadAccount();
+    if (S.openMatch) return startOnline(S.openMatch.id);
     if (S.joinCode) return friend(S.joinCode);
     return home();
   }
