@@ -1,0 +1,21 @@
+{
+  "name": "limiar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Limiar: card game online de rituais (multiplayer, ranking e pacotes). Fora do build do site.",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/build.mjs && node scripts/serve.mjs",
+    "test": "node --test tests/engine.test.js tests/lockstep.test.js",
+    "build": "node scripts/build.mjs",
+    "smoke": "node tests/smoke.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/barlow-semi-condensed": "5.3.0",
+    "@fontsource/big-shoulders-display": "5.3.0",
+    "esbuild": "0.25.10"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0"
+  }
+}
