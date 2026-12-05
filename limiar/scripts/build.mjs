@@ -37,4 +37,6 @@ await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 await writeFile(join(dist, "index.html"), page);
 if (existsSync(join(root, "art"))) await cp(join(root, "art"), join(dist, "art"), { recursive: true });
+// versões antigas, já montadas (ex.: /v1/)
+if (existsSync(join(root, "versoes"))) await cp(join(root, "versoes"), dist, { recursive: true, filter: (f) => !/\.(md|patch)$/.test(f) });
 console.log(`dist/index.html ${(page.length / 1024).toFixed(0)} KB`);

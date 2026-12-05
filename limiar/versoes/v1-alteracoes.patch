@@ -1,0 +1,258 @@
+diff --git a/limiar/src/audio.js b/limiar/src/audio.js
+index 81512e8..ffcf3b7 100644
+--- a/limiar/src/audio.js
++++ b/limiar/src/audio.js
+@@ -1,6 +1,6 @@
+ // Sons sintetizados na hora (sem arquivos de áudio).
+ let ctx = null, master = null, muted = false;
+-try { muted = localStorage.getItem("limiar.mute") === "1"; } catch {}
++try { muted = localStorage.getItem("limiar1.mute") === "1"; } catch {}
+ 
+ function ac() {
+   if (!ctx) {
+@@ -79,7 +79,7 @@ export const sfx = {
+ export function isMuted() { return muted; }
+ export function setMuted(v) {
+   muted = v;
+-  try { localStorage.setItem("limiar.mute", v ? "1" : "0"); } catch {}
++  try { localStorage.setItem("limiar1.mute", v ? "1" : "0"); } catch {}
+ }
+ // No iPhone o Safari só libera o som dentro de um toque, e a chave de silencioso
+ // cala o áudio da página a menos que ele seja marcado como "reprodução".
+diff --git a/limiar/src/engine.js b/limiar/src/engine.js
+index 3c8c8e7..a14c945 100644
+--- a/limiar/src/engine.js
++++ b/limiar/src/engine.js
+@@ -59,7 +59,7 @@ export function validateDeck(deck) {
+ }
+ 
+ export class Game {
+-  constructor({ decks, seed = 1, goal = 5, controllers, fx, onChange, names = ["Você", "Adversário"] }) {
++  constructor({ decks, seed = 1, goal = 7, controllers, fx, onChange, names = ["Você", "Adversário"] }) {
+     this.seed = seed >>> 0;
+     this.rand = rng(this.seed);
+     this.goal = goal;
+diff --git a/limiar/src/main.js b/limiar/src/main.js
+index dd1faf9..3ab8067 100644
+--- a/limiar/src/main.js
++++ b/limiar/src/main.js
+@@ -11,7 +11,7 @@ import * as N from "./net.js";
+ const app = document.getElementById("app");
+ const S = {
+   online: false, user: null, profile: null, coll: {}, decks: [], pack: null, packSkew: 0,
+-  openMatch: null, aiLevel: +(localStorage.getItem("limiar.ai") ?? 1), deckPick: localStorage.getItem("limiar.deck") || "starter:bsb",
++  openMatch: null, aiLevel: +(localStorage.getItem("limiar1.ai") ?? 1), deckPick: localStorage.getItem("limiar1.deck") || "starter:bsb",
+ };
+ const RANKS = [[1500, "Guardião do Limiar"], [1350, "Arauto"], [1200, "Ocultista"], [1050, "Condutor"], [900, "Iniciado"], [0, "Curioso"]];
+ const rankOf = (elo) => RANKS.find(([m]) => elo >= m)[1];
+@@ -70,8 +70,8 @@ const fmtTime = (s) => {
+ const factionOf = (deck) => (DEFS[deck.grand]?.aff?.[0]) || "N";
+ const deckFaction = (deck) => Object.values(DECKS).find((d) => d.aff === factionOf(deck));
+ function owned(id) { return (DEFS[id]?.qty || 0) + (S.coll[id]?.qty || 0); }
+-function localDecks() { try { return JSON.parse(localStorage.getItem("limiar.localDecks") || "[]"); } catch { return []; } }
+-function setLocalDecks(list) { localStorage.setItem("limiar.localDecks", JSON.stringify(list)); }
++function localDecks() { try { return JSON.parse(localStorage.getItem("limiar1.localDecks") || "[]"); } catch { return []; } }
++function setLocalDecks(list) { localStorage.setItem("limiar1.localDecks", JSON.stringify(list)); }
+ function allDecks() {
+   const starters = Object.values(DECKS).map((d) => ({ id: "starter:" + d.id, name: d.name, data: starterDeck(d.id), starter: true }));
+   const mine = (S.online ? S.decks : localDecks()).map((d) => ({ id: d.id, name: d.name, data: d.data, starter: false }));
+@@ -106,6 +106,9 @@ async function boot() {
+     const pick = (r) => { const l = POOL.filter((d) => d.rarity === r); return l[Math.floor(Math.random() * l.length)].id; };
+     return openPackFlow([{ id: pick("comum"), rarity: "comum", foil: false, new: false }, { id: pick("rara"), rarity: "rara", foil: true, new: true }, { id: pick("lendaria"), rarity: "lendaria", foil: false, new: true }]);
+   }
++  // versão 1 (arquivo): só contra a máquina; o banco online já é da versão nova
++  S.online = false;
++  return home();
+   try {
+     const u = await N.currentUser();
+     if (u) {
+@@ -140,7 +143,7 @@ function nickScreen(err = "") {
+     <div class="nk-art">${rupturaSVG(2, 5, "big")}</div>
+     <div class="nk-box">
+       <h1 class="wordmark">Limiar</h1>
+-      <p class="nk-lede">Duelo de cartas entre três seitas. Conclua cinco rituais antes do adversário e rompa o Limiar.</p>
++      <p class="nk-lede">Duelo de cartas entre três seitas. Conclua sete rituais antes do adversário e rompa o Limiar.</p>
+       <form id="nickf" autocomplete="off">
+         <label for="nick">Como quer ser chamado</label>
+         <input id="nick" name="nick" maxlength="16" placeholder="seu_apelido" pattern="[A-Za-z0-9_À-ÿ]{3,16}" required autofocus>
+@@ -215,7 +218,7 @@ function home() {
+     <section class="home-hero">
+       <div class="hh-tri">${rupturaSVG(3, 5, "big")}</div>
+       <div class="hh-copy">
+-        <h1>Cinco rituais.<br>Um Limiar.</h1>
++        <h1>Sete rituais.<br>Um Limiar.</h1>
+         <p>Mobilize Condutores, prepare rituais e rompa o Limiar antes da seita rival.</p>
+       </div>
+     </section>
+@@ -230,7 +233,7 @@ function home() {
+       </button>
+       <button class="mode m-ai" data-go="playAI">
+         <span class="md-ico">${sigil("sete_mortes")}</span>
+-        <span class="md-t"><b>Treinar contra a máquina</b><small>Sem relógio. Três níveis de dificuldade.</small></span>
++        <span class="md-t"><b>Treinar contra a máquina</b><small>Regras do livro: 7 Ruptura e 90 s por turno. Três níveis.</small></span>
+       </button>
+     </nav>
+     ${packWidget()}
+@@ -240,7 +243,7 @@ function home() {
+       <button data-go="ranking"><svg viewBox="0 0 24 24"><path d="M5 21V11M12 21V4M19 21v-7"/></svg>Ranking</button>
+       <button data-go="rules"><svg viewBox="0 0 24 24"><path d="M5 4h10a4 4 0 0 1 4 4v12H9a4 4 0 0 1-4-4z"/><path d="M9 9h6M9 13h6"/></svg>Como jogar</button>
+     </nav>
+-    ${S.online ? "" : `<p class="off-note">Modo offline: só partidas contra a máquina com os baralhos iniciais.</p>`}`);
++    ${S.online ? "" : `<p class="off-note">Versão 1, guardada para mostrar as regras originais: só partidas contra a máquina. <a href="/">Ir para o jogo atual</a></p>`}`);
+   bindGo(root, {
+     login: () => nickScreen(),
+     resume: () => startOnline(S.openMatch.id),
+@@ -267,29 +270,33 @@ function chooseDeck({ title, ai = false, go = "Jogar" }) {
+     let pick = list.find((d) => d.id === S.deckPick) ? S.deckPick : list.find((d) => d.starter).id;
+     let level = S.aiLevel;
+     let opp = "random";
++    let secs = +(localStorage.getItem("limiar1.time") || 90);
++    if (![90, 120, 45].includes(secs)) secs = 90;
+     const render = () => `<h3>${esc(title)}</h3>
+       <p class="mo-sub">Seu baralho</p>
+       <div class="dtiles">${list.map((d) => deckTile(d, d.id === pick)).join("")}</div>
+       ${ai ? `<p class="mo-sub">Dificuldade</p><div class="seg">${AI_NAMES.map((n, i) => `<button class="${i === level ? "on" : ""}" data-lv="${i}">${n}</button>`).join("")}</div>
++      <p class="mo-sub">Tempo por turno (livro de regras: 90 s; 120 s e 45 s por acordo)</p><div class="seg">${[[90, "90 s"], [120, "120 s · Aprendizado"], [45, "45 s · Blitz"]].map(([v, n]) => `<button class="${v === secs ? "on" : ""}" data-tm="${v}">${n}</button>`).join("")}</div>
+       <p class="mo-sub">Baralho da máquina</p><div class="seg">${[["random", "Sorteado"], ...Object.values(DECKS).map((d) => [d.id, d.name])].map(([id, n]) => `<button class="${id === opp ? "on" : ""}" data-op="${id}">${esc(n)}</button>`).join("")}</div>` : ""}
+       <div class="mo-acts"><button class="btn ghost" data-close>Voltar</button><button class="btn primary" data-ok>${esc(go)}</button></div>`;
+     let done = false;
+     const m = modal(render(), {
+       cls: "deckpick",
+       onClick: (e, close) => {
+-        const t = e.target.closest("[data-deck],[data-lv],[data-op],[data-ok]");
++        const t = e.target.closest("[data-deck],[data-lv],[data-op],[data-tm],[data-ok]");
+         if (!t) return;
+         sfx.tap();
+         if (t.dataset.deck) pick = t.dataset.deck;
+         if (t.dataset.lv) level = +t.dataset.lv;
+         if (t.dataset.op) opp = t.dataset.op;
++        if (t.dataset.tm) secs = +t.dataset.tm;
+         if (t.hasAttribute("data-ok")) {
+           done = true;
+           S.deckPick = pick;
+-          localStorage.setItem("limiar.deck", pick);
+-          if (ai) { S.aiLevel = level; localStorage.setItem("limiar.ai", level); }
++          localStorage.setItem("limiar1.deck", pick);
++          if (ai) { S.aiLevel = level; localStorage.setItem("limiar1.ai", level); localStorage.setItem("limiar1.time", secs); }
+           close();
+-          return res({ deck: list.find((d) => d.id === pick), level, opp });
++          return res({ deck: list.find((d) => d.id === pick), level, opp, secs });
+         }
+         m.el.querySelector(".mo-in").innerHTML = render() + `<button class="x" data-close aria-label="Fechar">✕</button>`;
+       },
+@@ -316,15 +323,15 @@ async function playAI() {
+   const exit = {};
+   const exitP = new Promise((res) => (exit.res = res));
+   const ui = new MatchUI(root.querySelector("#mroot"), {
+-    me: 0, timer: 0,
+-    labels: { menu: `Treino contra a máquina (${AI_NAMES[r.level]}). Conceder encerra sem afetar o ranking.` },
++    me: 0, timer: r.secs || 90,
++    labels: { menu: `Treino contra a máquina (${AI_NAMES[r.level]}), ${r.secs || 90} s por turno.` },
+     onExit: async (why) => { if (why === "concede" && await confirmBox("Conceder a partida?", "O treino termina como derrota.", "Conceder", true)) exit.res({ winner: 1, conceded: true }); },
+   });
+   F.setSpeed(1);
+   const g = new Game({
+     decks: [r.deck.data, starterDeck(oppId)],
+     seed: (Math.random() * 2 ** 31) >>> 0,
+-    goal: 5,
++    goal: 7,
+     names: [name, `Máquina · ${DECKS[oppId].name}`],
+     controllers: [ui.controller(), aiController({ level: r.level, delay: 420, rand: Math.random })],
+   });
+@@ -420,7 +427,7 @@ async function startOnline(id) {
+ function showResult({ win, g, me, reason, sub, delta, pack, again }) {
+   const st = g.P(me).stats;
+   const root = screen("result " + (win ? "won" : "lost"), `
+-    <div class="res-tri">${rupturaSVG(win ? 5 : g.P(me).concluded.length, 5, "big")}</div>
++    <div class="res-tri">${rupturaSVG(win ? g.goal : g.P(me).concluded.length, g.goal, "big")}</div>
+     <p class="res-sub">${esc(sub)}</p>
+     <h1 class="res-t">${win ? "Vitória" : "Derrota"}</h1>
+     <p class="res-why">${esc(reason || "")}</p>
+@@ -839,7 +846,7 @@ function builder(deck) {
+           setLocalDecks(all);
+           S.deckPick = id;
+         }
+-        localStorage.setItem("limiar.deck", S.deckPick);
++        localStorage.setItem("limiar1.deck", S.deckPick);
+         toast("Baralho salvo.");
+         sfx.protect();
+         decksScreen();
+@@ -873,7 +880,7 @@ async function ranking() {
+ function rules() {
+   const root = screen("rules", `${topbar("Como jogar")}
+     <article class="rules-a">
+-      <section><h3>Objetivo</h3><p>Cada seita tem um <b>Grande Ritual</b>. Ele fica disponível quando você conclui <b>5 rituais de nomes diferentes</b>, incluindo os 3 obrigatórios dele e a condição escrita na carta. Executar o Grande Ritual vence a partida. Quem precisa comprar e não tem cartas no baralho perde.</p></section>
++      <section><h3>Objetivo</h3><p>Cada seita tem um <b>Grande Ritual</b>. Ele fica disponível quando você conclui <b>7 rituais de nomes diferentes</b> (7 Ruptura), incluindo os 3 obrigatórios dele e a condição escrita na carta. Executar o Grande Ritual vence a partida. Quem precisa comprar e não tem cartas no baralho perde.</p></section>
+       <section><h3>Seu turno</h3><p>Você compra 1 carta e recebe 1 material. Depois tem <b>3 AP</b> para gastar como quiser:</p>
+         <ul><li><b>Mobilizar</b> um Condutor da mão (1 por turno).</li><li><b>Preparar</b> um ritual ligado a um Condutor com a mesma afinidade.</li><li><b>Equipar</b>, <b>atacar</b> Condutores inimigos, <b>sabotar</b> rituais rivais ou usar habilidades e intervenções.</li></ul>
+         <p>No fim do turno você pode <b>executar</b> um ritual pronto.</p></section>
+diff --git a/limiar/src/match.js b/limiar/src/match.js
+index 4dfb8b3..0073791 100644
+--- a/limiar/src/match.js
++++ b/limiar/src/match.js
+@@ -281,6 +281,8 @@ export class MatchUI {
+     if (!el) return;
+     if (!this.timerSecs || !this.pendingAction && !this.promptState) { el.innerHTML = ""; return; }
+     if (this.g.active !== this.me) { el.innerHTML = ""; return; }
++    // o cronômetro só corre na fase de Ação (livro de regras, fase IV)
++    if (this.g.phase !== "action" || this.deadlineTurn !== this.g.t) { el.innerHTML = ""; return; }
+     const left = Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
+     const frac = left / this.timerSecs;
+     el.innerHTML = `<svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="tm-bg"/><circle cx="18" cy="18" r="15" class="tm-fg ${left <= 10 ? "warn" : ""}" stroke-dasharray="${(frac * 94.2).toFixed(1)} 94.2"/></svg><b>${left}</b>`;
+diff --git a/limiar/src/net.js b/limiar/src/net.js
+index 6b6d537..89855b9 100644
+--- a/limiar/src/net.js
++++ b/limiar/src/net.js
+@@ -5,7 +5,7 @@ export const SB_URL = "https://sbccdwjbdfldaulcopsi.supabase.co";
+ export const SB_KEY = "sb_publishable_vDmra-jI8SkTRdBz0X9Rog_vty4G2BA";
+ 
+ export const sb = createClient(SB_URL, SB_KEY, {
+-  auth: { persistSession: true, autoRefreshToken: true, storageKey: "limiar.auth" },
++  auth: { persistSession: true, autoRefreshToken: true, storageKey: "limiar1.auth" },
+   realtime: { params: { eventsPerSecond: 20 } },
+ });
+ 
+diff --git a/limiar/style.css b/limiar/style.css
+index d28b1e6..1394ce2 100644
+--- a/limiar/style.css
++++ b/limiar/style.css
+@@ -712,3 +712,4 @@ button.pb-stat { color: var(--muted); }
+ @media (prefers-reduced-motion: reduce) {
+   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+ }
++.me-pill.off { display: none; }
+diff --git a/limiar/tests/engine.test.js b/limiar/tests/engine.test.js
+index b1d9245..95357bb 100644
+--- a/limiar/tests/engine.test.js
++++ b/limiar/tests/engine.test.js
+@@ -18,7 +18,7 @@ function countCards(g, pid) {
+   return n;
+ }
+ 
+-async function play(seed, a, b, levels = [1, 1], goal = 5) {
++async function play(seed, a, b, levels = [1, 1], goal = 7) {
+   const g = new Game({ decks: [starterDeck(a), starterDeck(b)], seed, goal, controllers: [aiController({ level: levels[0] }), aiController({ level: levels[1] })] });
+   let checks = 0;
+   g.onChange = () => {
+@@ -55,7 +55,7 @@ test("todas as combinações terminam sem erro e sem perder cartas", async () =>
+   let n = 0, turns = 0, grand = 0;
+   for (let seed = 1; seed <= 40; seed++) {
+     for (const a of decks) for (const b of decks) {
+-      const g = await play(seed * 97 + n, a, b, [seed % 3, (seed + 1) % 3], seed % 4 === 0 ? 7 : 5);
++      const g = await play(seed * 97 + n, a, b, [seed % 3, (seed + 1) % 3], seed % 4 === 0 ? 5 : 7);
+       n++;
+       turns += g.t;
+       if (/completou/.test(g.reason)) grand++;
+diff --git a/limiar/tests/lockstep.test.js b/limiar/tests/lockstep.test.js
+index 5f12fae..bebcbb2 100644
+--- a/limiar/tests/lockstep.test.js
++++ b/limiar/tests/lockstep.test.js
+@@ -36,7 +36,7 @@ function side(bus, me, decks, seed, level) {
+   const ctrls = [];
+   ctrls[me] = onlineLocal(ui, link);
+   ctrls[1 - me] = onlineRemote(ui, link);
+-  const g = new Game({ decks, seed, goal: 5, names: ["A", "B"], controllers: ctrls });
++  const g = new Game({ decks, seed, goal: 7, names: ["A", "B"], controllers: ctrls });
+   ui.g = g;
+   return g;
+ }
