@@ -5,7 +5,7 @@ import { aiController } from "./ai.js";
 import { MatchUI } from "./match.js";
 import { cardHTML, cardBack, esc, LOGO, rupturaSVG, affClass, portrait } from "./art.js";
 import * as F from "./fx.js";
-import { sfx, isMuted, setMuted, unlockAudio, buzz } from "./audio.js";
+import { sfx, isMuted, setMuted, isMusicOn, setMusicOn, music, unlockAudio, buzz } from "./audio.js";
 import * as N from "./net.js";
 
 const app = document.getElementById("app");
@@ -29,6 +29,7 @@ function screen(cls, html) {
   cleanup = [];
   document.querySelectorAll(".modal").forEach((m) => m.remove());
   app.className = "";
+  if (!cls.startsWith("match-scr")) music.mood = "menu";
   app.innerHTML = `<main class="scr ${cls}">${html}</main>`;
   window.scrollTo(0, 0);
   return app.firstElementChild;
@@ -89,9 +90,10 @@ function allDecks() {
   const mine = (S.online ? S.decks : localDecks()).map((d) => ({ id: d.id, name: d.name, data: d.data, starter: false }));
   return [...mine, ...starters];
 }
+const musicIcon = () => `<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>${isMusicOn() ? "" : `<path d="M3 3l18 18"/>`}</svg>`;
 const muteIcon = () => (isMuted() ? `<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>` : `<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a5 5 0 0 1 0 8M19.5 5.5a9 9 0 0 1 0 13"/></svg>`);
 function topbar(title, back = "home") {
-  return `<header class="topbar"><button class="tb-back" data-go="${back}" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>${esc(title)}</h2><button class="tb-mute" data-go="mute" aria-label="Som">${muteIcon()}</button></header>`;
+  return `<header class="topbar"><button class="tb-back" data-go="${back}" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>${esc(title)}</h2><button class="tb-mute" data-go="music" aria-label="Música">${musicIcon()}</button><button class="tb-mute" data-go="mute" aria-label="Som">${muteIcon()}</button></header>`;
 }
 function bindGo(root, extra = {}) {
   root.addEventListener("click", (e) => {
@@ -102,6 +104,7 @@ function bindGo(root, extra = {}) {
     const go = b.dataset.go;
     if (extra[go]) return extra[go](b, e);
     if (go === "mute") { setMuted(!isMuted()); b.innerHTML = muteIcon(); return; }
+    if (go === "music") { setMusicOn(!isMusicOn()); b.innerHTML = musicIcon(); return; }
     const R = { home, collection, decksScreen, ranking, rules, playAI, friend, ranked, openPackFlow };
     R[go]?.();
   });
@@ -147,43 +150,104 @@ function setPack(p) {
   if (p?.now) S.packSkew = Date.now() - new Date(p.now).getTime();
 }
 
-function nickScreen(err = "") {
+const NICK_RE = /^[A-Za-z0-9_À-ÿ]{3,16}$/;
+function nickScreen(err = "", mode = localStorage.getItem("limiar.lastNick") ? "login" : "signup", keep = {}) {
+  const signup = mode === "signup";
   const root = screen("nick", `
-    <div class="nk-art">${rupturaSVG(2, 5, "big")}</div>
+    <div class="nk-art hh-fan">${["vigia", "mensageiro", "algoz"].map((id) => cardHTML(id, { size: "m", lazy: false })).join("")}</div>
     <div class="nk-box">
       <h1 class="wordmark">Limiar</h1>
       <p class="nk-lede">Duelo rápido de cartas: seis turnos, três altares. Tenha mais força em dois deles e vença.</p>
-      <form id="nickf" autocomplete="off">
-        <label for="nick">Como quer ser chamado</label>
-        <input id="nick" name="nick" maxlength="16" placeholder="seu_apelido" pattern="[A-Za-z0-9_À-ÿ]{3,16}" required autofocus>
-        <button class="btn primary big" type="submit">Entrar</button>
-        <p class="hint">Sem e-mail e sem senha. O apelido aparece no ranking e fica guardado neste aparelho.</p>
+      <div class="seg nk-tabs" role="tablist"><button class="${signup ? "" : "on"}" data-mode="login" role="tab">Entrar</button><button class="${signup ? "on" : ""}" data-mode="signup" role="tab">Criar conta</button></div>
+      <form id="nickf" autocomplete="on">
+        <label for="nick">Usuário</label>
+        <input id="nick" name="username" maxlength="16" placeholder="seu_usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required value="${esc(keep.nick ?? (signup ? "" : localStorage.getItem("limiar.lastNick") || ""))}">
+        <label for="pass">Senha</label>
+        <div class="pw"><input id="pass" name="password" type="password" minlength="6" maxlength="72" placeholder="${signup ? "pelo menos 6 caracteres" : "sua senha"}" autocomplete="${signup ? "new-password" : "current-password"}" required><button type="button" class="pw-eye" data-eye aria-label="Mostrar senha">ver</button></div>
+        <button class="btn primary big" type="submit">${signup ? "Criar conta e jogar" : "Entrar"}</button>
+        <p class="hint">${signup ? "Sem e-mail. O usuário aparece no ranking; com a senha você entra em qualquer aparelho." : "Entre com o usuário e a senha que você criou."}</p>
         <p class="err" role="alert">${esc(err)}</p>
       </form>
       <button class="btn ghost" data-go="offline">Treinar offline contra a máquina</button>
     </div>`);
   bindGo(root, { offline: () => { S.online = false; home(); } });
+  const val = () => ({ nick: root.querySelector("#nick").value.trim(), pass: root.querySelector("#pass").value });
+  root.querySelector(".nk-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mode]");
+    if (b && b.dataset.mode !== mode) { sfx.tap(); nickScreen("", b.dataset.mode, { nick: val().nick }); }
+  });
+  root.querySelector("[data-eye]").addEventListener("click", (e) => {
+    const i = root.querySelector("#pass");
+    i.type = i.type === "password" ? "text" : "password";
+    e.target.textContent = i.type === "password" ? "ver" : "ocultar";
+  });
+  if (!F.reduced()) root.querySelectorAll(".nk-art .card").forEach((c, i) => c.animate([{ opacity: 0, transform: "translateY(40px) rotate(0)" }, { opacity: 1 }], { duration: 600, delay: i * 120, easing: "cubic-bezier(.2,.9,.3,1.15)", fill: "backwards", composite: "add" }));
   root.querySelector("#nickf").addEventListener("submit", async (e) => {
     e.preventDefault();
     unlockAudio();
-    const nick = root.querySelector("#nick").value.trim();
+    const { nick, pass } = val();
+    const fail = (m) => nickScreen(m, mode, { nick });
+    if (signup && !NICK_RE.test(nick)) return fail("Use de 3 a 16 letras, números ou _ no usuário.");
+    if (pass.length < 6) return fail("A senha precisa ter pelo menos 6 caracteres.");
     const btn = root.querySelector("button[type=submit]");
     btn.disabled = true;
-    btn.textContent = "Entrando…";
+    btn.textContent = signup ? "Criando…" : "Entrando…";
     try {
-      S.user = await N.signIn();
-      S.profile = await N.createProfile(nick);
+      if (signup) {
+        if (await N.nickTaken(nick)) return fail("Esse usuário já existe. Escolha outro ou toque em Entrar.");
+        S.user = await N.signIn();
+        S.profile = await N.createProfile(nick);
+        S.user = await N.setPasswordAndLogin(S.profile.nick, pass);
+      } else {
+        S.user = await N.loginPassword(nick, pass);
+        S.profile = await N.getProfile();
+        if (!S.profile) throw new Error("Conta sem perfil. Crie uma conta nova.");
+      }
+      localStorage.setItem("limiar.lastNick", S.profile.nick);
       S.online = true;
       await loadAccount();
       sfx.win();
+      if (S.openMatch) return startOnline(S.openMatch.id);
       if (S.joinCode) return friend(S.joinCode);
       home();
-    } catch (er) {
-      nickScreen(N.niceError(er));
-      const inp = document.getElementById("nick");
-      if (inp) inp.value = nick;
-    }
+    } catch (er) { fail(N.niceError(er)); }
   });
+  setTimeout(() => root.querySelector(signup || !root.querySelector("#nick").value ? "#nick" : "#pass")?.focus({ preventScroll: true }), 50);
+}
+
+// Conta anônima (criada antes das senhas) ou troca de senha.
+function passwordModal() {
+  const anon = !N.hasPassword(S.user);
+  const m = modal(`<h3>${anon ? "Crie uma senha" : "Trocar senha"}</h3>
+    <p>${anon ? `Sua conta <b>${esc(S.profile.nick)}</b> ainda não tem senha: se limpar o navegador ou trocar de aparelho, ela se perde. Com a senha, você entra em qualquer lugar com usuário e senha.` : `Nova senha para <b>${esc(S.profile.nick)}</b>.`}</p>
+    <form id="pwf"><label for="npass">Senha</label><input id="npass" type="password" minlength="6" maxlength="72" autocomplete="new-password" placeholder="pelo menos 6 caracteres" required>
+    <p class="err" role="alert"></p>
+    <div class="mo-acts"><button type="button" class="btn ghost" data-close>Agora não</button><button class="btn primary" type="submit">Salvar senha</button></div></form>`);
+  const f = m.el.querySelector("#pwf");
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pass = f.querySelector("#npass").value;
+    const err = f.querySelector(".err");
+    if (pass.length < 6) { err.textContent = "A senha precisa ter pelo menos 6 caracteres."; return; }
+    const b = f.querySelector("button[type=submit]");
+    b.disabled = true;
+    try {
+      S.user = await N.setPasswordAndLogin(S.profile.nick, pass);
+      localStorage.setItem("limiar.lastNick", S.profile.nick);
+      m.close();
+      sfx.coin();
+      toast("Senha salva. Entre com usuário e senha em qualquer aparelho.");
+      if (document.querySelector(".home")) home();
+    } catch (er) { err.textContent = N.niceError(er); b.disabled = false; }
+  });
+  setTimeout(() => f.querySelector("#npass").focus(), 50);
+}
+async function logout() {
+  const anon = !N.hasPassword(S.user);
+  if (!await confirmBox("Sair da conta?", anon ? "Sua conta ainda não tem senha: saindo agora, você não consegue entrar nela de novo. Crie uma senha antes." : "Para voltar, entre com usuário e senha.", "Sair", true)) return;
+  await N.signOut();
+  Object.assign(S, { online: false, user: null, profile: null, coll: {}, decks: [], pack: null, openMatch: null });
+  nickScreen("", "login");
 }
 
 // ---------------------------------------------------------------- início
@@ -217,13 +281,21 @@ function home() {
   const me = S.online && pr
     ? `<button class="me-pill" data-go="ranking"><span class="mp-rk">${rupturaSVG(Math.min(5, Math.max(0, Math.floor((pr.elo - 850) / 150))), 5)}</span><span><b>${esc(pr.nick)}</b><small>${rankOf(pr.elo)} · ${pr.elo}</small></span></button>`
     : `<button class="me-pill off" data-go="login"><span><b>Offline</b><small>Entrar para jogar online</small></span></button>`;
+  const secure = S.online && !N.hasPassword(S.user) ? `<button class="resume secure" data-go="password"><span class="dot"></span>Sua conta não tem senha. Crie uma para não perder seu progresso</button>` : "";
+  const today = new Date().toISOString().slice(0, 10);
+  const prog = S.online && pr && pr.level ? `<button class="prog" data-go="ranking">
+      <span class="pg-lv"><small>Nível</small><b>${pr.level}</b></span>
+      <span class="pg-main"><span class="pg-row"><b>${pr.xp} / ${needXp(pr.level)} XP</b><em>${pr.streak > 1 ? `${pr.streak} vitórias seguidas` : "Cada nível: +1 pacote"}</em></span>
+        <span class="xpbar"><i style="width:${Math.min(100, (100 * pr.xp) / needXp(pr.level))}%"></i></span>
+        <span class="pg-daily ${pr.daily_win_on === today ? "done" : ""}">${pr.daily_win_on === today ? "Vitória do dia conquistada. Volte amanhã por outro pacote." : "Primeira vitória do dia: +1 pacote"}</span></span>
+    </button>` : "";
   const resume = S.openMatch ? `<button class="resume" data-go="resume"><span class="dot"></span>Você tem uma partida em andamento. Voltar a ela</button>` : "";
   const root = screen("home", `
     <header class="home-top">
       <div class="brand-s">${LOGO}<b>Limiar</b></div>
-      <div class="ht-r">${me}<button class="tb-mute" data-go="mute" aria-label="Som">${muteIcon()}</button></div>
+      <div class="ht-r">${me}<button class="tb-mute" data-go="music" aria-label="Música">${musicIcon()}</button><button class="tb-mute" data-go="mute" aria-label="Som">${muteIcon()}</button></div>
     </header>
-    ${resume}
+    ${resume}${secure}
     <section class="home-hero">
       <div class="hh-tri hh-fan">${["vigia", "mensageiro", "algoz"].map((id) => cardHTML(id, { size: "s", lazy: false })).join("")}</div>
       <div class="hh-copy">
@@ -245,6 +317,7 @@ function home() {
         <span class="md-t"><b>Treinar contra a máquina</b><small>Sem relógio. Bom para aprender. Três níveis.</small></span>
       </button>
     </nav>
+    ${prog}
     ${packWidget()}
     <nav class="subnav">
       <button data-go="collection"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="10" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/><path d="M3 19h18"/></svg>Coleção</button>
@@ -256,6 +329,7 @@ function home() {
   bindGo(root, {
     login: () => nickScreen(),
     resume: () => startOnline(S.openMatch.id),
+    password: () => passwordModal(),
   });
   clearInterval(pollPack);
   pollPack = setInterval(tickPack, 1000);
@@ -349,6 +423,7 @@ async function playAI() {
     winner: res.winner, g, me: 0,
     reason: res.conceded ? "Você concedeu a partida." : g.reason,
     sub: `Treino · ${AI_NAMES[r.level]}`,
+    xp: S.online ? N.grantXp("ai", res.winner === 0 ? 1 : res.winner === -1 ? 0 : -1) : null,
     again: () => playAI(),
   });
 }
@@ -426,11 +501,63 @@ async function startOnline(id) {
     sub: m.kind === "ranked" ? "Ranqueada" : "Entre amigos",
     delta: m.kind === "ranked" ? delta : null,
     pack: m.kind === "ranked" && win,
+    xp: N.grantXp("online", null, id),
     again: m.kind === "ranked" ? () => ranked() : () => friend(),
   });
 }
 
-function showResult({ winner, g, me, reason, sub, delta, pack, again }) {
+const needXp = (lv) => 100 + 20 * (lv - 1);
+
+// XP no fim da partida: barra enche com "tique", sobe de nível com festa e mostra os bônus.
+async function revealXp(root, xpP) {
+  const box = root.querySelector(".res-xp");
+  let r;
+  try { r = await xpP; } catch { return; }
+  if (!r || !box || !box.isConnected) return;
+  const p = S.profile;
+  if (p) Object.assign(p, { xp: r.xp, level: r.level, streak: r.streak });
+  N.packStatus().then(setPack).catch(() => {});
+  N.getProfile().then((np) => { if (np) S.profile = np; }).catch(() => {});
+  let lv = r.level, xp = r.xp - r.gain;
+  while (xp < 0 && lv > 1) { lv--; xp += needXp(lv); }
+  xp = Math.max(0, xp);
+  const tags = [];
+  if (r.streak > 1 && r.result === 1) tags.push(`<span class="xt hot">${r.streak} vitórias seguidas</span>`);
+  if (r.daily) tags.push(`<span class="xt gold">Primeira vitória do dia · +1 pacote</span>`);
+  box.innerHTML = `<div class="rx-top"><span class="rx-lv">Nível <b>${lv}</b></span><span class="rx-gain">+<b>0</b> XP</span></div>
+    <span class="xpbar big"><i></i></span><div class="rx-tags">${tags.join("")}</div>`;
+  box.hidden = false;
+  const bar = box.querySelector(".xpbar i"), lvEl = box.querySelector(".rx-lv b"), gEl = box.querySelector(".rx-gain b");
+  const set = () => { bar.style.width = `${Math.min(100, (100 * xp) / needXp(lv))}%`; };
+  set();
+  if (F.reduced()) { xp = r.xp; lv = r.level; gEl.textContent = r.gain; lvEl.textContent = lv; set(); return; }
+  await F.wait(500);
+  const step = Math.max(1, Math.round(r.gain / 24));
+  for (let got = 0, i = 0; got < r.gain && box.isConnected; i++) {
+    const d = Math.min(step, r.gain - got);
+    got += d; xp += d;
+    if (xp >= needXp(lv)) {
+      xp -= needXp(lv); lv++;
+      lvEl.textContent = lv;
+      sfx.levelUp();
+      box.classList.add("lvup");
+      const c = F.center(box);
+      F.ring(c.x, c.y, "#ffb547", 420);
+      F.burst(c.x, c.y, { color: "#ffb547", n: 40, spread: 220, size: 6, life: 1200 });
+      F.floatText(lvEl, "NÍVEL " + lv + " · +1 PACOTE", "lead");
+      set();
+      await F.wait(900);
+    }
+    gEl.textContent = got;
+    set();
+    sfx.xp(i % 12);
+    await F.wait(45);
+  }
+  box.querySelectorAll(".xt").forEach((t, i) => t.animate([{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], { duration: 320, delay: i * 160, fill: "backwards", easing: "cubic-bezier(.2,.9,.3,1.4)" }));
+  if (r.daily) setTimeout(() => sfx.coin(), 200);
+}
+
+function showResult({ winner, g, me, reason, sub, delta, pack, again, xp }) {
   const win = winner === me, draw = winner === -1;
   const snap = g.snap();
   const rows = g.altars.map((A, i) => {
@@ -444,10 +571,12 @@ function showResult({ winner, g, me, reason, sub, delta, pack, again }) {
     ${delta != null && !draw ? `<div class="res-elo ${win ? "up" : "down"}"><b>${win ? "+" : "−"}${Math.abs(delta)}</b><span>pontos de ranking</span></div>` : ""}
     ${S.online && S.profile && delta != null ? `<p class="res-acc">${rankOf(S.profile.elo)} · ${S.profile.elo}</p>` : ""}
     ${pack ? `<p class="res-pack">${LOGO}<span>+1 pacote pela vitória</span></p>` : ""}
+    ${xp ? `<div class="res-xp" hidden></div>` : ""}
     <ul class="res-alts"><li class="hd"><b>Altar</b><span>Você × ${esc(g.P(1 - me).name)}</span></li>${rows}</ul>
     <div class="res-acts"><button class="btn ghost big" data-go="home">Início</button><button class="btn primary big" data-go="again">Jogar de novo</button></div>`);
   bindGo(root, { again });
   (win ? sfx.win : sfx.lose)();
+  if (xp) revealXp(root, xp);
   if (F.reduced()) return;
   const t = root.querySelector(".res-t");
   t.animate([{ letterSpacing: "0.4em", opacity: 0, filter: "blur(8px)" }, { letterSpacing: "0", opacity: 1, filter: "none" }], { duration: 700, easing: "cubic-bezier(.2,.8,.2,1)" });
@@ -840,10 +969,11 @@ function builder(deck) {
 // ---------------------------------------------------------------- ranking
 async function ranking() {
   const root = screen("rank", `${topbar("Ranking")}<div class="rk-me" id="rkme"></div><ol class="rk-list" id="rkl"><li class="empty">Carregando…</li></ol>`);
-  bindGo(root);
+  bindGo(root, { password: () => passwordModal(), logout: () => logout() });
   if (S.online && S.profile) {
     const p = S.profile;
-    root.querySelector("#rkme").innerHTML = `<div class="rk-card"><span class="rk-tri">${rupturaSVG(Math.min(5, Math.max(0, Math.floor((p.elo - 850) / 150))), 5)}</span><div><b>${esc(p.nick)}</b><p>${rankOf(p.elo)} · ${p.elo} pontos</p><small>${p.wins} vitórias · ${p.losses} derrotas · ${p.packs_opened} pacotes abertos</small></div></div>
+    root.querySelector("#rkme").innerHTML = `<div class="rk-card"><span class="rk-tri">${rupturaSVG(Math.min(5, Math.max(0, Math.floor((p.elo - 850) / 150))), 5)}</span><div><b>${esc(p.nick)}</b><p>${rankOf(p.elo)} · ${p.elo} pontos</p><small>${p.wins} vitórias · ${p.losses} derrotas · ${p.packs_opened} pacotes abertos</small>
+      <div class="rk-acc"><button class="btn sm" data-go="password">${!N.hasPassword(S.user) ? "Criar senha" : "Trocar senha"}</button><button class="btn sm ghost" data-go="logout">Sair da conta</button></div></div></div>
       <p class="rk-ladder">${RANKS.slice().reverse().map(([m, n]) => `<span class="${p.elo >= m ? "on" : ""}">${n}<small>${m}</small></span>`).join("")}</p>`;
   }
   try {
@@ -879,5 +1009,6 @@ function rules() {
 
 // ---------------------------------------------------------------- início do app
 for (const ev of ["pointerdown", "touchend", "keydown"]) window.addEventListener(ev, unlockAudio, { passive: true });
+music.mood = "menu";
 document.addEventListener("visibilitychange", () => { if (!document.hidden) unlockAudio(); });
 boot();

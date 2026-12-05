@@ -71,7 +71,10 @@ for (const [tag, ctxOpts] of [["pc", { viewport: { width: 1366, height: 820 }, d
   await page.waitForSelector(".nick, .home", { timeout: 15000 });
   await page.screenshot({ path: join(out, `${tag}-entrada.png`) });
   // tentativa online (o login anônimo pode estar desligado no servidor)
+  await page.click('.nk-tabs [data-mode="signup"]');
   await page.fill("#nick", "teste_" + Math.floor(Math.random() * 1e5));
+  await page.fill("#pass", "senha-teste-123");
+  await page.screenshot({ path: join(out, `${tag}-criar-conta.png`) });
   await page.click("#nickf button[type=submit]");
   await page.waitForSelector(".home, .nick .err:not(:empty)", { timeout: 20000 });
   const online = await page.locator(".home").count();
@@ -105,6 +108,7 @@ for (const [tag, ctxOpts] of [["pc", { viewport: { width: 1366, height: 820 }, d
   await page.click(".deckpick [data-ok]");
   await page.waitForSelector(".mt");
   const r = await playFor(page, PLAY_SECS, tag);
+  if (r.over) await page.waitForTimeout(3500);
   await page.screenshot({ path: join(out, `${tag}-${r.over ? "resultado" : "partida-final"}.png`) });
   console.log(`[${tag}] online=${!!online} turnos=${r.turns} terminou=${r.over}`);
   await ctx.close();

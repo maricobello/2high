@@ -14,6 +14,7 @@ const ERR = {
   "sem pacotes": "Nenhum pacote disponível agora.",
   "sala não encontrada": "Sala não encontrada. Confira o código ou peça um novo.",
   anonymous_provider_disabled: "O servidor ainda não aceita entradas por apelido. O dono do jogo precisa ligar o login anônimo no Supabase.",
+  "Invalid login credentials": "Usuário ou senha incorretos.",
   "Anonymous sign-ins are disabled": "O servidor ainda não aceita entradas por apelido. O dono do jogo precisa ligar o login anônimo no Supabase.",
 };
 export function niceError(e) {
@@ -50,6 +51,39 @@ export async function getProfile() {
 }
 export const createProfile = (nick) => rpc("ensure_profile", { p_nick: nick });
 
+// Usuário e senha: o "e-mail" é interno, derivado do apelido (ninguém recebe e-mail).
+export const emailFor = (nick) => "u" + [...new TextEncoder().encode(nick.trim().toLowerCase())].map((b) => b.toString(16).padStart(2, "0")).join("") + "@jogador.limiar-jogo.vercel.app";
+export async function loginPassword(nick, password) {
+  const { data, error } = await sb.auth.signInWithPassword({ email: emailFor(nick), password });
+  if (error) throw error;
+  return data.user;
+}
+export async function setPassword(password) {
+  const { data, error } = await sb.functions.invoke("conta", { body: { password } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch {}
+    throw new Error(msg);
+  }
+  return data;
+}
+// salvar a senha encerra a sessão anônima no servidor: entra de novo já com usuário e senha
+export async function setPasswordAndLogin(nick, password) {
+  await setPassword(password);
+  return loginPassword(nick, password);
+}
+// usuário direto do servidor (a sessão em cache pode ainda dizer "anônimo")
+export async function freshUser() {
+  const { data } = await sb.auth.getUser();
+  return data.user || (await currentUser());
+}
+export const hasPassword = (u) => !!u && (!u.is_anonymous || !!u.email);
+export async function nickTaken(nick) {
+  const { data } = await sb.from("profiles").select("id").ilike("nick", nick.replace(/[\\%_]/g, (m) => "\\" + m)).limit(1);
+  return !!data?.length;
+}
+export async function signOut() { await sb.auth.signOut().catch(() => {}); }
+
 export async function getCollection() {
   const { data, error } = await sb.from("collection").select("card_id, qty, foil");
   if (error) throw error;
@@ -66,6 +100,7 @@ export async function deleteDeck(id) {
   if (error) throw error;
 }
 export const packStatus = () => rpc("pack_status");
+export const grantXp = (mode, result, match = null) => rpc("grant_xp", { p_mode: mode, p_result: result, p_match: match });
 export const openPack = () => rpc("open_pack");
 export const createRoom = (deck, goal) => rpc("create_room", { p_deck: deck, p_goal: goal });
 export const joinRoom = (code, deck) => rpc("join_room", { p_code: code, p_deck: deck });
