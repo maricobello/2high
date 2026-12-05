@@ -105,7 +105,7 @@ function bindGo(root, extra = {}) {
     if (extra[go]) return extra[go](b, e);
     if (go === "mute") { setMuted(!isMuted()); b.innerHTML = muteIcon(); return; }
     if (go === "music") { setMusicOn(!isMusicOn()); b.innerHTML = musicIcon(); return; }
-    const R = { home, collection, decksScreen, ranking, rules, playAI, friend, ranked, openPackFlow };
+    const R = { home, collection, decksScreen, ranking, rules, playAI, friend, ranked, casual, openPackFlow };
     R[go]?.();
   });
 }
@@ -310,7 +310,7 @@ function home() {
       </button>
       <button class="mode m-friend" data-go="friend" ${S.online ? "" : "disabled"}>
         <span class="md-ico a-D">${portrait(DEFS.padre, false)}</span>
-        <span class="md-t"><b>Jogar com um amigo</b><small>Crie uma sala e mande o código ou o link.</small></span>
+        <span class="md-t"><b>Casual</b><small>Busca automática ou sala com amigo. Não vale pontos de ranking.</small></span>
       </button>
       <button class="mode m-ai" data-go="playAI">
         <span class="md-ico a-K">${portrait(DEFS.besta, false)}</span>
@@ -334,6 +334,7 @@ function home() {
   clearInterval(pollPack);
   pollPack = setInterval(tickPack, 1000);
   cleanup.push(() => clearInterval(pollPack));
+  if (S.online) homeRematch(root);
   tickPack();
   if (S.online && !F.reduced()) root.querySelector(".hh-tri")?.animate([{ transform: "scale(.92) rotate(-4deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 700, easing: "cubic-bezier(.2,.8,.2,1)" });
 }
@@ -441,7 +442,7 @@ async function startOnline(id) {
   const extP = new Promise((res) => (ext.res = res));
   const ui = new MatchUI(root.querySelector("#mroot"), {
     me, timer: 60,
-    labels: { menu: m.kind === "ranked" ? "Partida ranqueada. Conceder conta como derrota no ranking." : "Partida entre amigos. Conceder conta como derrota." },
+    labels: { menu: m.kind === "ranked" ? "Partida ranqueada. Conceder conta como derrota no ranking." : m.kind === "casual" ? "Partida casual. Conceder conta como derrota, sem mexer no ranking." : "Partida entre amigos. Conceder conta como derrota." },
     onExit: async (why) => {
       if (why !== "concede") return;
       if (!await confirmBox("Conceder a partida?", "Seu adversário vence agora.", "Conceder", true)) return;
@@ -498,11 +499,12 @@ async function startOnline(id) {
   showResult({
     winner: res.winner, g, me,
     reason: res.abandon ? `${g.P(1 - me).name} abandonou a partida.` : res.conceded ? (win ? `${g.P(1 - me).name} concedeu a partida.` : "Você concedeu a partida.") : res.row && !res.engine ? (win ? `${g.P(1 - me).name} concedeu a partida.` : "A partida foi encerrada.") : g.reason,
-    sub: m.kind === "ranked" ? "Ranqueada" : "Entre amigos",
+    sub: m.kind === "ranked" ? "Ranqueada" : m.kind === "casual" ? "Casual" : "Entre amigos",
     delta: m.kind === "ranked" ? delta : null,
     pack: m.kind === "ranked" && win,
     xp: N.grantXp("online", null, id),
-    again: m.kind === "ranked" ? () => ranked() : () => friend(),
+    again: m.kind === "ranked" ? () => ranked() : m.kind === "casual" ? () => casual() : () => rematchFlow(id, g.P(1 - me).name),
+    rematchOf: m.kind === "friend" ? { id, opp: g.P(1 - me).name } : null,
   });
 }
 
@@ -557,7 +559,7 @@ async function revealXp(root, xpP) {
   if (r.daily) setTimeout(() => sfx.coin(), 200);
 }
 
-function showResult({ winner, g, me, reason, sub, delta, pack, again, xp }) {
+function showResult({ winner, g, me, reason, sub, delta, pack, again, xp, rematchOf }) {
   const win = winner === me, draw = winner === -1;
   const snap = g.snap();
   const rows = g.altars.map((A, i) => {
@@ -573,8 +575,10 @@ function showResult({ winner, g, me, reason, sub, delta, pack, again, xp }) {
     ${pack ? `<p class="res-pack">${LOGO}<span>+1 pacote pela vitória</span></p>` : ""}
     ${xp ? `<div class="res-xp" hidden></div>` : ""}
     <ul class="res-alts"><li class="hd"><b>Altar</b><span>Você × ${esc(g.P(1 - me).name)}</span></li>${rows}</ul>
-    <div class="res-acts"><button class="btn ghost big" data-go="home">Início</button><button class="btn primary big" data-go="again">Jogar de novo</button></div>`);
+    ${rematchOf ? `<p class="res-rm" hidden></p>` : ""}
+    <div class="res-acts"><button class="btn ghost big" data-go="home">Início</button><button class="btn primary big" data-go="again">${rematchOf ? `Revanche contra ${esc(rematchOf.opp)}` : "Jogar de novo"}</button></div>`);
   bindGo(root, { again });
+  if (rematchOf) watchRematch(root, rematchOf);
   (win ? sfx.win : sfx.lose)();
   if (xp) revealXp(root, xp);
   if (F.reduced()) return;
@@ -590,11 +594,16 @@ function showResult({ winner, g, me, reason, sub, delta, pack, again, xp }) {
 // ---------------------------------------------------------------- com um amigo
 async function friend(code = null) {
   if (!S.online) return toast("Entre com um apelido para jogar online.");
-  const root = screen("friend", `${topbar("Jogar com um amigo")}
-    <section class="fr-grid">
+  const root = screen("friend", `${topbar("Casual")}
+    <section class="fr-grid three">
+      <div class="fr-card fr-auto">
+        <h3>Busca automática</h3>
+        <p>Achamos um adversário para você, como na ranqueada, mas a partida não vale pontos de ranking.</p>
+        <button class="btn primary big" data-go="casual">Procurar adversário</button>
+      </div>
       <div class="fr-card">
         <h3>Criar sala</h3>
-        <p>Você recebe um código de 5 letras. Mande para seu amigo ou compartilhe o link.</p>
+        <p>Você recebe um código de 5 letras. Mande para seu amigo ou compartilhe o link. Depois, a revanche é direto, sem código.</p>
         <button class="btn primary big" data-go="create">Criar sala</button>
       </div>
       <form class="fr-card" id="joinf">
@@ -604,7 +613,7 @@ async function friend(code = null) {
         <button class="btn primary big" type="submit">Entrar</button>
       </form>
     </section>`);
-  bindGo(root, { create: () => createRoomFlow() });
+  bindGo(root, { create: () => createRoomFlow(), casual: () => casual() });
   root.querySelector("#joinf").addEventListener("submit", async (e) => {
     e.preventDefault();
     const c = root.querySelector("#code").value.trim().toUpperCase();
@@ -645,18 +654,24 @@ async function createRoomFlow() {
 }
 
 // ---------------------------------------------------------------- ranqueada
-async function ranked() {
+function ranked() { return queueFlow("ranked"); }
+function casual() { return queueFlow("casual"); }
+
+// Busca automática de adversário. Ranqueada junta por Elo e vale pontos; casual junta quem chegar primeiro.
+async function queueFlow(kind) {
   if (!S.online) return toast("Entre com um apelido para jogar online.");
-  const r = await chooseDeck({ title: "Partida ranqueada", go: "Procurar adversário" });
+  const rk = kind === "ranked";
+  const r = await chooseDeck({ title: rk ? "Partida ranqueada" : "Partida casual", go: "Procurar adversário" });
   if (!r) return;
+  const enqueue = () => (rk ? N.queueRanked(r.deck.data) : N.queueMatch(r.deck.data, "casual"));
   let mid;
-  try { mid = await N.queueRanked(r.deck.data); } catch (e) { return toast(N.niceError(e), "bad"); }
+  try { mid = await enqueue(); } catch (e) { return toast(N.niceError(e), "bad"); }
   if (mid) return startOnline(mid);
   const t0 = Date.now();
-  const root = screen("queue", `${topbar("Ranqueada", "home")}
+  const root = screen("queue", `${topbar(rk ? "Ranqueada" : "Casual", rk ? "home" : "friend")}
     <div class="wait-box">
       <div class="scan">${rupturaSVG(0, 5, "big")}<i></i></div>
-      <p class="wait-t">Procurando adversário perto de ${S.profile.elo} pontos</p>
+      <p class="wait-t">${rk ? `Procurando adversário perto de ${S.profile.elo} pontos` : "Procurando adversário. Esta partida não vale pontos de ranking."}</p>
       <p class="q-time" id="qtime">0:00</p>
       <p class="hint">Pode levar um tempo quando há pouca gente online. Chame um amigo para a fila.</p>
       <button class="btn ghost" data-go="cancel">Cancelar</button>
@@ -669,7 +684,7 @@ async function ranked() {
     busy = true;
     try {
       n++;
-      const id = n % 10 === 0 ? await N.queueRanked(r.deck.data) : await N.pollQueue();
+      const id = n % 10 === 0 ? await enqueue() : await N.pollQueue();
       if (id && alive) { alive = false; clearInterval(iv); sfx.turn(); buzz(40); return startOnline(id); }
     } catch {}
     busy = false;
@@ -685,7 +700,73 @@ async function ranked() {
       home();
     },
     home: async () => { alive = false; clearInterval(iv); const id = await N.pollQueue().catch(() => null); if (id) return startOnline(id); await N.leaveQueue(); home(); },
+    friend: async () => { alive = false; clearInterval(iv); const id = await N.pollQueue().catch(() => null); if (id) return startOnline(id); await N.leaveQueue(); friend(); },
   });
+}
+
+// ---------------------------------------------------------------- revanche
+// No início: convite de revanche de um amigo que ainda está esperando.
+function homeRematch(root) {
+  let alive = true;
+  const check = async () => {
+    if (!alive || !root.isConnected) return;
+    const p = await N.pendingRematch();
+    if (!alive || !root.isConnected || !p || root.querySelector(".resume.rm")) return;
+    const b = document.createElement("button");
+    b.className = "resume rm";
+    b.innerHTML = `<span class="dot"></span>${esc(p.nick)} quer revanche. Toque para jogar`;
+    b.addEventListener("click", async () => {
+      unlockAudio();
+      b.disabled = true;
+      try { const r = await N.rematch(p.of); if (r.status === "playing") { sfx.turn(); return startOnline(r.id); } }
+      catch (e) { toast(N.niceError(e), "bad"); }
+      b.remove();
+    });
+    root.querySelector(".home-top").after(b);
+    sfx.coin();
+  };
+  const iv = setInterval(check, 4000);
+  check();
+  cleanup.push(() => { alive = false; clearInterval(iv); });
+}
+
+// Na tela de resultado: avisa quando o amigo já pediu revanche (aí o botão entra direto).
+function watchRematch(root, { id, opp }) {
+  const note = root.querySelector(".res-rm"), btn = root.querySelector('[data-go="again"]');
+  let alive = true;
+  const check = async () => {
+    if (!alive || !root.isConnected) return;
+    const p = await N.pendingRematch(id);
+    if (!alive || !root.isConnected || !p) return;
+    alive = false;
+    note.hidden = false;
+    note.textContent = `${opp} quer jogar de novo.`;
+    btn.textContent = "Aceitar revanche";
+    btn.classList.add("rm-ready");
+    sfx.coin();
+    buzz(30);
+  };
+  const iv = setInterval(check, 2500);
+  check();
+  cleanup.push(() => { alive = false; clearInterval(iv); });
+}
+
+// Revanche contra o mesmo amigo, com o mesmo baralho e sem código.
+async function rematchFlow(prevId, opp) {
+  let r;
+  try { r = await N.rematch(prevId); } catch (e) { toast(N.niceError(e), "bad"); return friend(); }
+  if (r.status === "playing") { sfx.turn(); return startOnline(r.id); }
+  const root = screen("waiting", `${topbar("Revanche", "home")}
+    <div class="wait-box">
+      <div class="pulse-tri">${LOGO}</div>
+      <p class="wait-t">Esperando ${esc(opp)} aceitar a revanche…</p>
+      <p class="hint">${esc(opp)} recebe o convite na tela de resultado ou no início. Se precisar, o código da sala é <b>${esc(r.code)}</b>.</p>
+      <button class="btn ghost" data-go="cancel">Cancelar</button>
+    </div>`);
+  const stop = N.watchRoom(r.id, () => { stop(); sfx.turn(); buzz(40); startOnline(r.id); });
+  cleanup.push(stop);
+  const leave = async (to) => { stop(); await N.cancelRoom(r.id); to(); };
+  bindGo(root, { cancel: () => leave(home), home: () => leave(home) });
 }
 
 // ---------------------------------------------------------------- pacotes

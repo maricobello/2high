@@ -692,3 +692,12 @@ p { margin: 0 0 .6em; }
 .xt { padding: 4px 10px; border-radius: 99px; font-size: 13px; font-weight: 700; background: rgba(255, 255, 255, .06); }
 .xt.hot { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .xt.gold { color: var(--r-lend); background: color-mix(in srgb, var(--r-lend) 14%, transparent); }
+
+/* casual e revanche */
+.fr-grid.three { grid-template-columns: repeat(3, 1fr); }
+.fr-auto { border-color: color-mix(in srgb, var(--devo) 55%, var(--line)); background: color-mix(in srgb, var(--devo) 9%, var(--surface)); }
+.res-rm { color: var(--good); font-weight: 700; animation: beat .9s ease-in-out infinite; }
+.btn.rm-ready { animation: hurry .8s ease-in-out infinite; box-shadow: 0 0 24px rgba(127, 211, 154, .45); }
+.resume.rm { background: color-mix(in srgb, var(--good) 14%, var(--surface)); border-color: var(--good); }
+.resume.rm .dot { background: var(--good); }
+@media (max-width: 900px) { .fr-grid.three { grid-template-columns: 1fr; } }
