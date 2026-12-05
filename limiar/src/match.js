@@ -4,7 +4,7 @@ import { ROMAN } from "./engine.js";
 import { aiChoose } from "./ai.js";
 import { cardHTML, cardBack, sigil, monogram, esc, ruleText, rupturaSVG, affClass } from "./art.js";
 import * as F from "./fx.js";
-import { sfx, buzz } from "./audio.js";
+import { sfx, buzz, isMuted, setMuted, unlockAudio } from "./audio.js";
 
 const AFF_COLOR = { C: "#a98be6", K: "#e0525f", D: "#e2b04e", N: "#8d97a8" };
 const KIND_TXT = { delay: "ATRASO +1 PR", corrupt: "CORROMPIDO +1 VR", contam: "CONTAMINADO +1", undo: "DESFEITO" };
@@ -330,6 +330,7 @@ export class MatchUI {
       }
       case "concede": this.closeModal(); return this.onExit?.("concede");
       case "close-modal": return this.closeModal();
+      case "sound": setMuted(!isMuted()); unlockAudio(); if (!isMuted()) sfx.turn(); t.textContent = isMuted() ? "Ligar o som" : "Desligar o som"; return;
     }
   }
 
@@ -589,7 +590,7 @@ export class MatchUI {
     this.modal(`<h3>Descarte de ${esc(p.name)}</h3><div class="po-grid">${p.discard.slice().reverse().map((c) => cardHTML(c.id, { size: "s" })).join("") || "<p class='empty'>Vazio.</p>"}</div>`);
   }
   showMenu() {
-    this.modal(`<h3>Partida</h3><p>${this.labels.menu || ""}</p><div class="po-list"><button class="btn big" data-act="close-modal">Voltar ao jogo</button><button class="btn big danger" data-act="concede">Conceder a partida</button></div>`);
+    this.modal(`<h3>Partida</h3><p>${this.labels.menu || ""}</p><div class="po-list"><button class="btn big" data-act="close-modal">Voltar ao jogo</button><button class="btn big" data-act="sound">${isMuted() ? "Ligar o som" : "Desligar o som"}</button><button class="btn big danger" data-act="concede">Conceder a partida</button></div>`);
   }
 
   // ------------------------------------------------------------ animações por evento

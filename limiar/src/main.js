@@ -887,5 +887,6 @@ function rules() {
 }
 
 // ---------------------------------------------------------------- início do app
-window.addEventListener("pointerdown", unlockAudio, { once: true });
+for (const ev of ["pointerdown", "touchend", "keydown"]) window.addEventListener(ev, unlockAudio, { passive: true });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) unlockAudio(); });
 boot();

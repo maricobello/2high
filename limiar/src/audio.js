@@ -8,7 +8,7 @@ function ac() {
     if (!C) return null;
     ctx = new C();
     master = ctx.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = 0.85;
     master.connect(ctx.destination);
   }
   if (ctx.state === "suspended") ctx.resume();
@@ -81,5 +81,19 @@ export function setMuted(v) {
   muted = v;
   try { localStorage.setItem("limiar.mute", v ? "1" : "0"); } catch {}
 }
-export function unlockAudio() { ac(); }
+// No iPhone o Safari só libera o som dentro de um toque, e a chave de silencioso
+// cala o áudio da página a menos que ele seja marcado como "reprodução".
+export function unlockAudio() {
+  try { if (navigator.audioSession && navigator.audioSession.type !== "playback") navigator.audioSession.type = "playback"; } catch {}
+  const c = ac();
+  if (!c || unlocked) return;
+  try {
+    const b = c.createBuffer(1, 1, 22050), s = c.createBufferSource();
+    s.buffer = b;
+    s.connect(c.destination);
+    s.start(0);
+    unlocked = c.state === "running";
+  } catch {}
+}
+let unlocked = false;
 export const buzz = (ms = 15) => { try { navigator.vibrate?.(ms); } catch {} };
