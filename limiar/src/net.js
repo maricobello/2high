@@ -1,0 +1,212 @@
+// Servidor (Supabase): conta por apelido, coleção, pacotes, salas, fila e partidas.
+import { createClient } from "@supabase/supabase-js";
+
+export const SB_URL = "https://sbccdwjbdfldaulcopsi.supabase.co";
+export const SB_KEY = "sb_publishable_vDmra-jI8SkTRdBz0X9Rog_vty4G2BA";
+
+export const sb = createClient(SB_URL, SB_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: "limiar.auth" },
+  realtime: { params: { eventsPerSecond: 20 } },
+});
+
+const ERR = {
+  "apelido em uso": "Esse apelido já tem dono. Tente outro.",
+  "sem pacotes": "Nenhum pacote disponível agora.",
+  "sala não encontrada": "Sala não encontrada. Confira o código ou peça um novo.",
+  anonymous_provider_disabled: "O servidor ainda não aceita entradas por apelido. O dono do jogo precisa ligar o login anônimo no Supabase.",
+  "Anonymous sign-ins are disabled": "O servidor ainda não aceita entradas por apelido. O dono do jogo precisa ligar o login anônimo no Supabase.",
+};
+export function niceError(e) {
+  const m = e?.message || String(e);
+  for (const [k, v] of Object.entries(ERR)) if (m.includes(k)) return v;
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return "Sem conexão com o servidor. Verifique a internet.";
+  if (m.includes("profiles_nick_check")) return "Use de 3 a 16 letras, números ou _.";
+  return m.replace(/^.*?:\s*/, "");
+}
+
+async function rpc(name, args = {}) {
+  const { data, error } = await sb.rpc(name, args);
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+export async function currentUser() {
+  const { data } = await sb.auth.getSession();
+  return data.session?.user || null;
+}
+export async function signIn() {
+  const u = await currentUser();
+  if (u) return u;
+  const { data, error } = await sb.auth.signInAnonymously();
+  if (error) throw error;
+  return data.user;
+}
+export async function getProfile() {
+  const u = await currentUser();
+  if (!u) return null;
+  const { data, error } = await sb.from("profiles").select("*").eq("id", u.id).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+export const createProfile = (nick) => rpc("ensure_profile", { p_nick: nick });
+
+export async function getCollection() {
+  const { data, error } = await sb.from("collection").select("card_id, qty, foil");
+  if (error) throw error;
+  return Object.fromEntries(data.map((r) => [r.card_id, { qty: r.qty, foil: r.foil }]));
+}
+export async function getDecks() {
+  const { data, error } = await sb.from("decks").select("*").order("updated_at", { ascending: false });
+  if (error) throw error;
+  return data;
+}
+export const saveDeck = (id, name, data) => rpc("save_deck", { p_id: id, p_name: name, p_data: data });
+export async function deleteDeck(id) {
+  const { error } = await sb.from("decks").delete().eq("id", id);
+  if (error) throw error;
+}
+export const packStatus = () => rpc("pack_status");
+export const openPack = () => rpc("open_pack");
+export const createRoom = (deck, goal) => rpc("create_room", { p_deck: deck, p_goal: goal });
+export const joinRoom = (code, deck) => rpc("join_room", { p_code: code, p_deck: deck });
+export const queueRanked = (deck) => rpc("queue_ranked", { p_deck: deck });
+export const pollQueue = () => rpc("poll_queue");
+export const leaveQueue = () => rpc("leave_queue").catch(() => {});
+export const reportResult = (id, winner) => rpc("report_result", { p_match: id, p_winner: winner });
+export const claimAbandon = (id) => rpc("claim_abandon", { p_match: id });
+export const heartbeat = (id) => rpc("heartbeat", { p_match: id });
+export async function getMatch(id) {
+  const { data, error } = await sb.from("matches").select("*").eq("id", id).single();
+  if (error) throw error;
+  return data;
+}
+export async function leaderboard() {
+  const { data, error } = await sb.from("leaderboard").select("*");
+  if (error) throw error;
+  return data;
+}
+export async function myOpenMatch() {
+  const u = await currentUser();
+  if (!u) return null;
+  const { data } = await sb.from("matches").select("id, status, code, kind, created_at").eq("status", "playing").or(`p0.eq.${u.id},p1.eq.${u.id}`).order("created_at", { ascending: false }).limit(1);
+  const m = data?.[0];
+  if (!m) return null;
+  if (Date.now() - new Date(m.created_at).getTime() > 3 * 3600e3) return null;
+  return m;
+}
+
+// Espera a sala ser preenchida (Realtime + consulta periódica de reserva).
+export function watchRoom(id, onPlaying) {
+  let done = false;
+  const ch = sb.channel("room-" + id).on("postgres_changes", { event: "UPDATE", schema: "public", table: "matches", filter: `id=eq.${id}` }, (p) => {
+    if (!done && p.new.status === "playing") { done = true; onPlaying(); }
+  }).subscribe();
+  const iv = setInterval(async () => {
+    try { const m = await getMatch(id); if (!done && m.status === "playing") { done = true; onPlaying(); } } catch {}
+  }, 2500);
+  return () => { done = true; clearInterval(iv); sb.removeChannel(ch); };
+}
+
+// Canal da partida: guarda as decisões em ordem e entrega a quem pedir.
+export class Link {
+  constructor(matchId, me) {
+    this.id = matchId;
+    this.me = me;
+    this.store = new Map();
+    this.seq = 0;
+    this.waiters = [];
+    this.onStatus = null;
+  }
+  async start() {
+    await this.fetch();
+    this.initial = this.store.size;
+    this.ch = sb.channel("match-" + this.id)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "moves", filter: `match_id=eq.${this.id}` }, (p) => this.add(p.new))
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "matches", filter: `id=eq.${this.id}` }, (p) => this.onStatus?.(p.new))
+      .subscribe();
+    this.poll = setInterval(() => this.fetch().catch(() => {}), 3000);
+    this.hb = setInterval(async () => {
+      try { const s = await heartbeat(this.id); this.onBeat?.(s); } catch {}
+    }, 12000);
+    heartbeat(this.id).then((s) => this.onBeat?.(s)).catch(() => {});
+  }
+  async fetch() {
+    const from = this.store.size;
+    const { data, error } = await sb.from("moves").select("seq, player, payload").eq("match_id", this.id).gte("seq", from).order("seq");
+    if (error) throw error;
+    for (const r of data) this.add(r);
+  }
+  add(r) {
+    if (this.store.has(r.seq)) return;
+    this.store.set(r.seq, r);
+    const w = this.waiters;
+    this.waiters = [];
+    w.forEach((f) => f());
+  }
+  replaying() { return this.store.has(this.seq); }
+  take() { return this.store.get(this.seq++).payload; }
+  async next() {
+    const s = this.seq;
+    while (!this.store.has(s)) await new Promise((r) => this.waiters.push(r));
+    this.seq++;
+    return this.store.get(s).payload;
+  }
+  async push(payload) {
+    const s = this.seq++;
+    this.store.set(s, { seq: s, player: this.me, payload });
+    for (let i = 0; i < 5; i++) {
+      try { await rpc("push_move", { p_match: this.id, p_seq: s, p_payload: payload }); return; }
+      catch (e) {
+        if (/fora de ordem/.test(e.message)) { await this.fetch().catch(() => {}); return; }
+        if (/encerrada/.test(e.message)) return;
+        await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+      }
+    }
+  }
+  stop() {
+    clearInterval(this.poll);
+    clearInterval(this.hb);
+    if (this.ch) sb.removeChannel(this.ch);
+    this.waiters.forEach((f) => f());
+    this.waiters = [];
+  }
+}
+
+// Controladores das partidas online.
+export function onlineLocal(ui, link) {
+  return {
+    kind: "human",
+    async getAction() {
+      if (link.replaying()) return link.take().a;
+      ui.catchUp();
+      const a = await ui.awaitAction();
+      const clean = { t: a.t, uid: a.uid, key: a.key, target: a.target, rk: a.rk, lvl: a.lvl };
+      await link.push({ a: clean });
+      return clean;
+    },
+    async choose(g, pid, spec) {
+      if (spec.kind === "view") return link.store.has(link.seq) && ui.fast ? [] : ui.prompt(spec);
+      if (link.replaying()) return link.take().v;
+      ui.catchUp();
+      const v = await ui.prompt(spec);
+      await link.push({ v });
+      return v;
+    },
+  };
+}
+export function onlineRemote(ui, link) {
+  return {
+    kind: "remote",
+    async getAction() {
+      if (!link.replaying()) ui.catchUp();
+      return (await link.next()).a;
+    },
+    async choose(g, pid, spec) {
+      if (spec.kind === "view") return [];
+      if (!link.replaying()) { ui.catchUp(); ui.setStatus(`${g.P(pid).name} está escolhendo…`); }
+      const v = (await link.next()).v;
+      ui.setStatus("");
+      return v;
+    },
+  };
+}
