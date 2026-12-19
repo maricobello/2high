@@ -52,6 +52,8 @@ export interface EntradaMotor {
     potenciaKw: number;
     modalidade: string;
     titularCnpjRaiz: string;
+    /** Injeção prevista mês a mês a partir do mês seguinte (kWh); vazio = média. */
+    injetadaPrevistaKwh?: number[];
   }[];
   ucs: {
     instalacao: string;

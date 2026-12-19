@@ -46,6 +46,10 @@ pub struct Usina {
     /// CNPJ raiz (8 dígitos) do titular da geradora.
     #[serde(default)]
     pub titular_cnpj_raiz: String,
+    /// Injeção prevista mês a mês (kWh) para os meses do horizonte, a partir do mês seguinte à
+    /// competência (sazonalidade). Vazio = usa a média em todos os meses.
+    #[serde(default)]
+    pub injetada_prevista_kwh: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,7 +143,7 @@ impl Default for Params {
             pct_minimo: 0.01,
             horizonte_meses: 6,
             validade_credito_meses: 60.0,
-            metodo: Metodo::Otimizado,
+            metodo: Metodo::Classico,
         }
     }
 }

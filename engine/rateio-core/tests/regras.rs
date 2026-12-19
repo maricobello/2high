@@ -6,7 +6,7 @@ fn usina(id: &str, dist: &str, contratada: f64, gerada: f64) -> Usina {
         id: id.into(), nome: format!("U{id}"), distribuidora: dist.into(), cliente: "X".into(),
         contratada_kwh_mes: contratada, gerada_media_kwh: gerada, injetada_media_kwh: gerada,
         periodo_media: "jan–nov/26".into(), potencia_kw: 1000.0, modalidade: "autoconsumo_remoto".into(),
-        titular_cnpj_raiz: "11111111".into(),
+        titular_cnpj_raiz: "11111111".into(), injetada_prevista_kwh: Vec::new(),
     }
 }
 fn uc(inst: &str, usina: Option<&str>, pct: f64, saldo: f64, h: f64, dist: &str) -> Uc {
@@ -261,4 +261,39 @@ fn otimizado_ganha_em_varias_sementes() {
         let o = calcular(&e);
         assert!(o.kpis.eficiencia_nova + 1e-9 >= c.kpis.eficiencia_nova, "seed {seed}");
     }
+}
+
+#[test]
+fn padrao_e_a_formula_do_chefe() {
+    // G=2000,H=1000 (L=600,M=400) e G=0,H=1000 (M=1000): N = 28,57% / 71,43%
+    let r = calcular(&entrada(
+        vec![usina("1", "CEMIG", 2000.0, 1500.0)],
+        vec![uc("A", Some("1"), 50.0, 2000.0, 1000.0, "CEMIG"), uc("B", Some("1"), 50.0, 0.0, 1000.0, "CEMIG")],
+    ));
+    assert_eq!(linha(&r, "1", "A").pct_novo, 28.57);
+    assert_eq!(linha(&r, "1", "B").pct_novo, 71.43);
+}
+
+#[test]
+fn distribuidora_com_grafia_diferente_e_a_mesma() {
+    let r = calcular(&entrada(
+        vec![usina("1", "Enel SP", 1000.0, 1000.0)],
+        vec![uc("A", Some("1"), 100.0, 0.0, 950.0, "ENEL-SP")],
+    ));
+    assert_eq!(linha(&r, "1", "A").acao, Acao::Manter);
+}
+
+#[test]
+fn sazonalidade_muda_a_projecao_mes_a_mes() {
+    let mut u = usina("1", "CEMIG", 1000.0, 1000.0);
+    let base = calcular(&entrada(vec![u.clone()], vec![uc("A", Some("1"), 100.0, 0.0, 1000.0, "CEMIG")]));
+    u.injetada_prevista_kwh = vec![500.0, 1500.0];
+    let saz = calcular(&entrada(vec![u], vec![uc("A", Some("1"), 100.0, 0.0, 1000.0, "CEMIG")]));
+    let pb = &base.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap().pontos;
+    let ps = &saz.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap().pontos;
+    assert!(pb[0].descoberto_novo_kwh.abs() < 1e-6);
+    assert!((ps[0].descoberto_novo_kwh - 500.0).abs() < 1e-6, "{:?}", ps[0]);
+    assert!((ps[1].sobra_novo_kwh - 500.0).abs() < 1e-6, "{:?}", ps[1]);
+    // 3º mês em diante volta para a média
+    assert!(ps[2].descoberto_novo_kwh.abs() < 1e-6 && ps[2].sobra_novo_kwh.abs() < 1e-6);
 }

@@ -10,8 +10,9 @@ use crate::validacao;
 
 const EPS: f64 = 1e-9;
 
+/// Nome canônico da distribuidora: caixa-alta, só letras e números ("Enel-SP" = "ENEL SP").
 fn norm(s: &str) -> String {
-    s.trim().to_uppercase()
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_uppercase()).collect()
 }
 
 /// Mesma distribuidora? UC sem distribuidora informada é aceita.
@@ -59,6 +60,14 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    /// Injeção do mês k do horizonte (0 = mês seguinte à competência): previsão sazonal quando
+    /// houver, senão a média.
+    pub fn injetada_mes(&self, u: &Usina, k: usize) -> f64 {
+        match u.injetada_prevista_kwh.get(k) {
+            Some(v) if v.is_finite() && *v >= 0.0 => *v,
+            _ => self.injetada(u),
+        }
+    }
     pub fn injetada(&self, u: &Usina) -> f64 {
         if u.injetada_media_kwh > EPS {
             u.injetada_media_kwh
@@ -418,6 +427,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
     }
     // dedup do pool por instalação (mantém a primeira ocorrência: liberadas vêm antes)
     for lista in pool.values_mut() {
+        lista.sort_by_key(|c| c.origem.is_none());
         let mut vistos = BTreeSet::new();
         lista.retain(|c| !ja_alocadas.contains(&c.uc.instalacao) && vistos.insert(c.uc.instalacao.clone()));
     }
@@ -438,16 +448,24 @@ pub fn calcular(e: &Entrada) -> Resultado {
         for (usina, _) in abaixo {
             let key = norm(&usina.distribuidora);
             let Some(cands) = pool.get_mut(&key) else { continue };
+            // mesma concessão (chave do pool), nunca volta à usina de origem e, no autoconsumo
+            // remoto, mesmo titular (CNPJ raiz) quando os dois lados informam
+            let tit = usina.titular_cnpj_raiz.trim();
             let elegiveis: Vec<usize> = (0..cands.len())
                 .filter(|&k| cands[k].origem.as_deref() != Some(usina.id.as_str()))
+                .filter(|&k| {
+                    let tu = cands[k].uc.titular_cnpj_raiz.trim();
+                    tit.is_empty() || tu.is_empty() || tu == tit
+                })
                 .collect();
             if elegiveis.is_empty() {
                 continue;
             }
             let c = usina.contratada_kwh_mes;
             let baixa_perf = performance(usina) + EPS < p.performance_minima;
-            let alvo = if baixa_perf { p.carga_minima } else { (p.carga_minima + p.carga_alvo_max) / 2.0 };
-            let teto = if baixa_perf { p.carga_minima + 0.02 } else { p.carga_alvo_max };
+            // regra ALFA: só completar a carga mínima; performance baixa nunca passa dela
+            let alvo = p.carga_minima;
+            let teto = if baixa_perf { p.carga_minima } else { p.carga_alvo_max };
             let atual = soma_h(&membros[&usina.id]);
             let falta_alvo = alvo * c - atual;
             let folga_teto = teto * c - atual;

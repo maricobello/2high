@@ -15,7 +15,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/admin/base/coleta": ["./node_modules/highs/build/**"],
     "/api/admin/base/rateio": ["./node_modules/highs/build/**"],
-    "/api/cron/base": ["./node_modules/highs/build/**"],
+    "/api/cron/base": ["./node_modules/highs/build/**", "./public/rateio-gd/pkg/**"],
+    "/api/admin/rateio-gd/automatico": ["./public/rateio-gd/pkg/**"],
     // o memorial é lido do arquivo em docs/ na hora de mostrar
     "/admin/rateio/memorial": ["./docs/memorial-de-calculo.md"],
   },

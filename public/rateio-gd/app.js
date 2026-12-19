@@ -122,7 +122,7 @@ function home(c, grupo) {
 // ---------------------------------------------------------------- roteamento
 const TABS = [
   ['visao', 'Visão geral'], ['usinas', 'Usinas'], ['analise', 'Análise do Rateio'], ['projecao', 'Projeção de saldo'],
-  ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['dados', 'Parâmetros e dados'],
+  ['previsao', 'Previsão'], ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['dados', 'Parâmetros e dados'],
 ];
 function render() {
   renderMenu();
@@ -156,13 +156,43 @@ function render() {
     <nav class="tabs">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" class="${tab === k || (tab === 'usina' && k === 'usinas') ? 'active' : ''}">${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}</a>`).join('')}</nav>
     <div id="tab"></div>`;
   const el = $('#tab');
-  ({ visao, usinas: telaUsinas, usina: () => telaUsina(parts[2]), analise, projecao, concessoes, validacao, dados }[tab] || visao)(el);
+  ({ visao, usinas: telaUsinas, usina: () => telaUsina(parts[2]), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
   const dd = $('#ddExport');
   dd.firstElementChild.onclick = (e) => { e.stopPropagation(); dd.classList.toggle('open'); };
   $$('[data-exp]', dd).forEach((b) => (b.onclick = () => { dd.classList.remove('open'); exportar(b.dataset.exp); }));
 }
 document.addEventListener('click', () => $$('.dropdown.open').forEach((d) => d.classList.remove('open')));
+
+const METODO_PREV = { perfil_estimado: 'Estimada × performance', mesmo_mes_ano_anterior: 'Mesmo mês do ano anterior', indice_sazonal: 'Índice sazonal', sem_dados: 'Sem histórico' };
+/** Previsão de injeção por usina (vem do servidor: histórico da base + sazonalidade). */
+function previsao(el) {
+  const lista = state.fonte === 'base' ? state.banco?.previsao || [] : [];
+  if (!lista.length) {
+    el.innerHTML = `<div class="card"><div class="card-b"><p>A previsão usa o histórico de injeção guardado da base (até 24 meses) e aparece assim que houver dados coletados.</p>
+      <p class="note">Com dados fictícios a projeção de saldo usa a média em todos os meses.</p></div></div>`;
+    return;
+  }
+  const meses = lista[0].meses.map((m) => m.competencia);
+  const tot = meses.map((_, k) => lista.reduce((a, u) => [a[0] + (u.meses[k]?.previstaKwh || 0), a[1] + (u.meses[k]?.p10Kwh || 0), a[2] + (u.meses[k]?.p90Kwh || 0), a[3] + (u.meses[k]?.estimadaKwh || 0)], [0, 0, 0, 0]));
+  const mwh = (v) => nf0.format(Math.round(v / 1000));
+  const max = Math.max(...tot.map((t) => t[2]), 1);
+  const alertas = lista.flatMap((u) => u.alertas.map((a) => [u.nome, a]));
+  el.innerHTML = `
+    <div class="kpis">${tot.map((t, k) => `<div class="card kpi"><div class="lbl">${compBR(meses[k])}</div><div class="val">${mwh(t[0])} <small>MWh</small></div><div class="from">faixa ${mwh(t[1])}–${mwh(t[2])}${t[3] ? ` · estimada ${mwh(t[3])}` : ''}</div></div>`).join('')}</div>
+    <div class="card"><div class="card-h"><h2>Injeção prevista · todas as usinas</h2><span class="hint">barra = previsão; traço = faixa de 80% (p10–p90)</span></div><div class="card-b">
+      <div class="prev-barras" role="img" aria-label="Injeção prevista por mês">${tot.map((t, k) => `<div class="pb" title="${compBR(meses[k])}: ${mwh(t[0])} MWh (${mwh(t[1])}–${mwh(t[2])})">
+        <div class="pb-area"><span class="pb-faixa" style="bottom:${(t[1] / max) * 100}%;height:${((t[2] - t[1]) / max) * 100}%"></span><span class="pb-bar" style="height:${(t[0] / max) * 100}%"></span></div>
+        <b>${mwh(t[0])}</b><small>${compBR(meses[k])}</small></div>`).join('')}</div>
+    </div></div>
+    <div class="card"><div class="card-h"><h2>Por usina (MWh)</h2><span class="hint">a projeção de saldo já usa estes valores mês a mês</span></div><div class="card-b"><div class="grid-wrap"><table class="grid">
+      <thead><tr><th>Usina</th><th>Método</th><th class="num">Performance</th><th class="num">Meses</th>${meses.map((m) => `<th class="num">${compBR(m)}</th>`).join('')}</tr></thead>
+      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${METODO_PREV[u.metodo] || u.metodo}</td><td class="num">${u.fatorPerformance == null ? '—' : pct(u.fatorPerformance)}</td><td class="num">${u.mesesUsados}</td>
+        ${u.meses.map((m) => `<td class="num" title="faixa ${mwh(m.p10Kwh)}–${mwh(m.p90Kwh)} MWh">${mwh(m.previstaKwh)}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div></div></div>
+    ${alertas.length ? `<div class="card"><div class="card-h"><h2>Alertas da previsão</h2></div><div class="card-b"><ul class="note">${alertas.map(([n, a]) => `<li><b>${esc(n)}</b>: ${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
+    <p class="note">Método: estimada da base × performance mediana dos últimos 12 meses (sem meses fora da curva); sem estimada, mesmo mês do ano anterior com tendência; sem histórico, índice sazonal. Mês zerado seguido de mês acumulado é dividido entre os dois. É estimativa, não garantia.</p>`;
+}
 
 function telaExistente(sl) {
   const t = TODOS.find((x) => slug(x.m) === sl);
@@ -673,25 +703,51 @@ function ligarCardAferi(el) {
   $('#btnSalvar2', el).onclick = salvarRateio;
 }
 let coletando = false;
+/** Lê a base (somente leitura) em rodadas até terminar todas as usinas; depois roda o rateio automático. */
 async function coletarAgora() {
   if (coletando) return;
   coletando = true;
   const comp = state.entrada.competencia;
-  $$('#btnColetar, #btnColetar2').forEach((b) => { b.disabled = true; b.textContent = '⟳ Coletando…'; });
-  toast(`Lendo a base (${compBR(comp)}), somente leitura. Pode levar até 1 minuto…`, 60000);
+  const botoes = () => $$('#btnColetar, #btnColetar2');
   try {
-    const j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp }) });
-    const ind = j.indice || j.coleta || j;
-    const pend = (ind.pendentes || 0) + (ind.pendentesUcs || 0);
+    let pend = 1, rodada = 0, ultimo = null;
+    while (pend > 0 && rodada < 15) {
+      rodada++;
+      botoes().forEach((b) => { b.disabled = true; b.textContent = `⟳ Lendo a base · rodada ${rodada}`; });
+      toast(`Lendo a base (${compBR(comp)}), somente leitura · rodada ${rodada}…`, 70000);
+      const j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp, refazerUcs: rodada === 1 }) });
+      ultimo = j.indice || {};
+      const antes = pend;
+      pend = (ultimo.pendentes || 0) + (ultimo.pendentesUcs || 0);
+      if (rodada > 1 && pend >= antes) break; // não avançou: para e mostra o que houve
+    }
+    botoes().forEach((b) => (b.textContent = '⟳ Calculando o rateio…'));
+    const auto = await api('/api/admin/rateio-gd/automatico', { method: 'POST', body: JSON.stringify({ competencia: comp }) }).catch((e) => ({ erro: e.message }));
     const ok = await carregarAferi(comp, state.entrada.params);
-    if (ok) recalcular(`Coleta feita${pend ? ` · ${pend} usina(s) pendentes: clique de novo para continuar` : ''}`);
-    else { toast(`Coleta rodou${(ind.erros || []).length ? ` com avisos: ${ind.erros[0]}` : ''}, mas ainda não há UCs guardadas para ${compBR(comp)}.`, 8000); render(); }
+    await Promise.all([carregarCiclos(), carregarRotina()]);
+    const erros = (ultimo?.erros || []).length;
+    if (ok) recalcular(`base lido${pend ? ` · ${pend} usina(s) ainda pendentes` : ''}${erros ? ` · ${erros} aviso(s)` : ''}${auto.id ? ` · rateio automático nº ${auto.id} salvo` : ''}`);
+    else { toast(`Coleta rodou${erros ? `: ${ultimo.erros[0]}` : ''}, mas ainda não há UCs guardadas para ${compBR(comp)}.`, 9000); render(); }
   } catch (e) {
-    toast(`Coleta não concluída: ${e.message}`, 8000);
+    toast(`Coleta não concluída: ${e.message}`, 9000);
   } finally {
     coletando = false;
-    $$('#btnColetar, #btnColetar2').forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar agora na base'; });
+    botoes().forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar agora na base'; });
   }
+}
+async function carregarRotina() {
+  try { state.rotina = await api('/api/admin/rateio-gd/automatico'); } catch { state.rotina = null; }
+  pintarRotina();
+}
+function pintarRotina() {
+  const el = $('#rotina'); if (!el) return;
+  const c = state.rotina?.coleta;
+  if (!c) { el.textContent = 'Rotina diária: aguardando a primeira leitura'; el.className = 'rotina'; return; }
+  const quando = new Date(c.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const hoje = new Date(c.em).toDateString() === new Date().toDateString();
+  el.textContent = `Rotina diária · base lido ${quando}${c.pendentes ? ` · ${c.pendentes} pendente(s)` : ''}`;
+  el.className = `rotina ${hoje && !c.pendentes ? 'ok' : 'atencao'}`;
+  el.title = 'Todo dia às 6h15 o robô lê a base (somente leitura), guarda no banco e recalcula o rateio.' + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
 }
 async function salvarRateio() {
   const r = state.res;
@@ -710,13 +766,14 @@ async function salvarRateio() {
 }
 
 // ---------------------------------------------------------------- início
-await init();
+await init({ module_or_path: new URL(`./pkg/rateio_core_bg.wasm${new URL(import.meta.url).search}`, import.meta.url) });
 $('#ver').textContent = versao();
 carregarDemo();
 if (state.aferi) {
   const ok = await carregarAferi(competenciaAnterior(), state.entrada.params);
   if (!ok) state.entrada.competencia = competenciaAnterior();
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
+  carregarRotina();
   $('#btnColetar').onclick = coletarAgora;
   $('#btnSalvar').onclick = salvarRateio;
 }

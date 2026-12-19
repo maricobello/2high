@@ -5,6 +5,7 @@ import "server-only";
  */
 import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
+import { preverInjecao, type PrevisaoUsina } from "./previsao";
 import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
@@ -25,7 +26,17 @@ export interface EntradaDoBanco {
   disponiveis: string[];
   avisos: AvisoEntrada[];
   atualizadoEm: string | null;
+  /** Previsão de injeção dos próximos meses por usina (sazonalidade + performance). */
+  previsao: (PrevisaoUsina & { nome: string })[];
 }
+
+/** Meses de previsão enviados ao motor (horizonte da projeção de saldo). */
+export const HORIZONTE_PREVISAO = 6;
+const somaMeses = (c: string, k: number) => {
+  const [a, m] = c.split("-").map(Number);
+  const t = a * 12 + (m - 1) + k;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+};
 
 const mes = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 7) : String(d).slice(0, 7));
 
@@ -37,7 +48,7 @@ export async function entradaDoBanco(competencia: string): Promise<EntradaDoBanc
     select distinct competencia from base_rateio_uc order by competencia desc limit 36`;
   const disponiveis = comps.map((c) => mes(c.competencia));
   const base = disponiveis.find((c) => c <= competencia) ?? null;
-  if (!base) return { entrada: null, competencia, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null };
+  if (!base) return { entrada: null, competencia, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [] };
 
   const ucs = await sql<(LinhaUc & { atualizado_em: Date })[]>`
     select id_usina, instalacao, instalacao_formatada, apelido, subgrupo,
@@ -53,17 +64,24 @@ export async function entradaDoBanco(competencia: string): Promise<EntradaDoBanc
     ? await sql<(Omit<LinhaEnergia, "competencia"> & { competencia: Date })[]>`
         select id_usina, competencia, injetada_kwh::float8 as injetada_kwh, estimada_kwh::float8 as estimada_kwh
           from base_energia_mensal
-         where id_usina in ${sql(ids)} and competencia between ${`${competencia.slice(0, 4)}-01-01`} and ${dia}`
+         where id_usina in ${sql(ids)}
+           and competencia between ${`${somaMeses(competencia, -24)}-01`} and ${`${somaMeses(competencia, HORIZONTE_PREVISAO)}-01`}`
     : [];
-  const { entrada, avisos } = montarEntrada(
-    competencia,
-    usinas,
-    energia.map((e) => ({ ...e, competencia: `${mes(e.competencia)}-01` })),
-    ucs,
-  );
+  const linhas: LinhaEnergia[] = energia.map((e) => ({ ...e, competencia: `${mes(e.competencia)}-01` }));
+  // média (Jan..competência) como no rateio; histórico de 24 meses para a previsão sazonal
+  const doAno = linhas.filter((l) => l.competencia >= `${competencia.slice(0, 4)}-01-01` && l.competencia <= dia);
+  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs);
+  const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
+  const previsao: EntradaDoBanco["previsao"] = [];
+  for (const u of entrada?.usinas ?? []) {
+    const p = prev.get(Number(u.id));
+    if (!p) continue;
+    previsao.push({ ...p, nome: u.nome });
+    if (p.meses.length) u.injetadaPrevistaKwh = p.meses.map((m) => Math.round(m.previstaKwh));
+  }
   if (base !== competencia) avisos.unshift({ texto: `Sem UCs guardadas para ${competencia.slice(5)}/${competencia.slice(0, 4)}: usando a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
   const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
-  return { entrada, competencia, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null };
+  return { entrada, competencia, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao };
 }
 
 export interface CicloSalvo {

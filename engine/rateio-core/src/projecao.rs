@@ -35,6 +35,8 @@ struct UcProj<'a> {
     tarifa: f64,
     credito_atual: f64,
     credito_novo: f64,
+    /// (usina, fração atual efetiva, fração nova) para o crédito mês a mês com sazonalidade.
+    contrib: Vec<(&'a str, f64, f64)>,
     usina_atual: Option<&'a str>,
     usina_nova: Option<&'a str>,
     dist: String,
@@ -69,12 +71,16 @@ fn montar_filtro<'a>(ctx: &Ctx, linhas: &'a [Linha], todas: bool) -> BTreeMap<&'
             tarifa: if l.tarifa_rs_kwh > EPS { l.tarifa_rs_kwh } else { TARIFA_PADRAO },
             credito_atual: 0.0,
             credito_novo: 0.0,
+            contrib: Vec::new(),
             usina_atual: None,
             usina_nova: None,
             dist: String::new(),
         });
-        e.credito_atual += l.pct_atual / 100.0 * i * fat.get(l.usina_id.as_str()).copied().unwrap_or(1.0);
-        e.credito_novo += l.pct_novo / 100.0 * i;
+        let fa = l.pct_atual / 100.0 * fat.get(l.usina_id.as_str()).copied().unwrap_or(1.0);
+        let fnv = l.pct_novo / 100.0;
+        e.credito_atual += fa * i;
+        e.credito_novo += fnv * i;
+        e.contrib.push((l.usina_id.as_str(), fa, fnv));
         if l.pct_atual > *melhor_atual.get(l.instalacao.as_str()).unwrap_or(&0.0) {
             melhor_atual.insert(l.instalacao.as_str(), l.pct_atual);
             e.usina_atual = Some(l.usina_id.as_str());
@@ -98,6 +104,33 @@ struct Acum {
     desc_n: f64,
 }
 
+/// Fator sazonal da usina no mês k do horizonte (previsão ÷ média; 1 sem previsão).
+fn fatores_sazonais<'a>(ctx: &Ctx<'a>, n: usize) -> BTreeMap<&'a str, Vec<f64>> {
+    ctx.usinas
+        .iter()
+        .map(|u| {
+            let base = ctx.injetada(u);
+            let v = (0..n).map(|k| if base > EPS { ctx.injetada_mes(u, k) / base } else { 1.0 }).collect();
+            (u.id.as_str(), v)
+        })
+        .collect()
+}
+
+/// Créditos (atual, novo) da UC no mês k, com a sazonalidade de cada usina.
+fn credito_mes(u: &UcProj, inj: &BTreeMap<&str, f64>, saz: &BTreeMap<&str, Vec<f64>>, k: usize) -> (f64, f64) {
+    if u.contrib.is_empty() {
+        return (u.credito_atual, u.credito_novo);
+    }
+    let mut a = 0.0;
+    let mut n = 0.0;
+    for (id, fa, fnv) in u.contrib.iter() {
+        let i = inj.get(id).copied().unwrap_or(0.0) * saz.get(id).and_then(|v| v.get(k)).copied().unwrap_or(1.0);
+        a += fa * i;
+        n += fnv * i;
+    }
+    (a, n)
+}
+
 fn passo(saldo: &mut f64, credito: f64, h: f64) -> (f64, f64) {
     let need = h - credito;
     if need > 0.0 {
@@ -114,6 +147,8 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
     let n = ctx.p.horizonte_meses;
     let rot = rotulos(competencia, n);
     let ucs = montar(ctx, linhas);
+    let saz = fatores_sazonais(ctx, n as usize);
+    let inj_base: BTreeMap<&str, f64> = ctx.usinas.iter().map(|u| (u.id.as_str(), ctx.injetada(u))).collect();
 
     // créditos não rateados (soma < 100%) viram sobra no escopo da usina
     let mut nao_rateado_a: BTreeMap<&str, f64> = BTreeMap::new();
@@ -177,23 +212,24 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
             let mut st_n: Vec<f64> = st_a.clone();
             let abertura_a: f64 = ucs.values().filter(|u| no_a(u)).map(|u| u.saldo).sum();
             let abertura_n: f64 = ucs.values().filter(|u| no_n(u)).map(|u| u.saldo).sum();
-            let extra_a: f64 = nao_rateado_a
-                .iter()
-                .filter(|(id, _)| e == "TOTAL" || **id == e || dist_usina.get(*id).copied() == Some(e))
-                .map(|(_, v)| v)
-                .sum();
-            let extra_n: f64 = nao_rateado_n
-                .iter()
-                .filter(|(id, _)| e == "TOTAL" || **id == e || dist_usina.get(*id).copied() == Some(e))
-                .map(|(_, v)| v)
-                .sum();
+            let no_escopo = |id: &str| e == "TOTAL" || id == e || dist_usina.get(id).copied() == Some(e);
+            let extra = |m: &BTreeMap<&str, f64>, t: usize| -> f64 {
+                m.iter()
+                    .filter(|(id, _)| no_escopo(id))
+                    .map(|(id, v)| v * saz.get(id).and_then(|s| s.get(t)).copied().unwrap_or(1.0))
+                    .sum()
+            };
             let pontos = rot
                 .iter()
-                .map(|mes| {
+                .enumerate()
+                .map(|(t, mes)| {
+                    let extra_a = extra(&nao_rateado_a, t);
+                    let extra_n = extra(&nao_rateado_n, t);
                     let mut a = Acum::default();
                     for (k, u) in ucs.values().enumerate() {
-                        let (sa, da) = passo(&mut st_a[k], u.credito_atual, u.h);
-                        let (sn, dn) = passo(&mut st_n[k], u.credito_novo, u.h);
+                        let (ca, cn) = credito_mes(u, &inj_base, &saz, t);
+                        let (sa, da) = passo(&mut st_a[k], ca, u.h);
+                        let (sn, dn) = passo(&mut st_n[k], cn, u.h);
                         if no_a(u) {
                             a.saldo_a += st_a[k];
                         }

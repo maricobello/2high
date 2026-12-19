@@ -1,6 +1,7 @@
 /* @ts-self-types="./rateio_core.d.ts" */
 
 /**
+ * Recebe a `Entrada` em JSON e devolve o `Resultado` em JSON.
  * @param {string} entrada_json
  * @returns {string}
  */
@@ -26,6 +27,7 @@ export function calcularRateio(entrada_json) {
 }
 
 /**
+ * Base de demonstração determinística (dados fictícios).
  * @param {number} seed
  * @returns {string}
  */
@@ -43,6 +45,7 @@ export function gerarDemo(seed) {
 }
 
 /**
+ * Parâmetros padrão da metodologia.
  * @returns {string}
  */
 export function paramsPadrao() {

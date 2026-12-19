@@ -10,7 +10,7 @@
     },
     {
       "path": "/api/cron/base",
-      "schedule": "15 9 6-12 * *"
+      "schedule": "15 9 * * *"
     }
   ]
 }

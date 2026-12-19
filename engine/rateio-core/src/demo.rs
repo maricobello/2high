@@ -64,6 +64,7 @@ pub fn gerar(seed: u64) -> Entrada {
             potencia_kw: s.potencia_kw,
             modalidade: "autoconsumo_remoto".into(),
             titular_cnpj_raiz: CNPJ_RAIZ.into(),
+            injetada_prevista_kwh: Vec::new(),
         });
         // UCs (ERBs) até atingir a carga alvo
         let alvo = s.contratada * s.carga;

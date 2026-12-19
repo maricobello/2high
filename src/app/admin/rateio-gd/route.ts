@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "5"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "7"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -35,6 +35,7 @@ const HTML = `<!DOCTYPE html>
         <input id="competencia" value="" size="7" aria-label="Competência">
         <button class="arrow" id="compNext" aria-label="Próxima competência">›</button>
       </label>
+      <span class="rotina" id="rotina">Rotina diária</span>
       <div class="top-spacer"></div>
       <button class="btn sm" id="btnColetar" title="Lê a base agora (somente leitura) e guarda no banco da Aferi">⟳ Coletar agora</button>
       <button class="btn primary sm" id="btnSalvar" title="Guarda este rateio no banco da Aferi, por competência">Salvar rateio</button>

@@ -283,3 +283,20 @@ details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12p
   .tabs { overflow-x: auto; white-space: nowrap; }
   .kpis { grid-template-columns: 1fr 1fr !important; }
 }
+.rotina { font-size: 11.5px; color: var(--muted); padding: 3px 8px 3px 20px; border-radius: 3px; position: relative; white-space: nowrap; }
+.rotina::before { content: ""; position: absolute; left: 7px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #adb5bd; }
+.rotina.ok::before { background: var(--success); }
+.rotina.atencao::before { background: #f0ad4e; }
+@media (max-width: 760px) { .rotina { order: 8; } }
+
+/* Previsão: barras mensais com faixa p10–p90 */
+.prev-barras { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 10px; align-items: end; }
+.pb { display: flex; flex-direction: column; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.pb-area { position: relative; width: 100%; max-width: 44px; height: 160px; }
+.pb-bar { position: absolute; left: 8px; right: 8px; bottom: 0; background: var(--primary); border-radius: 4px 4px 0 0; }
+.pb-faixa { position: absolute; left: 50%; width: 2px; margin-left: -1px; background: var(--muted); opacity: .6; z-index: 1; }
+.pb b { font-size: 13px; }
+.pb small { font-size: 11px; color: var(--muted); }
+/* tabelas largas rolam dentro do card (não alargam a página no celular) */
+.grid-wrap { overflow-x: auto; max-width: 100%; }
+.card, .card-b, #tab, main#content { min-width: 0; }
