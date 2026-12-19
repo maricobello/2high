@@ -297,3 +297,22 @@ fn sazonalidade_muda_a_projecao_mes_a_mes() {
     // 3º mês em diante volta para a média
     assert!(ps[2].descoberto_novo_kwh.abs() < 1e-6 && ps[2].sobra_novo_kwh.abs() < 1e-6);
 }
+
+#[test]
+fn carteira_transfere_excedente_para_usina_abaixo_do_minimo() {
+    // U1: contrato 1000, carga 130% (UCs sem saldo de 100); U2: contrato 1000, carga 70%
+    let mut ucs: Vec<Uc> = (0..13).map(|i| uc(&format!("A{i}"), Some("1"), 100.0 / 13.0, 0.0, 100.0, "CEMIG")).collect();
+    ucs.extend((0..7).map(|i| uc(&format!("B{i}"), Some("2"), 100.0 / 7.0, 0.0, 100.0, "CEMIG")));
+    let r = calcular(&entrada(vec![usina("1", "CEMIG", 1000.0, 1000.0), usina("2", "CEMIG", 1000.0, 1000.0)], ucs));
+    let carga = |id: &str| -> f64 {
+        r.linhas.iter().filter(|l| l.usina_id == id && l.pct_novo > 0.0).map(|l| l.compensavel_kwh_mes).sum::<f64>() / 1000.0
+    };
+    assert!(carga("2") + 1e-9 >= 0.9, "U2 {}", carga("2"));
+    assert!(carga("1") + 1e-9 >= 1.0, "U1 não pode cair abaixo da injetada: {}", carga("1"));
+    let t: Vec<_> = r.linhas.iter().filter(|l| l.motivo == Motivo::TransferidaExcedente).collect();
+    assert_eq!(t.len(), 2);
+    assert!(t.iter().all(|l| l.motivo_texto.contains("transferida para")), "{:?}", t[0].motivo_texto);
+    // nenhuma UC com rateio > 0 em duas usinas
+    let mut vistos = std::collections::BTreeSet::new();
+    assert!(r.linhas.iter().filter(|l| l.pct_novo > 0.0).all(|l| vistos.insert(l.instalacao.clone())));
+}

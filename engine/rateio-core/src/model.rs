@@ -177,6 +177,9 @@ pub enum Motivo {
     Duplicidade,
     /// Liberada: usina com performance < mínimo e carga acima do teto.
     LiberadaPerformance,
+    /// Excedente sem saldo de usina acima de max(carga mínima, injetada), transferido para outra
+    /// usina ALFA da mesma concessão abaixo da carga mínima.
+    TransferidaExcedente,
     /// Travada em zero por regra do mês.
     FixaZero,
 }

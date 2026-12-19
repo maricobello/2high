@@ -107,9 +107,16 @@ export function mediaDoPeriodo(linhas: LinhaEnergia[], competencia: string) {
     const est = doPeriodo.filter((l) => l.estimada_kwh != null);
     return { injetada: 0, contratada: est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0, periodo: "", meses: 0 };
   }
-  // começa no primeiro mês com injeção > 0 (antes disso a usina não injetava)
-  const primeiro = comInjecao.find((l) => n(l.injetada_kwh) > 0)?.mes ?? comInjecao[0].mes;
-  const ultimo = comInjecao[comInjecao.length - 1].mes;
+  // começa no primeiro mês com injeção > 0 (antes disso a usina não injetava), salvo fatura
+  // acumulada: mês zerado seguido de um mês bem acima dos seguintes (≥ 1,4× a mediana) entra junto
+  const positivos = comInjecao.filter((l) => n(l.injetada_kwh) > 0);
+  let primeiro = positivos[0]?.mes ?? comInjecao[0].mes;
+  const anterior = comInjecao.filter((l) => l.mes < primeiro).at(-1);
+  const resto = positivos.slice(1).map((l) => n(l.injetada_kwh)).sort((x, y) => x - y);
+  const med = resto.length ? resto[Math.floor((resto.length - 1) / 2)] : 0;
+  if (anterior && n(anterior.injetada_kwh) === 0 && med > 0 && n(positivos[0].injetada_kwh) >= 1.4 * med) primeiro = anterior.mes;
+  // zeros no fim (fatura ainda não lida) não entram na média
+  const ultimo = (positivos.at(-1) ?? comInjecao[comInjecao.length - 1]).mes;
   const [a1, m1] = primeiro.split("-").map(Number);
   const [a2, m2] = ultimo.split("-").map(Number);
   const meses = (a2 - a1) * 12 + (m2 - m1) + 1;

@@ -21,7 +21,7 @@ const MOTIVO = {
   permanece: 'Permanece', novaSemSaldo: 'Nova sem saldo', reativada: 'Reincluída (0% na base)', realocada: 'Transferida (entrada)',
   saldoAcimaLimite: 'Saldo > 12 meses', semConsumoCompensavel: 'Sem consumo compensável', desativada: 'Desativada',
   semFatura: 'Sem fatura', outraDistribuidora: 'Outra distribuidora', duplicidade: 'Duplicidade (2 usinas)',
-  liberadaPerformance: 'Liberada por performance', fixaZero: 'Travada em zero',
+  liberadaPerformance: 'Liberada por performance', transferidaExcedente: 'Excedente transferido', fixaZero: 'Travada em zero',
 };
 
 // ---------------------------------------------------------------- estado
@@ -315,7 +315,7 @@ function telaUsina(id) {
   const proj = r.projecoes.find((x) => x.escopo === id);
   const ret = ls.filter((l) => l.acao === 'Zerar');
   const novas = ls.filter((l) => l.motivo === 'novaSemSaldo');
-  const transf = ls.filter((l) => l.motivo === 'duplicidade' || l.motivo === 'liberadaPerformance' || l.motivo === 'realocada');
+  const transf = ls.filter((l) => l.motivo === 'duplicidade' || l.motivo === 'liberadaPerformance' || l.motivo === 'transferidaExcedente' || l.motivo === 'realocada');
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
   const row = (k, a, b) => `<span class="k">${k}</span><span class="v">${a}</span><span class="v">${b}</span>`;
   el.innerHTML = `

@@ -35,6 +35,20 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(m.meses).toBe(3);
   });
 
+  it("mês zerado seguido de mês acumulado conta no período; zero no fim fica fora", () => {
+    const m = mediaDoPeriodo(
+      [
+        { id_usina: 1, competencia: "2026-01-01", injetada_kwh: 0, estimada_kwh: 100 },
+        { id_usina: 1, competencia: "2026-02-01", injetada_kwh: 200, estimada_kwh: 100 },
+        { id_usina: 1, competencia: "2026-03-01", injetada_kwh: 100, estimada_kwh: 100 },
+        { id_usina: 1, competencia: "2026-04-01", injetada_kwh: 0, estimada_kwh: 100 },
+      ],
+      "2026-04",
+    );
+    expect(m.injetada).toBe(100);
+    expect(m.periodo).toBe("jan–mar/26");
+  });
+
   it("começa no primeiro mês com injeção (usina nova)", () => {
     const m = mediaDoPeriodo(
       [

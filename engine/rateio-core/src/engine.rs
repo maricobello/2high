@@ -514,6 +514,93 @@ pub fn calcular(e: &Entrada) -> Resultado {
         }
     }
 
+    // ---------- 5b. carteira da concessão: usina ainda abaixo da carga mínima recebe UCs sem
+    // saldo do excedente de outra usina ALFA da mesma concessão (doadora fica >= max(mínimo, injetada))
+    loop {
+        let mut moveu = false;
+        let mut abaixo: Vec<(usize, f64)> = e
+            .usinas
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.contratada_kwh_mes > EPS)
+            .map(|(i, u)| (i, soma_h(&membros[&u.id]) / u.contratada_kwh_mes))
+            .filter(|(_, c)| *c + EPS < p.carga_minima)
+            .collect();
+        abaixo.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        'rec: for (ir, _) in abaixo {
+            let rec = &e.usinas[ir];
+            let c = rec.contratada_kwh_mes;
+            let baixa_perf = performance(rec) + EPS < p.performance_minima;
+            let teto = if baixa_perf { p.carga_minima } else { p.carga_alvo_max };
+            let atual = soma_h(&membros[&rec.id]);
+            let falta = p.carga_minima * c - atual;
+            let folga = teto * c - atual;
+            let tit = rec.titular_cnpj_raiz.trim();
+            // melhor candidata entre todas as doadoras: a maior que caiba na falta; senão a menor que caiba no teto
+            let mut melhor: Option<(usize, usize, f64)> = None; // (doadora, índice, h)
+            for (id_, doa) in e.usinas.iter().enumerate() {
+                if id_ == ir || norm(&doa.distribuidora) != norm(&rec.distribuidora) {
+                    continue;
+                }
+                let dt = doa.titular_cnpj_raiz.trim();
+                if !tit.is_empty() && !dt.is_empty() && dt != tit {
+                    continue;
+                }
+                let piso = (p.carga_minima * doa.contratada_kwh_mes).max(ctx.injetada(doa));
+                let total = soma_h(&membros[&doa.id]);
+                if total <= piso + EPS {
+                    continue;
+                }
+                for (k, m) in membros[&doa.id].iter().enumerate() {
+                    let h = m.uc.compensavel_kwh_mes;
+                    let livre = m.uc.saldo_kwh <= EPS
+                        && m.origem == Origem::Permanece
+                        && !multi.contains(&m.uc.instalacao)
+                        && h > EPS
+                        && total - h + EPS >= piso
+                        && h <= folga + EPS;
+                    if !livre {
+                        continue;
+                    }
+                    let cabe = h <= falta + EPS;
+                    let melhor_que = match melhor {
+                        None => true,
+                        Some((_, _, hb)) => {
+                            let cb = hb <= falta + EPS;
+                            (cabe && !cb) || (cabe && cb && h > hb) || (!cabe && !cb && h < hb)
+                        }
+                    };
+                    if melhor_que {
+                        melhor = Some((id_, k, h));
+                    }
+                }
+            }
+            if let Some((id_, k, _)) = melhor {
+                let doa = &e.usinas[id_];
+                let m = membros.get_mut(&doa.id).unwrap().remove(k);
+                let carga_doa = (soma_h(&membros[&doa.id]) + m.uc.compensavel_kwh_mes) / doa.contratada_kwh_mes;
+                destino_liberada.insert((doa.id.clone(), m.uc.instalacao.clone()), rec.id.clone());
+                zeradas.push(Zerada {
+                    usina_id: doa.id.clone(),
+                    uc: m.uc.clone(),
+                    pct_atual: m.pct_atual,
+                    motivo: Motivo::TransferidaExcedente,
+                    texto: format!("Excedente da usina (carga {:.0}%)", carga_doa * 100.0),
+                });
+                membros.get_mut(&rec.id).unwrap().push(Membro {
+                    uc: m.uc,
+                    pct_atual: 0.0,
+                    origem: Origem::Realocada { de: doa.id.clone() },
+                });
+                moveu = true;
+                break 'rec;
+            }
+        }
+        if !moveu {
+            break;
+        }
+    }
+
     // ---------- 6. rateio N = M / ΣM, por usina
     let mut linhas: Vec<Linha> = vec![];
     for usina in e.usinas.iter() {
@@ -557,7 +644,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
     }
     for z in zeradas.iter() {
         let mut texto = z.texto.clone();
-        if z.motivo == Motivo::LiberadaPerformance {
+        if z.motivo == Motivo::LiberadaPerformance || z.motivo == Motivo::TransferidaExcedente {
             match destino_liberada.get(&(z.usina_id.clone(), z.uc.instalacao.clone())) {
                 Some(dest) => texto.push_str(&format!(": transferida para {}", ctx.nome(dest))),
                 None => texto.push_str(": disponível para outros projetos"),
