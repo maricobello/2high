@@ -2,6 +2,7 @@
 // Motor de cálculo: Rust compilado para WebAssembly (pkg/, fonte em engine/rateio-core). Este arquivo só cuida da tela.
 // Na Aferi (body[data-aferi]) os dados vêm do Supabase (o robô lê a base, só leitura) e o rateio é salvo por competência.
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
+import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -71,25 +72,51 @@ async function trocarCompetencia(comp) {
 }
 
 // ---------------------------------------------------------------- menu (telas da base)
-const MENU = [
-  { g: 'Dashboard', ico: '◧', itens: [['dashboard-usinas', 'Dashboard Usinas Solares']] },
-  { g: 'Faturas', ico: '▤', itens: [['faturas', 'Gestão de Faturas'], ['validacao-faturamento', 'Validação de Faturamento'], ['relatorio-gerencial', 'Relatório Gerencial']] },
-  { g: 'Geração Distribuída', ico: '☀', itens: [['geracao-gd', 'Geração GD'], ['consumo-gd', 'Gestão de Consumo GD'], ['gestao-mensal', 'Gestão Mensal GD'], ['balanco', 'Balanço Periódico'], ['rateio', 'Rateio GD', true]] },
-  { g: 'Financeiro', ico: '$', itens: [['financeiro', 'Financeiro']] },
-  { g: 'Cadastros', ico: '⚙', itens: [['cadastro-usina', 'Cadastro de Usina GD'], ['empresas', 'Empresas']] },
-];
+const TODOS = GRUPOS.flatMap(([g, ms]) => ms.map((m) => ({ g, m })));
+const hrefModulo = (m) => (m === MODULO_NOVO ? '#/rateio/visao' : `#/tela/${slug(m)}`);
+const grupoDaRota = () => {
+  const [r, x] = location.hash.replace(/^#\/?/, '').split('/');
+  if (r === 'rateio') return 'G.D';
+  if (r === 'tela') return TODOS.find((t) => slug(t.m) === x)?.g || '';
+  if (r === 'home' && x) return GRUPOS.find(([g]) => slug(g) === x)?.[0] || '';
+  return 'Favoritos';
+};
 function renderMenu() {
-  const rota = location.hash.split('/')[1] || 'rateio';
-  const q = ($('#menuSearch').value || '').toLowerCase();
-  $('#menu').innerHTML = MENU.map((grp) => {
-    const itens = grp.itens.filter(([, n]) => !q || n.toLowerCase().includes(q));
-    if (!itens.length) return '';
-    const aberto = q || itens.some(([s]) => s === rota) || grp.g === 'Geração Distribuída';
-    return `<div class="menu-group ${aberto ? 'open' : ''}"><button><span class="ico">${grp.ico}</span>${grp.g}<span class="chev">▶</span></button><ul>${itens
-      .map(([s, n, novo]) => `<li><a href="#/${s === 'rateio' ? 'rateio/visao' : 'tela/' + s}" class="${s === rota || (rota === 'tela' && location.hash.endsWith(s)) ? 'active' : ''}">${n}${novo ? ' <span class="badge-new">NOVO</span>' : ''}</a></li>`)
-      .join('')}</ul></div>`;
-  }).join('');
-  $$('.menu-group > button').forEach((b) => (b.onclick = () => b.parentElement.classList.toggle('open')));
+  const atual = grupoDaRota();
+  const item = (g, href) => `<a href="${href}" class="item ${g === 'Favoritos' ? 'agrup' : ''} ${g === atual ? 'selected' : ''}" title="${esc(g)}">${iconeGrupo(g)}<span>${esc(g)}</span></a>`;
+  $('#menu').innerHTML = item('Favoritos', '#/home') + GRUPOS.map(([g]) => item(g, `#/home/${slug(g)}`)).join('');
+}
+function renderTopo() {
+  $('#ohTools').innerHTML = `
+    <a class="oh-btn info" href="#/home" title="Gerenciar Módulos">${ICO.grade}</a>
+    <button class="oh-btn sec" title="Gerenciar Funcionalidades">${ICO.usuarioEngrenagem}</button>
+    <button class="oh-ico cal1" title="Abrir Calendário">${ICO.calendarioGrade}</button>
+    <button class="oh-ico cal2" title="Abrir Calendário">${ICO.calendario}</button>
+    <div class="oh-emp"><div><small>empresa padrão</small><strong>ALFA</strong></div><button aria-label="Trocar empresa">${ICO.lupa}</button></div>
+    <button class="oh-ico sino" title="Notificações">${ICO.sino}</button>
+    <button class="oh-ico avatar" title="Usuário">${ICO.avatar}<span class="caret">▾</span></button>`;
+}
+function cardModulo(m, fav) {
+  const novo = m === MODULO_NOVO;
+  return `<div class="cm-col"><a class="card-menu ${novo ? 'novo' : ''}" href="${hrefModulo(m)}">
+    <div class="cm-top"><p>${esc(m)}</p><span class="fav ${fav ? 'sel' : ''}">${fav ? ICO.estrelaCheia : ICO.estrela}</span></div>
+    <div class="cm-img">${iconeCard(m)}</div>${novo ? '<span class="cm-novo">NOVO</span>' : ''}</a></div>`;
+}
+function home(c, grupo) {
+  const g = GRUPOS.find(([n]) => slug(n) === grupo)?.[0];
+  $('#bc').innerHTML = g ? `<li>${esc(g)}</li>` : '';
+  c.innerHTML = `<div class="oh-home">
+    ${g ? '' : `<h5 class="oh-h">FAVORITOS</h5><hr class="oh-hr"><div class="cm-grid">${FAVORITOS.map((m) => cardModulo(m, true)).join('')}</div><hr class="oh-hr sep">`}
+    ${g ? `<h5 class="oh-h">${esc(g.toUpperCase())}</h5><hr class="oh-hr">` : ''}
+    <div class="oh-busca"><input id="buscaModulo" placeholder="Busque por módulo ou agrupador..." aria-label="Busque por módulo ou agrupador"><button aria-label="Buscar">${ICO.lupa}</button></div>
+    <div class="cm-grid" id="cmTodos"></div></div>`;
+  const lista = () => {
+    const q = semAcento($('#buscaModulo').value || '');
+    const itens = TODOS.filter((t) => (!g || t.g === g) && (!q || semAcento(t.m).includes(q) || semAcento(t.g).includes(q)));
+    $('#cmTodos').innerHTML = itens.map((t) => cardModulo(t.m, FAVORITOS.includes(t.m))).join('') || '<p class="note">Nenhum módulo encontrado.</p>';
+  };
+  $('#buscaModulo').oninput = lista;
+  lista();
 }
 
 // ---------------------------------------------------------------- roteamento
@@ -101,15 +128,19 @@ function render() {
   renderMenu();
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const c = $('#content');
-  if (parts[0] === 'tela') return (c.innerHTML = telaExistente(parts[1]));
+  const noModulo = parts[0] === 'rateio';
+  $('#modbar').hidden = !noModulo;
+  document.body.classList.toggle('em-home', !noModulo);
+  if (parts[0] === 'home' || !parts[0]) return home(c, parts[1]);
+  if (parts[0] === 'tela') { $('#bc').innerHTML = ''; return (c.innerHTML = telaExistente(parts[1])); }
+  $('#bc').innerHTML = `<li><a href="#/home/g-d">G.D</a></li><li class="cur">${MODULO_NOVO}</li>`;
   const tab = parts[1] || 'visao';
   const r = state.res;
   const nErr = r.validacoes.filter((v) => v.severidade === 'erro').length;
   const nAl = r.validacoes.filter((v) => v.severidade === 'alerta').length;
   c.innerHTML = `
-    <div class="breadcrumb">Início › Geração Distribuída › <b>Rateio GD</b></div>
     <div class="page-head">
-      <h1>Rateio GD</h1>
+      <h1>${MODULO_NOVO}</h1>
       <span class="sub">${esc(state.entrada.usinas[0]?.cliente || '')} · competência ${compBR(r.competencia)} · ${r.usinas.length} usinas · projeção ${r.params.horizonteMeses} meses</span>
       <span class="method-tag" title="Método de cálculo do percentual">${r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'}</span>
       <div class="actions">
@@ -133,12 +164,12 @@ function render() {
 }
 document.addEventListener('click', () => $$('.dropdown.open').forEach((d) => d.classList.remove('open')));
 
-function telaExistente(slug) {
-  const nome = MENU.flatMap((g) => g.itens).find(([s]) => s === slug)?.[1] || slug;
-  return `<div class="breadcrumb">Início › <b>${esc(nome)}</b></div>
-  <div class="page-head"><h1>${esc(nome)}</h1></div>
+function telaExistente(sl) {
+  const t = TODOS.find((x) => slug(x.m) === sl);
+  const nome = t?.m || sl;
+  return `<div class="page-head"><h1>${esc(nome)}</h1><span class="sub">${esc(t?.g || '')}</span></div>
   <div class="card placeholder"><p><b>${esc(nome)}</b> é uma tela que já existe no sistema de origem.</p>
-  <p>Aqui fica só o módulo novo. Abra <a href="#/rateio/visao">Rateio GD</a>.</p>
+  <p>Aqui fica só o módulo novo: abra <a href="#/rateio/visao">${MODULO_NOVO}</a> ou volte para a <a href="#/home">home</a>.</p>
   <div class="skel" style="width:60%"></div><div class="skel" style="width:75%"></div><div class="skel" style="width:50%"></div></div>`;
 }
 
@@ -694,10 +725,10 @@ $('#toggleSidebar').onclick = () => $('#app').classList.toggle('collapsed');
 const celular = matchMedia('(max-width: 760px)');
 if (celular.matches) $('#app').classList.add('collapsed');
 $('#menu').addEventListener('click', (e) => { if (celular.matches && e.target.closest('a[href^="#"]')) $('#app').classList.add('collapsed'); });
-$('#menuSearch').oninput = renderMenu;
+renderTopo();
 $('#compPrev').onclick = () => shiftComp(-1);
 $('#compNext').onclick = () => shiftComp(1);
 $('#competencia').onchange = (e) => { if (/^\d{2}\/\d{4}$/.test(e.target.value)) trocarCompetencia(compISO(e.target.value)); };
 window.addEventListener('hashchange', () => { render(); $('#content').focus({ preventScroll: true }); window.scrollTo(0, 0); });
-if (!location.hash) location.replace('#/rateio/visao');
+if (!location.hash) location.replace('#/home');
 recalcular();

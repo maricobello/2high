@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "4"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "5"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -17,26 +17,19 @@ const HTML = `<!DOCTYPE html>
 <meta name="robots" content="noindex, nofollow">
 <title>Rateio GD · sistema de origem · Aferi</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/rateio-gd/styles.css?v=${V}">
 </head>
 <body data-aferi="1">
-<div class="app" id="app">
-  <aside class="sidebar" id="sidebar">
-    <div class="brand"><span class="brand-dot"></span><span class="brand-name">base</span><span class="brand-sys">system</span></div>
-    <div class="menu-search"><input type="search" id="menuSearch" placeholder="Buscar no menu" aria-label="Buscar no menu"></div>
-    <nav class="menu" id="menu" aria-label="Módulos"></nav>
-    <a class="back-aferi" href="/admin/rateio">← Voltar ao painel Aferi</a>
-    <div class="sidebar-foot">módulo Rateio GD v<span id="ver">1.0</span> · motor Rust/wasm</div>
-  </aside>
-
-  <div class="main">
-    <header class="topbar">
-      <button class="icon-btn" id="toggleSidebar" aria-label="Recolher menu">☰</button>
-      <label class="top-select"><span>Empresa</span>
-        <select id="empresa"><option>ALFA</option></select>
-      </label>
+<div class="app collapsed" id="app">
+  <header class="oh" id="oh">
+    <button class="oh-menu" id="toggleSidebar" aria-label="Abrir menu">☰</button>
+    <a class="oh-logo" href="#/home" aria-label="Início"><span class="wm">base</span><small>Sistema de Gestão de Energia</small></a>
+    <ol class="oh-bc" id="bc"></ol>
+    <div class="oh-tools" id="ohTools"></div>
+  </header>
+  <nav class="rail" id="menu" aria-label="Agrupadores de módulos"></nav>
+  <div class="main" id="wrapper">
+    <div class="modbar" id="modbar">
       <label class="top-select"><span>Competência</span>
         <button class="arrow" id="compPrev" aria-label="Competência anterior">‹</button>
         <input id="competencia" value="" size="7" aria-label="Competência">
@@ -46,10 +39,9 @@ const HTML = `<!DOCTYPE html>
       <button class="btn sm" id="btnColetar" title="Lê a base agora (somente leitura) e guarda no banco da Aferi">⟳ Coletar agora</button>
       <button class="btn primary sm" id="btnSalvar" title="Guarda este rateio no banco da Aferi, por competência">Salvar rateio</button>
       <span class="data-badge" id="dataBadge">Carregando…</span>
-    </header>
-
+    </div>
     <main class="content" id="content" tabindex="-1"></main>
-    <footer class="footer" id="rodape">Módulo Rateio GD da Aferi no visual do sistema de origem. Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi; o cálculo roda no navegador, no motor em Rust/WebAssembly.</footer>
+    <footer class="footer" id="rodape">Módulo Rateio Inteligente GD (Aferi) no visual do sistema de origem · v<span id="ver">1.0</span> · motor Rust/WebAssembly. Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi. <a href="/admin/rateio">Voltar ao painel Aferi</a></footer>
   </div>
 </div>
 
