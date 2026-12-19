@@ -1,0 +1,703 @@
+// sistema de origem · módulo Rateio GD (Aferi)
+// Motor de cálculo: Rust compilado para WebAssembly (pkg/, fonte em engine/rateio-core). Este arquivo só cuida da tela.
+// Na Aferi (body[data-aferi]) os dados vêm do Supabase (o robô lê a base, só leitura) e o rateio é salvo por competência.
+import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------------------------------------------------------------- formatação pt-BR
+const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const kwh = (v) => nf0.format(v);
+const mwh = (v) => nf1.format(v / 1000);
+const pct = (v) => nf1.format(v * 100) + '%';
+const pp = (v) => nf2.format(v) + '%';
+const MOTIVO = {
+  permanece: 'Permanece', novaSemSaldo: 'Nova sem saldo', reativada: 'Reincluída (0% na base)', realocada: 'Transferida (entrada)',
+  saldoAcimaLimite: 'Saldo > 12 meses', semConsumoCompensavel: 'Sem consumo compensável', desativada: 'Desativada',
+  semFatura: 'Sem fatura', outraDistribuidora: 'Outra distribuidora', duplicidade: 'Duplicidade (2 usinas)',
+  liberadaPerformance: 'Liberada por performance', fixaZero: 'Travada em zero',
+};
+
+// ---------------------------------------------------------------- estado
+const state = {
+  entrada: null,
+  res: null,
+  fonte: 'demo',
+  seed: 7,
+  analise: { usina: '', acao: '', motivo: '', q: '', page: 0, size: 25, sort: null, dir: 1 },
+  escopo: 'TOTAL',
+  aferi: document.body.dataset.aferi === '1',
+  /** resposta de /api/admin/rateio-gd/entrada (competência dos dados, avisos, disponíveis) */
+  banco: null,
+  ciclos: null,
+};
+
+function recalcular(msg) {
+  const t0 = performance.now();
+  state.res = JSON.parse(calcularRateio(JSON.stringify(state.entrada)));
+  const ms = performance.now() - t0;
+  if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
+  $('#competencia').value = compBR(state.entrada.competencia);
+  const b = $('#dataBadge');
+  b.textContent = state.fonte === 'demo' ? 'Dados fictícios' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Dados importados: ${state.fonte}`;
+  b.classList.toggle('real', state.fonte !== 'demo');
+  b.title = state.fonte === 'base' && state.banco.atualizadoEm ? `Lido da base em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : '';
+  render();
+}
+
+const compBR = (c) => { const [a, m] = c.split('-'); return `${m}/${a}`; };
+const compISO = (b) => { const [m, a] = b.split('/'); return `${a}-${m.padStart(2, '0')}`; };
+function shiftComp(d) {
+  let [a, m] = state.entrada.competencia.split('-').map(Number);
+  m += d; if (m < 1) { m = 12; a--; } if (m > 12) { m = 1; a++; }
+  trocarCompetencia(`${a}-${String(m).padStart(2, '0')}`);
+}
+async function trocarCompetencia(comp) {
+  if (state.aferi && (state.fonte === 'base' || state.fonte === 'demo')) {
+    const ok = await carregarAferi(comp, state.entrada.params);
+    if (ok) return recalcular(`Competência ${compBR(comp)} · dados da base`);
+    if (state.fonte === 'base') {
+      state.entrada.competencia = comp;
+      return recalcular(`Sem foto da base até ${compBR(comp)}: mantida a foto de ${compBR(state.banco.competenciaDados)}`);
+    }
+  }
+  state.entrada.competencia = comp;
+  recalcular(`Competência ${compBR(comp)}`);
+}
+
+// ---------------------------------------------------------------- menu (telas da base)
+const MENU = [
+  { g: 'Dashboard', ico: '◧', itens: [['dashboard-usinas', 'Dashboard Usinas Solares']] },
+  { g: 'Faturas', ico: '▤', itens: [['faturas', 'Gestão de Faturas'], ['validacao-faturamento', 'Validação de Faturamento'], ['relatorio-gerencial', 'Relatório Gerencial']] },
+  { g: 'Geração Distribuída', ico: '☀', itens: [['geracao-gd', 'Geração GD'], ['consumo-gd', 'Gestão de Consumo GD'], ['gestao-mensal', 'Gestão Mensal GD'], ['balanco', 'Balanço Periódico'], ['rateio', 'Rateio GD', true]] },
+  { g: 'Financeiro', ico: '$', itens: [['financeiro', 'Financeiro']] },
+  { g: 'Cadastros', ico: '⚙', itens: [['cadastro-usina', 'Cadastro de Usina GD'], ['empresas', 'Empresas']] },
+];
+function renderMenu() {
+  const rota = location.hash.split('/')[1] || 'rateio';
+  const q = ($('#menuSearch').value || '').toLowerCase();
+  $('#menu').innerHTML = MENU.map((grp) => {
+    const itens = grp.itens.filter(([, n]) => !q || n.toLowerCase().includes(q));
+    if (!itens.length) return '';
+    const aberto = q || itens.some(([s]) => s === rota) || grp.g === 'Geração Distribuída';
+    return `<div class="menu-group ${aberto ? 'open' : ''}"><button><span class="ico">${grp.ico}</span>${grp.g}<span class="chev">▶</span></button><ul>${itens
+      .map(([s, n, novo]) => `<li><a href="#/${s === 'rateio' ? 'rateio/visao' : 'tela/' + s}" class="${s === rota || (rota === 'tela' && location.hash.endsWith(s)) ? 'active' : ''}">${n}${novo ? ' <span class="badge-new">NOVO</span>' : ''}</a></li>`)
+      .join('')}</ul></div>`;
+  }).join('');
+  $$('.menu-group > button').forEach((b) => (b.onclick = () => b.parentElement.classList.toggle('open')));
+}
+
+// ---------------------------------------------------------------- roteamento
+const TABS = [
+  ['visao', 'Visão geral'], ['usinas', 'Usinas'], ['analise', 'Análise do Rateio'], ['projecao', 'Projeção de saldo'],
+  ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['dados', 'Parâmetros e dados'],
+];
+function render() {
+  renderMenu();
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  const c = $('#content');
+  if (parts[0] === 'tela') return (c.innerHTML = telaExistente(parts[1]));
+  const tab = parts[1] || 'visao';
+  const r = state.res;
+  const nErr = r.validacoes.filter((v) => v.severidade === 'erro').length;
+  const nAl = r.validacoes.filter((v) => v.severidade === 'alerta').length;
+  c.innerHTML = `
+    <div class="breadcrumb">Início › Geração Distribuída › <b>Rateio GD</b></div>
+    <div class="page-head">
+      <h1>Rateio GD</h1>
+      <span class="sub">${esc(state.entrada.usinas[0]?.cliente || '')} · competência ${compBR(r.competencia)} · ${r.usinas.length} usinas · projeção ${r.params.horizonteMeses} meses</span>
+      <span class="method-tag" title="Método de cálculo do percentual">${r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'}</span>
+      <div class="actions">
+        <button class="btn" id="btnImportar">⇪ Importar export da base</button>
+        <div class="dropdown" id="ddExport"><button class="btn primary">⇩ Exportar ▾</button>
+          <div class="dropdown-menu">
+            <button data-exp="planilha">Planilha do rateio (Excel)<small>Resumo · Análise do Rateio (com filtro) · Notas · Validação</small></button>
+            <button data-exp="distribuidora">Lista para a distribuidora (Excel)<small>Uma aba por usina: instalação e percentual</small></button>
+            <button data-exp="json">Resultado completo (JSON)<small>Para integração / auditoria</small></button>
+          </div></div>
+      </div>
+    </div>
+    <nav class="tabs">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" class="${tab === k || (tab === 'usina' && k === 'usinas') ? 'active' : ''}">${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}</a>`).join('')}</nav>
+    <div id="tab"></div>`;
+  const el = $('#tab');
+  ({ visao, usinas: telaUsinas, usina: () => telaUsina(parts[2]), analise, projecao, concessoes, validacao, dados }[tab] || visao)(el);
+  $('#btnImportar').onclick = () => $('#fileInput').click();
+  const dd = $('#ddExport');
+  dd.firstElementChild.onclick = (e) => { e.stopPropagation(); dd.classList.toggle('open'); };
+  $$('[data-exp]', dd).forEach((b) => (b.onclick = () => { dd.classList.remove('open'); exportar(b.dataset.exp); }));
+}
+document.addEventListener('click', () => $$('.dropdown.open').forEach((d) => d.classList.remove('open')));
+
+function telaExistente(slug) {
+  const nome = MENU.flatMap((g) => g.itens).find(([s]) => s === slug)?.[1] || slug;
+  return `<div class="breadcrumb">Início › <b>${esc(nome)}</b></div>
+  <div class="page-head"><h1>${esc(nome)}</h1></div>
+  <div class="card placeholder"><p><b>${esc(nome)}</b> é uma tela que já existe no sistema de origem.</p>
+  <p>Aqui fica só o módulo novo. Abra <a href="#/rateio/visao">Rateio GD</a>.</p>
+  <div class="skel" style="width:60%"></div><div class="skel" style="width:75%"></div><div class="skel" style="width:50%"></div></div>`;
+}
+
+// ---------------------------------------------------------------- componentes
+function kpi(lbl, val, from, delta, cls = '') {
+  return `<div class="card kpi ${cls}"><div class="lbl">${lbl}</div><div class="val">${val}</div>${from ? `<div class="from">${from}</div>` : ''}${delta ? `<div class="delta ${delta.c}">${delta.t}</div>` : ''}</div>`;
+}
+function cargaBar(atual, novo, min) {
+  const sc = (v) => Math.max(0, Math.min(v / 1.2, 1)) * 100;
+  return `<div class="carga-cell" title="Carga atual ${pct(atual)} → nova ${pct(novo)} (mínimo ${pct(min)})"><div class="carga"><div class="fill" style="width:${sc(novo)}%"></div><div class="fill atual" style="width:${sc(atual)}%"></div><div class="mark" style="left:${sc(min)}%"></div></div></div>`;
+}
+const pill = (acao) => `<span class="pill ${acao.toLowerCase()}">${acao}</span>`;
+const sevPill = (s) => `<span class="pill ${s}">${{ ok: '✓ OK', alerta: '! Alerta', erro: '✕ Erro', info: 'i Info' }[s]}</span>`;
+const nomeUsina = (id) => state.res.usinas.find((u) => u.id === id)?.nome || id;
+
+// gráfico de barras agrupadas (atual × novo)
+function barras(el, labels, a, b, opts = {}) {
+  const W = 640, H = 262, m = { t: 26, r: 10, b: 28, l: 56 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const max = niceMax(Math.max(1, ...a, ...b));
+  const ticks = 4;
+  const x0 = (i) => m.l + (iw / labels.length) * i;
+  const gw = iw / labels.length;
+  const bw = Math.min(26, (gw - 18) / 2);
+  const y = (v) => m.t + ih - (v / max) * ih;
+  const bar = (x, v, cor, i, s) => {
+    const h = Math.max(0, (v / max) * ih), r = Math.min(4, h);
+    const yy = m.t + ih - h;
+    return `<path data-i="${i}" data-s="${s}" fill="${cor}" d="M${x},${m.t + ih} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${m.t + ih} Z"/>`;
+  };
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.titulo || '')}"><g class="axis">`;
+  for (let k = 0; k <= ticks; k++) {
+    const v = (max / ticks) * k;
+    svg += `<line class="${k ? 'grid-line' : 'baseline'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${nf0.format(v / (opts.div || 1))}</text>`;
+  }
+  labels.forEach((l, i) => (svg += `<text x="${x0(i) + gw / 2}" y="${H - 8}" text-anchor="middle">${esc(l)}</text>`));
+  svg += `<text x="${m.l - 8}" y="${m.t - 14}" text-anchor="end">${esc(opts.unidade || '')}</text></g>`;
+  labels.forEach((_, i) => {
+    const cx = x0(i) + gw / 2;
+    svg += bar(cx - bw - 1, a[i], 'var(--series-atual)', i, 'a') + bar(cx + 1, b[i], 'var(--series-novo)', i, 'b');
+    svg += `<rect class="hit" data-i="${i}" x="${x0(i)}" y="${m.t}" width="${gw}" height="${ih}" fill="transparent"/>`;
+  });
+  svg += '</svg>';
+  el.innerHTML = `<div class="chart">${svg}</div><div class="legend"><span><i style="background:var(--series-atual)"></i>${opts.na || 'Rateio atual'}</span><span><i style="background:var(--series-novo)"></i>${opts.nb || 'Novo rateio'}</span></div>
+  <details class="tableview"><summary>Ver tabela</summary><table class="grid"><thead><tr><th>Mês</th><th class="num">${opts.na || 'Atual'}</th><th class="num">${opts.nb || 'Novo'}</th></tr></thead><tbody>${labels.map((l, i) => `<tr><td>${l}</td><td class="num">${nf1.format(a[i] / (opts.div || 1))}</td><td class="num">${nf1.format(b[i] / (opts.div || 1))}</td></tr>`).join('')}</tbody></table></details>`;
+  const tip = $('#tooltip');
+  $$('.hit', el).forEach((h) => {
+    h.onmousemove = (e) => {
+      const i = +h.dataset.i;
+      tip.innerHTML = `<b>${esc(labels[i])}</b><div class="row"><span>${opts.na || 'Atual'}</span><span>${nf1.format(a[i] / (opts.div || 1))} ${opts.unidade || ''}</span></div><div class="row"><span>${opts.nb || 'Novo'}</span><span>${nf1.format(b[i] / (opts.div || 1))} ${opts.unidade || ''}</span></div>`;
+      tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 14 + 'px'; tip.classList.add('show');
+      $$('path', el).forEach((p) => (p.style.opacity = +p.dataset.i === i ? 1 : 0.45));
+    };
+    h.onmouseleave = () => { tip.classList.remove('show'); $$('path', el).forEach((p) => (p.style.opacity = 1)); };
+  });
+}
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const f of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (f * p >= v) return f * p;
+  return 10 * p;
+}
+
+// ---------------------------------------------------------------- telas
+function visao(el) {
+  const r = state.res, k = r.kpis, p = r.params;
+  const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
+  const nErr = r.validacoes.filter((v) => v.severidade === 'erro').length;
+  const nAl = r.validacoes.filter((v) => v.severidade === 'alerta').length;
+  const dEf = k.eficienciaNova - k.eficienciaAtual;
+  const alertas = [
+    ...r.validacoes.filter((v) => v.severidade === 'erro').map((v) => ({ c: 'err', t: v.descricao, d: v.detalhe })),
+    ...r.usinas.flatMap((u) => u.alertas.filter((a) => !a.startsWith('Rateio atual')).map((a) => ({ c: '', t: u.nome, d: a }))),
+    ...r.validacoes.filter((v) => v.severidade === 'alerta' && !['V11', 'V12'].includes(v.codigo)).map((v) => ({ c: '', t: v.descricao, d: v.detalhe })),
+  ];
+  el.innerHTML = `
+  <div class="kpis">
+    ${kpi('Carga dos contratos', pct(k.cargaNova), `atual ${pct(k.cargaAtual)} · mínimo ${pct(p.cargaMinima)}`, k.usinasAbaixoCarga ? { c: 'down', t: `${k.usinasAbaixoCarga} usina(s) abaixo do mínimo` } : { c: 'up', t: 'todas as usinas ≥ mínimo' }, 'accent')}
+    ${kpi('Eficiência do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)} · crédito compensado ÷ gerado`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent')}
+    ${kpi(`Saldo total em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} MWh · hoje ${mwh(k.saldoAtualKwh)} MWh · mesmo universo de UCs`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${mwh(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh)} MWh de crédito parado a menos` })}
+    ${kpi('Crédito parado → desconto', brl.format(k.saldoConvertidoRs), `saldo usado em ${p.horizonteMeses} meses em vez de ficar parado (tarifa por UC)`, { c: '', t: `<span class="muted">não é economia nova: antecipa o uso do saldo</span>` })}
+    ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas} incluir</span> · <span class="down">−${k.zeradas} zerar</span> · ${k.realocadas} transferidas` })}
+    ${kpi('Validação', nErr ? `${nErr} <small>erro(s)</small>` : '✓ <small>pronto</small>', `${nAl} alerta(s) · ${r.validacoes.length} checagens`, nErr ? { c: 'down', t: 'corrigir antes de enviar' } : { c: 'up', t: 'apto para envio à distribuidora' })}
+  </div>
+  <div class="grid-2">
+    <div class="card"><div class="card-h"><h2>Saldo de créditos em ${p.horizonteMeses} meses: rateio atual × novo rateio (MWh)</h2><span class="hint">UCs do rateio em cada cenário · ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas</span></div><div class="card-b" id="chTotal"></div></div>
+    <div class="card"><div class="card-h"><h2>Pontos de atenção</h2><span class="hint">${alertas.length}</span></div><div class="card-b alerts" style="max-height:330px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}"><div><div class="t">${esc(a.t)}</div>${esc(a.d)}</div></div>`).join('') || '<div class="muted">Nenhum ponto de atenção.</div>'}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas</h2><span class="hint">barra laranja = carga nova · traço azul = carga atual · marca = mínimo ${pct(p.cargaMinima)}</span></div>
+  <div class="table-wrap">${tabelaUsinas(r.usinas)}</div></div>`;
+  barras($('#chTotal'), tot.pontos.map((x) => x.mes), tot.pontos.map((x) => x.saldoAtualKwh), tot.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', titulo: 'Saldo projetado' });
+  bindUsinaRows(el);
+}
+function tabelaUsinas(us) {
+  const p = state.res.params;
+  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">UCs</th><th class="num">Incluir</th><th class="num">Zerar</th><th class="num">Saldo (MWh)</th><th>Situação</th></tr></thead><tbody>${us
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${u.alertas.filter((a) => !a.startsWith('Rateio atual')).length ? '<span class="pill alerta">! atenção</span>' : '<span class="pill ok">✓ ok</span>'}</td></tr>`)
+    .join('')}</tbody></table>`;
+}
+const bindUsinaRows = (el) => $$('tr[data-usina]', el).forEach((tr) => (tr.onclick = () => (location.hash = `#/rateio/usina/${tr.dataset.usina}`)));
+
+function telaUsinas(el) {
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Resumo por usina</h2><span class="hint">clique numa usina para abrir o resumo do rateio</span></div><div class="table-wrap">${tabelaUsinas(state.res.usinas)}</div></div>`;
+  bindUsinaRows(el);
+}
+
+function telaUsina(id) {
+  const el = $('#tab');
+  const r = state.res, p = r.params;
+  const u = r.usinas.find((x) => x.id === id);
+  if (!u) return telaUsinas(el);
+  const ls = r.linhas.filter((l) => l.usinaId === id);
+  const conc = r.concessoes.find((c) => c.distribuidora === u.distribuidora);
+  const proj = r.projecoes.find((x) => x.escopo === id);
+  const ret = ls.filter((l) => l.acao === 'Zerar');
+  const novas = ls.filter((l) => l.motivo === 'novaSemSaldo');
+  const transf = ls.filter((l) => l.motivo === 'duplicidade' || l.motivo === 'liberadaPerformance' || l.motivo === 'realocada');
+  const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
+  const row = (k, a, b) => `<span class="k">${k}</span><span class="v">${a}</span><span class="v">${b}</span>`;
+  el.innerHTML = `
+  <div class="page-head" style="margin-bottom:10px"><a class="btn sm" href="#/rateio/usinas">‹ Usinas</a><h1 style="font-size:17px">${esc(u.nome)}</h1><span class="sub">${esc(u.distribuidora)} · média ${esc(u.periodoMedia)}</span>
+  <div class="actions"><button class="btn sm" id="verAnalise">Ver linhas na Análise do Rateio</button></div></div>
+  ${u.alertas.length ? `<div class="alerts" style="margin-bottom:12px">${u.alertas.map((a) => `<div class="alert"><div>${esc(a)}</div></div>`).join('')}</div>` : ''}
+  <div class="bloco">
+    <div class="mini"><h3>Usina: geração × contrato</h3><div class="kv"><span></span><span class="h">kWh/mês</span><span class="h"></span>
+      ${row('Contratada', kwh(u.contratadaKwhMes), '')}${row('Gerada (média)', kwh(u.geradaMediaKwh), pct(u.performance))}${row(u.injetadaProxy ? 'Injetada (proxy)' : 'Injetada (faturas)', kwh(u.injetadaMediaKwh), '')}</div></div>
+    <div class="mini"><h3>Consumo e carga</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
+      ${row('Compensável (kWh/mês)', kwh(u.compensavelAtualKwh), kwh(u.compensavelNovoKwh))}${row('Carga do contrato', pct(u.cargaAtual), pct(u.cargaNova))}${row('Total concessão', pct(conc.cargaAtual), pct(conc.cargaNova))}</div></div>
+    <div class="mini"><h3>Saldo (kWh)</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
+      ${row('Saldo das UCs', kwh(u.saldoAtualKwh), kwh(u.saldoNovoKwh))}${row(`Em ${p.horizonteMeses} meses`, kwh(proj.pontos.at(-1).saldoAtualKwh), kwh(proj.pontos.at(-1).saldoNovoKwh))}${row('Total concessão', kwh(conc.saldoAtualKwh), kwh(conc.saldoAberturaNovoKwh))}</div></div>
+    <div class="mini"><h3>Movimentação de UCs</h3><div class="kv"><span></span><span class="h">UCs</span><span class="h">MWh/mês</span>
+      ${row('No rateio', `${u.ucsAtual} → ${u.ucsNovo}`, '')}${row('Incluídas', u.incluidas, mwh(soma(ls.filter((l) => l.acao === 'Incluir'), (l) => l.compensavelKwhMes)))}${row('Retiradas', ret.length, mwh(soma(ret, (l) => l.compensavelKwhMes)))}${row('Transferidas', transf.length, mwh(soma(transf, (l) => l.compensavelKwhMes)))}</div></div>
+  </div>
+  <div class="grid-2" style="margin-top:14px">
+    <div class="card"><div class="card-h"><h2>Saldo das UCs da usina em ${p.horizonteMeses} meses (MWh)</h2></div><div class="card-b" id="chUsina"></div></div>
+    <div class="card"><div class="card-h"><h2>Observações para o e-mail</h2><span class="hint">formato aprovado</span></div><div class="card-b" style="font-size:12.5px;line-height:1.6">${observacoes(u, ls, ret, novas, transf)}</div></div>
+  </div>`;
+  barras($('#chUsina'), proj.pontos.map((x) => x.mes), proj.pontos.map((x) => x.saldoAtualKwh), proj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
+  $('#verAnalise').onclick = () => { Object.assign(state.analise, { usina: id, acao: '', motivo: '', q: '', page: 0 }); location.hash = '#/rateio/analise'; };
+}
+function observacoes(u, ls, ret, novas, transf) {
+  const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
+  const out = [];
+  if (ret.length) {
+    const motivos = [...new Set(ret.map((l) => MOTIVO[l.motivo].toLowerCase()))].join(', ');
+    const s = soma(ret, (l) => l.saldoKwh);
+    out.push(`<b>UCs Retiradas:</b> ${esc(motivos)}.<br>&nbsp;&nbsp;– ${ret.length} UCs, com ${mwh(soma(ret, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável e ${s > 0 ? mwh(s) + ' MWh de créditos' : 'sem saldo de créditos'}.`);
+  }
+  if (novas.length) out.push(`<b>UCs adicionadas:</b><br>&nbsp;&nbsp;– ${novas.length} novas UCs, com ${mwh(soma(novas, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável.`);
+  const entr = ls.filter((l) => l.motivo === 'realocada');
+  if (entr.length) out.push(`<b>UCs Transferidas, de outras usinas da concessão:</b><br>&nbsp;&nbsp;– ${entr.length} UCs, com ${mwh(soma(entr, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, sem saldo de créditos.`);
+  const dup = ls.filter((l) => l.motivo === 'duplicidade');
+  if (dup.length) out.push(`<b>UCs Transferidas, em duplicidade de alocação em usinas:</b><br>&nbsp;&nbsp;– ${dup.length} UCs, com ${mwh(soma(dup, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, ${esc(dup.map((l) => l.motivoTexto.replace('Atendida pela usina ', 'para ')).join('; '))}.`);
+  out.push(`<b>Atendimento do contrato:</b><br>&nbsp;&nbsp;– Percentual de energia consumida pela contratada: ${pct(u.cargaAtual)} → ${pct(u.cargaNova)}.`);
+  return out.join('<br><br>');
+}
+
+function analise(el) {
+  const r = state.res, f = state.analise;
+  const motivos = [...new Set(r.linhas.map((l) => l.motivo))];
+  el.innerHTML = `<div class="card">
+    <div class="filters">
+      <label>Usina<select id="fUsina"><option value="">Todas</option>${r.usinas.map((u) => `<option value="${esc(u.id)}" ${f.usina === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
+      <label>Ação<select id="fAcao"><option value="">Todas</option>${['Incluir', 'Manter', 'Zerar'].map((a) => `<option ${f.acao === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+      <label>Motivo<select id="fMotivo"><option value="">Todos</option>${motivos.map((m) => `<option value="${m}" ${f.motivo === m ? 'selected' : ''}>${MOTIVO[m]}</option>`).join('')}</select></label>
+      <label>Instalação ou apelido<input id="fQ" type="search" value="${esc(f.q)}" placeholder="Buscar"></label>
+      <button class="btn sm" id="fLimpar">Limpar</button>
+      <span class="note" style="margin-left:auto">L = uso mensal do próprio saldo · M = demanda de crédito novo · N = novo rateio</span>
+    </div>
+    <div class="table-wrap" id="gridWrap"></div>
+    <div class="pager" id="pager"></div>
+  </div>`;
+  const set = (k) => (e) => { f[k] = e.target.value; f.page = 0; desenharGrid(); };
+  $('#fUsina').onchange = set('usina'); $('#fAcao').onchange = set('acao'); $('#fMotivo').onchange = set('motivo'); $('#fQ').oninput = set('q');
+  $('#fLimpar').onclick = () => { Object.assign(f, { usina: '', acao: '', motivo: '', q: '', page: 0 }); analise(el); };
+  desenharGrid();
+}
+const COLS = [
+  ['usinaId', 'Usina', (l) => esc(nomeUsina(l.usinaId))],
+  ['instalacao', 'Instalação', (l) => `<span class="mono">${esc(l.instalacao)}</span>`],
+  ['apelido', 'Apelido', (l) => esc(l.apelido)],
+  ['saldoKwh', 'Saldo (G) kWh', (l) => kwh(l.saldoKwh), 'num'],
+  ['compensavelKwhMes', 'Compensável (H) kWh/mês', (l) => kwh(l.compensavelKwhMes), 'num'],
+  ['mesesSaldo', 'Meses de saldo', (l) => (l.mesesSaldo ? nf1.format(l.mesesSaldo) : '–'), 'num'],
+  ['usoSaldoKwh', 'L', (l) => kwh(l.usoSaldoKwh), 'num'],
+  ['demandaKwh', 'M', (l) => kwh(l.demandaKwh), 'num'],
+  ['pctAtual', 'Rateio atual', (l) => pp(l.pctAtual), 'num'],
+  ['pctNovo', 'Novo rateio (N)', (l) => `<b>${pp(l.pctNovo)}</b>`, 'num'],
+  ['delta', 'Δ p.p.', (l) => { const d = l.pctNovo - l.pctAtual; return `<span class="delta-pp ${d > 0.004 ? 'pos' : d < -0.004 ? 'neg' : ''}">${d > 0 ? '+' : ''}${nf2.format(d)}</span>`; }, 'num'],
+  ['creditoNovoKwh', 'Crédito novo kWh/mês', (l) => kwh(l.creditoNovoKwh), 'num'],
+  ['acao', 'Ação', (l) => pill(l.acao)],
+  ['motivoTexto', 'Motivo', (l) => esc(l.motivoTexto), 'wrap'],
+];
+function linhasFiltradas() {
+  const f = state.analise, q = f.q.trim().toLowerCase();
+  let ls = state.res.linhas.filter((l) => (!f.usina || l.usinaId === f.usina) && (!f.acao || l.acao === f.acao) && (!f.motivo || l.motivo === f.motivo) && (!q || l.instalacao.toLowerCase().includes(q) || l.apelido.toLowerCase().includes(q)));
+  if (f.sort) {
+    const val = (l) => (f.sort === 'delta' ? l.pctNovo - l.pctAtual : f.sort === 'usinaId' ? nomeUsina(l.usinaId) : l[f.sort]);
+    ls = [...ls].sort((a, b) => { const x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * f.dir; });
+  }
+  return ls;
+}
+function desenharGrid() {
+  const f = state.analise, ls = linhasFiltradas();
+  const pages = Math.max(1, Math.ceil(ls.length / f.size));
+  f.page = Math.min(f.page, pages - 1);
+  const pg = ls.slice(f.page * f.size, (f.page + 1) * f.size);
+  const sum = (k) => ls.reduce((s, l) => s + l[k], 0);
+  $('#gridWrap').innerHTML = `<table class="grid"><thead><tr>${COLS.map(([k, n, , c]) => `<th class="sortable ${c === 'num' ? 'num' : ''}" data-k="${k}">${n}${f.sort === k ? (f.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+  <tbody>${pg.map((l) => `<tr>${COLS.map(([, , fn, c]) => `<td class="${c || ''}">${fn(l)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length}" class="muted">Nenhuma linha com esses filtros.</td></tr>`}</tbody>
+  <tfoot><tr><td colspan="3">Total filtrado (${nf0.format(ls.length)} linhas)</td><td class="num">${kwh(sum('saldoKwh'))}</td><td class="num">${kwh(sum('compensavelKwhMes'))}</td><td></td><td class="num">${kwh(sum('usoSaldoKwh'))}</td><td class="num">${kwh(sum('demandaKwh'))}</td><td class="num">${f.usina ? pp(sum('pctAtual')) : ''}</td><td class="num">${f.usina ? pp(sum('pctNovo')) : ''}</td><td></td><td class="num">${kwh(sum('creditoNovoKwh'))}</td><td colspan="2"></td></tr></tfoot></table>`;
+  $('#pager').innerHTML = `Mostrando ${ls.length ? f.page * f.size + 1 : 0}–${Math.min((f.page + 1) * f.size, ls.length)} de ${nf0.format(ls.length)}
+    <div class="right"><select id="pgSize">${[25, 50, 100, 500].map((n) => `<option ${n === f.size ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <button class="btn sm" id="pgPrev" ${f.page ? '' : 'disabled'}>‹</button><span>${f.page + 1} / ${pages}</span><button class="btn sm" id="pgNext" ${f.page < pages - 1 ? '' : 'disabled'}>›</button>
+    <button class="btn sm" id="pgExport">⇩ Excel (filtrado)</button></div>`;
+  $$('th.sortable').forEach((th) => (th.onclick = () => { const k = th.dataset.k; f.dir = f.sort === k ? -f.dir : 1; f.sort = k; desenharGrid(); }));
+  $('#pgSize').onchange = (e) => { f.size = +e.target.value; f.page = 0; desenharGrid(); };
+  $('#pgPrev').onclick = () => { f.page--; desenharGrid(); };
+  $('#pgNext').onclick = () => { f.page++; desenharGrid(); };
+  $('#pgExport').onclick = () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); XLSX.writeFile(wb, `analise_rateio_${state.res.competencia}.xlsx`); };
+}
+
+function projecao(el) {
+  const r = state.res;
+  const opts = [['TOTAL', 'Todas as usinas'], ...r.concessoes.map((c) => [c.distribuidora, `Concessão ${c.distribuidora}`]), ...r.usinas.map((u) => [u.id, u.nome])];
+  if (!r.projecoes.find((x) => x.escopo === state.escopo)) state.escopo = 'TOTAL';
+  const pj = r.projecoes.find((x) => x.escopo === state.escopo);
+  const s = (k) => pj.pontos.reduce((a, x) => a + x[k], 0);
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Evolução do saldo de créditos em ${r.params.horizonteMeses} meses (${pj.pontos[0].mes} a ${pj.pontos.at(-1).mes}): rateio atual × novo rateio (MWh)</h2>
+    <div class="right"><select id="escopo" class="btn">${opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.escopo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+    <div class="card-b"><div class="grid-2"><div id="chProj"></div>
+    <div class="stack"><div class="mini"><h3>Ponte do saldo</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
+      <span class="k">Saldo de abertura</span><span class="v">${mwh(pj.aberturaAtualKwh)}</span><span class="v">${mwh(pj.aberturaNovoKwh)}</span>
+      <span class="k">Saldo em ${pj.pontos.at(-1).mes}</span><span class="v">${mwh(pj.pontos.at(-1).saldoAtualKwh)}</span><span class="v">${mwh(pj.pontos.at(-1).saldoNovoKwh)}</span>
+      <span class="k">Crédito que sobra (vira saldo)</span><span class="v">${mwh(s('sobraAtualKwh'))}</span><span class="v">${mwh(s('sobraNovoKwh'))}</span>
+      <span class="k">Consumo sem crédito</span><span class="v">${mwh(s('descobertoAtualKwh'))}</span><span class="v">${mwh(s('descobertoNovoKwh'))}</span></div><p class="note">MWh. Memorial por UC e mês: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Créditos novos iguais nos dois cenários.</p></div></div></div></div></div>
+  <div class="card" style="margin-top:14px"><div class="table-wrap"><table class="grid"><thead><tr><th>Mês</th><th class="num">Saldo atual (MWh)</th><th class="num">Saldo novo (MWh)</th><th class="num">Sobra atual</th><th class="num">Sobra novo</th><th class="num">Sem crédito atual</th><th class="num">Sem crédito novo</th></tr></thead><tbody>${pj.pontos.map((x) => `<tr><td>${x.mes}</td><td class="num">${mwh(x.saldoAtualKwh)}</td><td class="num"><b>${mwh(x.saldoNovoKwh)}</b></td><td class="num">${mwh(x.sobraAtualKwh)}</td><td class="num">${mwh(x.sobraNovoKwh)}</td><td class="num">${mwh(x.descobertoAtualKwh)}</td><td class="num">${mwh(x.descobertoNovoKwh)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  barras($('#chProj'), pj.pontos.map((x) => x.mes), pj.pontos.map((x) => x.saldoAtualKwh), pj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
+  $('#escopo').onchange = (e) => { state.escopo = e.target.value; projecao(el); };
+}
+
+function concessoes(el) {
+  const r = state.res;
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Totais por concessão</h2><span class="hint">UC em duas usinas conta uma vez</span></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th>Carga atual → nova</th><th class="num">Saldo atual</th><th class="num">− Saídas</th><th class="num">+ Entradas</th><th class="num">= Abertura novo (MWh)</th><th class="num">UCs novas alocadas</th><th class="num">Novas disponíveis</th><th class="num">Liberadas sem destino</th></tr></thead><tbody>${r.concessoes
+    .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td></tr>`)
+    .join('')}</tbody></table></div></div>
+  <div class="card" style="margin-top:14px"><div class="card-h"><h2>UCs da base de faturas fora do rateio</h2><span class="hint">${r.novasNaoAlocadas.length} UCs: disponíveis para outros projetos ou recusadas pela regra</span></div><div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num">Compensável (kWh/mês)</th><th class="num">Saldo (kWh)</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
+    .map((l) => `<tr><td class="mono">${esc(l.instalacao)}</td><td>${esc(l.apelido)}</td><td>${esc(l.distribuidora)}</td><td class="num">${kwh(l.compensavelKwhMes)}</td><td class="num">${kwh(l.saldoKwh)}</td><td>${esc(l.motivoTexto)}</td></tr>`)
+    .join('')}</tbody></table></div></div>`;
+}
+
+function validacao(el) {
+  const r = state.res;
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Validação do lote</h2><span class="hint">critério de pronto: 0 erro; cada alerta explicado</span></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th><th>Fundamento</th></tr></thead><tbody>${r.validacoes
+    .map((v) => `<tr><td class="mono">${v.codigo}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td><td class="wrap note">${esc(v.fonte)}</td></tr>`)
+    .join('')}</tbody></table></div></div>
+  <p class="note" style="margin-top:10px">Fundamentos regulatórios levantados pelo squad a partir de trechos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação.</p>`;
+}
+
+function dados(el) {
+  const p = state.entrada.params;
+  const campo = (k, lbl, step, ajuda, fator = 1) => `<label>${lbl}<input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+(p[k] * fator).toFixed(4)}"><small>${ajuda}</small></label>`;
+  el.innerHTML = `<div class="stack">
+  ${state.aferi ? cardAferi() : ''}
+  <div class="card"><div class="card-h"><h2>Método de cálculo do percentual</h2></div><div class="card-b metodo-box">
+    <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado"><b>Otimizado (recomendado)</b><span>Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta.</span></button>
+    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico"><b>Fórmula clássica (planilha)</b><span>N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio.</span></button>
+  </div></div>
+  <div class="card"><div class="card-h"><h2>Parâmetros da metodologia</h2><button class="btn primary sm right" id="btnRecalc">Recalcular</button></div><div class="card-b form">
+    ${campo('cargaMinima', 'Carga mínima (% do contrato)', 1, 'contrato bilateral: 90%', 100)}
+    ${campo('cargaAlvoMax', 'Teto ao completar carga (%)', 1, 'UCs do pool entram até este teto', 100)}
+    ${campo('performanceMinima', 'Performance mínima (%)', 1, 'abaixo disso a carga fica no mínimo', 100)}
+    ${campo('saldoMesesMax', 'Zerar saldo acima de (meses)', 1, 'UC consome o próprio saldo')}
+    ${campo('usoSaldoMensal', 'Uso mensal do saldo, L (%)', 1, '30% do saldo por mês', 100)}
+    ${campo('pisoDemanda', 'Piso da demanda, M (% de H)', 1, '10% de H quando L > H', 100)}
+    ${campo('pctMinimo', 'Rateio mínimo (p.p.)', 0.01, 'quem fica nunca tem 0,00%')}
+    ${campo('horizonteMeses', 'Horizonte da projeção (meses)', 1, 'cenário atual × novo')}
+    ${campo('validadeCreditoMeses', 'Validade do crédito (meses)', 1, 'Lei 14.300/2022: 60 meses')}
+  </div></div>
+  <div class="card"><div class="card-h"><h2>Dados do ciclo</h2><span class="hint">fonte única: export da base + base de faturas + tabela de contratos</span></div><div class="card-b stack">
+    <div class="drop" id="drop"><b>Arraste o arquivo aqui</b> ou <a href="#" id="pick">escolha no computador</a><br><span class="note">Excel com as abas <b>Usinas</b> e <b>UCs</b> (baixe o modelo abaixo) ou JSON do contrato de dados. Processado no navegador: nada é enviado para servidor.</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnModelo">⇩ Baixar modelo de importação (Excel)</button><button class="btn" id="btnDemo">↻ Recarregar dados fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
+    <p class="note">Abas do modelo. <b>Usinas</b>: id, nome, distribuidora, contratada (kWh/mês), gerada média, injetada média (vazio = sem fatura → proxy), período da média, potência kW, modalidade, CNPJ raiz. <b>UCs</b>: instalação, apelido, usina (id; vazio = UC nova da base de faturas), rateio atual (%), saldo, consumo compensável (kWh/mês), distribuidora, ativa, tem fatura, tarifa, fixa zero, CNPJ raiz. Uma linha por UC e usina: UC em duas usinas aparece duas vezes.</p>
+  </div></div></div>`;
+  $$('.metodo', el).forEach((b) => (b.onclick = () => { state.entrada.params.metodo = b.dataset.m; recalcular(b.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); }));
+  $('#btnRecalc').onclick = () => {
+    $$('[data-p]', el).forEach((i) => (state.entrada.params[i.dataset.p] = +i.value / +i.dataset.f));
+    state.entrada.params.horizonteMeses = Math.max(1, Math.min(24, Math.round(state.entrada.params.horizonteMeses)));
+    recalcular('Parâmetros aplicados');
+  };
+  $('#btnDemo').onclick = () => { state.seed = +$('#seed').value || 7; carregarDemo(); recalcular('Dados fictícios recarregados'); };
+  $('#btnModelo').onclick = baixarModelo;
+  if (state.aferi) ligarCardAferi(el);
+  $('#pick').onclick = (e) => { e.preventDefault(); $('#fileInput').click(); };
+  const d = $('#drop');
+  d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
+  d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files[0]) importar(e.dataTransfer.files[0]); };
+}
+
+// ---------------------------------------------------------------- importação
+const semAcento = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const ALIAS_USINA = {
+  id: ['id', 'id usina', 'usina id', 'codigo'], nome: ['nome', 'usina', 'nome usina'], distribuidora: ['distribuidora', 'concessao', 'area de concessao'],
+  contratadaKwhMes: ['contratada', 'energia contratada', 'contratada kwh mes', 'contratada kwh'], geradaMediaKwh: ['gerada', 'gerada media', 'geracao media', 'gerada media kwh', 'geracao'],
+  injetadaMediaKwh: ['injetada', 'injetada media', 'injecao media', 'injetada media kwh'], periodoMedia: ['periodo', 'periodo da media', 'periodo media'],
+  potenciaKw: ['potencia', 'potencia kw'], modalidade: ['modalidade'], titularCnpjRaiz: ['cnpj', 'cnpj raiz', 'titular'], cliente: ['cliente', 'empresa'],
+};
+const ALIAS_UC = {
+  instalacao: ['instalacao', 'n instalacao', 'numero instalacao', 'nr instalacao', 'uc'], apelido: ['apelido', 'nome'], usinaId: ['usina', 'id usina', 'usina id'],
+  pctAtual: ['rateio', 'rateio atual', 'percentual', 'pct', 'pct rateio', 'rateio atual'], saldoKwh: ['saldo', 'saldo kwh', 'saldo de creditos'],
+  compensavelKwhMes: ['compensavel', 'consumo compensavel', 'consumo compensavel kwh mes', 'compensavel kwh mes'], distribuidora: ['distribuidora'],
+  ativa: ['ativa', 'status'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: ['tarifa', 'tarifa r kwh', 'tarifa rs kwh'],
+  fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['cnpj', 'cnpj raiz', 'titular'],
+};
+function num(v) {
+  if (typeof v === 'number') return v;
+  if (v == null || v === '') return 0;
+  let s = String(v).replace(/[^\d,.\-]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  return +s || 0;
+}
+const bool = (v, d = true) => (v == null || v === '' ? d : !/^(n|nao|false|0|inativ|desativ)/.test(semAcento(v)));
+function mapear(linhas, alias) {
+  if (!linhas.length) return [];
+  const cab = Object.keys(linhas[0]);
+  const idx = {};
+  for (const [campo, nomes] of Object.entries(alias)) { const h = cab.find((c) => nomes.includes(semAcento(c))); if (h) idx[campo] = h; }
+  return linhas.map((l) => Object.fromEntries(Object.entries(idx).map(([k, h]) => [k, l[h]])));
+}
+async function importar(file) {
+  try {
+    let entrada;
+    if (file.name.toLowerCase().endsWith('.json')) {
+      entrada = JSON.parse(await file.text());
+    } else {
+      const wb = XLSX.read(await file.arrayBuffer());
+      const aba = (n) => wb.SheetNames.find((s) => semAcento(s).startsWith(n));
+      if (!aba('usina') || !aba('uc')) throw new Error('o Excel precisa das abas "Usinas" e "UCs" (baixe o modelo em Parâmetros e dados)');
+      const us = mapear(XLSX.utils.sheet_to_json(wb.Sheets[aba('usina')], { defval: '' }), ALIAS_USINA);
+      const ucs = mapear(XLSX.utils.sheet_to_json(wb.Sheets[aba('uc')], { defval: '' }), ALIAS_UC);
+      const usinas = us.filter((u) => u.id !== '' || u.nome).map((u) => ({
+        id: String(u.id || u.nome), nome: String(u.nome || u.id), distribuidora: String(u.distribuidora || ''), cliente: String(u.cliente || ''),
+        contratadaKwhMes: num(u.contratadaKwhMes), geradaMediaKwh: num(u.geradaMediaKwh), injetadaMediaKwh: num(u.injetadaMediaKwh),
+        periodoMedia: String(u.periodoMedia || ''), potenciaKw: num(u.potenciaKw), modalidade: String(u.modalidade || ''), titularCnpjRaiz: String(u.titularCnpjRaiz || ''),
+      }));
+      const porNome = Object.fromEntries(usinas.map((u) => [semAcento(u.nome), u.id]));
+      const ids = new Set(usinas.map((u) => u.id));
+      let linhas = ucs.filter((u) => u.instalacao !== '' && u.instalacao != null).map((u) => {
+        const ref = String(u.usinaId ?? '').trim();
+        const usinaId = !ref ? null : ids.has(ref) ? ref : porNome[semAcento(ref)] || ref;
+        return {
+          instalacao: String(u.instalacao).trim(), apelido: String(u.apelido || ''), usinaId, pctAtual: num(u.pctAtual), saldoKwh: num(u.saldoKwh),
+          compensavelKwhMes: num(u.compensavelKwhMes), distribuidora: String(u.distribuidora || ''), ativa: bool(u.ativa), temFatura: bool(u.temFatura),
+          subgrupo: String(u.subgrupo || ''), tarifaRsKwh: num(u.tarifaRsKwh), fixaZero: bool(u.fixaZero, false), titularCnpjRaiz: String(u.titularCnpjRaiz || ''),
+        };
+      });
+      // rateio em fração (0–1)? converte para p.p.
+      for (const id of ids) {
+        const g = linhas.filter((l) => l.usinaId === id);
+        const s = g.reduce((a, l) => a + l.pctAtual, 0);
+        if (g.length && s > 0 && s <= 1.0001) g.forEach((l) => (l.pctAtual *= 100));
+      }
+      entrada = { competencia: state.entrada.competencia, usinas, ucs: linhas, params: state.entrada.params };
+    }
+    if (!entrada.usinas?.length) throw new Error('nenhuma usina encontrada');
+    entrada.params = { ...state.entrada.params, ...(entrada.params || {}) };
+    state.entrada = entrada;
+    state.fonte = file.name;
+    state.analise = { ...state.analise, usina: '', page: 0 };
+    recalcular(`${file.name}: ${entrada.usinas.length} usinas, ${entrada.ucs.length} linhas de UC`);
+    location.hash = '#/rateio/visao';
+  } catch (err) {
+    toast('Não foi possível importar: ' + err.message, 6000);
+  }
+}
+$('#fileInput').onchange = (e) => { if (e.target.files[0]) importar(e.target.files[0]); e.target.value = ''; };
+
+// ---------------------------------------------------------------- exportação
+function folhaAnalise(ls) {
+  const rows = ls.map((l) => ({
+    Usina: nomeUsina(l.usinaId), Instalação: l.instalacao, Apelido: l.apelido, 'Saldo (G) kWh': Math.round(l.saldoKwh), 'Compensável (H) kWh/mês': Math.round(l.compensavelKwhMes),
+    'Meses de saldo': +l.mesesSaldo.toFixed(1), 'L kWh': Math.round(l.usoSaldoKwh), 'M kWh': Math.round(l.demandaKwh), 'Rateio atual %': l.pctAtual, 'Novo rateio (N) %': l.pctNovo,
+    'Δ p.p.': +(l.pctNovo - l.pctAtual).toFixed(2), 'Crédito novo kWh/mês': Math.round(l.creditoNovoKwh), Ação: l.acao, Motivo: l.motivoTexto,
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: 13 } }) };
+  ws['!cols'] = [28, 18, 16, 12, 14, 10, 10, 10, 11, 12, 9, 12, 9, 60].map((w) => ({ wch: w }));
+  return ws;
+}
+function exportar(tipo) {
+  const r = state.res;
+  if (tipo === 'json') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }));
+    a.download = `rateio_${r.competencia}.json`; a.click();
+    return;
+  }
+  const wb = XLSX.utils.book_new();
+  if (tipo === 'distribuidora') {
+    for (const u of r.usinas) {
+      const rows = r.linhas.filter((l) => l.usinaId === u.id && l.pctNovo > 0).sort((a, b) => b.pctNovo - a.pctNovo).map((l) => ({ Instalação: l.instalacao, 'Percentual (%)': l.pctNovo }));
+      rows.push({ Instalação: 'TOTAL', 'Percentual (%)': +rows.reduce((s, x) => s + x['Percentual (%)'], 0).toFixed(2) });
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), u.nome.slice(0, 31));
+    }
+    XLSX.writeFile(wb, `lista_rateio_distribuidora_${r.competencia}.xlsx`);
+    return;
+  }
+  const resumo = r.usinas.map((u) => {
+    const c = r.concessoes.find((x) => x.distribuidora === u.distribuidora);
+    return {
+      Usina: u.nome, Distribuidora: u.distribuidora, 'Contratada kWh/mês': u.contratadaKwhMes, 'Gerada média kWh/mês': u.geradaMediaKwh, 'Injetada kWh/mês': u.injetadaMediaKwh,
+      'Período da média': u.periodoMedia, Performance: +u.performance.toFixed(4), 'Compensável atual kWh/mês': Math.round(u.compensavelAtualKwh), 'Compensável novo kWh/mês': Math.round(u.compensavelNovoKwh),
+      'Carga atual': +u.cargaAtual.toFixed(4), 'Carga nova': +u.cargaNova.toFixed(4), 'Carga concessão atual': +c.cargaAtual.toFixed(4), 'Carga concessão nova': +c.cargaNova.toFixed(4),
+      'Saldo atual kWh': Math.round(u.saldoAtualKwh), 'Saldo novo kWh': Math.round(u.saldoNovoKwh), 'UCs atual': u.ucsAtual, 'UCs novo': u.ucsNovo, Incluir: u.incluidas, Zerar: u.zeradas,
+      'Transferidas (entrada)': u.realocadasEntrada, Liberadas: u.liberadas, Leitura: u.alertas.join(' | '),
+    };
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumo), 'Resumo do rateio');
+  XLSX.utils.book_append_sheet(wb, folhaAnalise(r.linhas), 'Análise do Rateio');
+  const notas = r.linhas.filter((l) => l.acao === 'Zerar' || (l.compensavelKwhMes === 0 && l.saldoKwh > 0)).map((l) => ({ Usina: nomeUsina(l.usinaId), Instalação: l.instalacao, Apelido: l.apelido, 'Saldo kWh': Math.round(l.saldoKwh), 'Compensável kWh/mês': Math.round(l.compensavelKwhMes), 'Rateio atual %': l.pctAtual, Motivo: l.motivoTexto }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(notas), 'Notas');
+  const proj = r.projecoes.flatMap((p) => p.pontos.map((x) => ({ Escopo: r.usinas.find((u) => u.id === p.escopo)?.nome || p.escopo, Mês: x.mes, 'Saldo atual kWh': Math.round(x.saldoAtualKwh), 'Saldo novo kWh': Math.round(x.saldoNovoKwh), 'Sobra atual kWh': Math.round(x.sobraAtualKwh), 'Sobra novo kWh': Math.round(x.sobraNovoKwh), 'Sem crédito atual kWh': Math.round(x.descobertoAtualKwh), 'Sem crédito novo kWh': Math.round(x.descobertoNovoKwh) })));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(proj), 'Saldo projetado');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
+  XLSX.writeFile(wb, `rateio_${r.competencia}.xlsx`);
+}
+function baixarModelo() {
+  const e = state.entrada;
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.usinas.map((u) => ({ id: u.id, nome: u.nome, distribuidora: u.distribuidora, cliente: u.cliente, contratada: u.contratadaKwhMes, 'gerada media': u.geradaMediaKwh, 'injetada media': u.injetadaMediaKwh || '', 'periodo da media': u.periodoMedia, 'potencia kw': u.potenciaKw, modalidade: u.modalidade, 'cnpj raiz': u.titularCnpjRaiz }))), 'Usinas');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.ucs.map((u) => ({ instalacao: u.instalacao, apelido: u.apelido, usina: u.usinaId ?? '', 'rateio atual': u.pctAtual, saldo: u.saldoKwh, 'consumo compensavel': u.compensavelKwhMes, distribuidora: u.distribuidora, ativa: u.ativa ? 'sim' : 'nao', 'tem fatura': u.temFatura ? 'sim' : 'nao', subgrupo: u.subgrupo, tarifa: u.tarifaRsKwh, 'fixa zero': u.fixaZero ? 'sim' : '', 'cnpj raiz': u.titularCnpjRaiz }))), 'UCs');
+  XLSX.writeFile(wb, 'modelo_importacao_rateio_gd.xlsx');
+}
+
+// ---------------------------------------------------------------- utilidades
+let toastT;
+function toast(msg, ms = 3200) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+function carregarDemo() {
+  state.entrada = JSON.parse(gerarDemo(state.seed));
+  state.fonte = 'demo';
+}
+
+// ---------------------------------------------------------------- Aferi: dados da base no Supabase
+async function api(url, init) {
+  const r = await fetch(url, { credentials: 'same-origin', headers: { 'content-type': 'application/json' }, ...init });
+  if (r.status === 401) { location.href = '/admin/login?next=/admin/rateio-gd'; throw new Error('sessão expirada'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.erro || j.error || `HTTP ${r.status}`);
+  return j;
+}
+function competenciaAnterior() {
+  const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+/** Carrega a entrada montada no servidor; false = sem dados guardados (fica no que estava). */
+async function carregarAferi(comp, params) {
+  try {
+    const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}`);
+    // sem foto até esta competência: mantém a foto que já estava na tela (só atualiza a lista)
+    if (!j.entrada || !j.entrada.ucs.length) { state.banco = state.fonte === 'base' && state.banco ? { ...state.banco, disponiveis: j.disponiveis } : j; return false; }
+    state.banco = j;
+    state.entrada = { ...j.entrada, competencia: comp, params: params || state.entrada?.params || JSON.parse(paramsPadrao()) };
+    state.fonte = 'base';
+    return true;
+  } catch (e) {
+    if (state.fonte === 'base' && state.banco) toast(`Não deu para ler o banco: ${e.message}`, 6000);
+    else state.banco = { erro: e.message, disponiveis: [], avisos: [] };
+    return false;
+  }
+}
+async function carregarCiclos() {
+  try { state.ciclos = (await api('/api/admin/rateio-gd/ciclos')).ciclos; } catch (e) { state.ciclos = { erro: e.message }; }
+}
+function cardAferi() {
+  const b = state.banco || {};
+  const av = (b.avisos || []).slice(0, 30);
+  const ciclos = Array.isArray(state.ciclos) ? state.ciclos : [];
+  const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${c.metodo === 'otimizado' ? 'Otimizado' : 'Clássica'}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
+  return `<div class="card"><div class="card-h"><h2>Dados da base (banco da Aferi)</h2><span class="hint">o robô lê a base em modo somente leitura e guarda aqui</span></div><div class="card-b stack">
+    ${b.erro ? `<p class="note"><b>Não deu para ler o banco:</b> ${esc(b.erro)}</p>` : ''}
+    <p>${state.fonte === 'base'
+      ? `Usando a foto de <b>${compBR(b.competenciaDados)}</b> (${nf0.format(state.entrada.usinas.length)} usinas, ${nf0.format(state.entrada.ucs.length)} UCs)${b.atualizadoEm ? `, lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''}.`
+      : 'Ainda não há UCs da base guardadas para esta competência: a tela mostra dados <b>fictícios</b>. Clique em <b>Coletar agora</b> ou rode um rateio em "Buscar na base" no Rateio GD da Aferi.'}</p>
+    ${(b.disponiveis || []).length ? `<p class="note">Competências guardadas: ${b.disponiveis.map((c) => `<a href="#" data-comp="${c}">${compBR(c)}</a>`).join(' · ')}</p>` : ''}
+    ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s) dos dados</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
+    <p class="note">UCs novas vêm da base de faturas do mês, que o robô não traz: importe a planilha em "Dados do ciclo" para incluir UCs novas.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase">↻ Recarregar do banco</button><button class="btn" id="btnColetar2">⟳ Coletar agora na base</button><button class="btn primary" id="btnSalvar2">Salvar este rateio</button></div>
+    <h3 style="margin:8px 0 0">Rateios salvos</h3>
+    ${state.ciclos?.erro ? `<p class="note">${esc(state.ciclos.erro)}</p>` : ciclos.length
+      ? `<div class="grid-wrap"><table class="grid"><thead><tr><th>Competência</th><th>Salvo em</th><th>Método</th><th class="num">Usinas</th><th class="num">UCs</th><th class="num">Carga nova</th><th class="num">Eficiência</th><th>Fonte</th></tr></thead><tbody>${ciclos.map(linhaCiclo).join('')}</tbody></table></div>`
+      : '<p class="note">Nenhum rateio salvo ainda.</p>'}
+  </div></div>`;
+}
+function ligarCardAferi(el) {
+  $$('[data-comp]', el).forEach((a) => (a.onclick = async (e) => { e.preventDefault(); if (await carregarAferi(a.dataset.comp)) recalcular(`Foto ${compBR(a.dataset.comp)} da base`); }));
+  $('#btnRecarregarBase', el).onclick = async () => { if (await carregarAferi(state.entrada.competencia)) recalcular('Dados da base recarregados'); else { toast('Sem UCs da base guardadas para esta competência.'); render(); } };
+  $('#btnColetar2', el).onclick = coletarAgora;
+  $('#btnSalvar2', el).onclick = salvarRateio;
+}
+let coletando = false;
+async function coletarAgora() {
+  if (coletando) return;
+  coletando = true;
+  const comp = state.entrada.competencia;
+  $$('#btnColetar, #btnColetar2').forEach((b) => { b.disabled = true; b.textContent = '⟳ Coletando…'; });
+  toast(`Lendo a base (${compBR(comp)}), somente leitura. Pode levar até 1 minuto…`, 60000);
+  try {
+    const j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp }) });
+    const ind = j.indice || j.coleta || j;
+    const pend = (ind.pendentes || 0) + (ind.pendentesUcs || 0);
+    const ok = await carregarAferi(comp, state.entrada.params);
+    if (ok) recalcular(`Coleta feita${pend ? ` · ${pend} usina(s) pendentes: clique de novo para continuar` : ''}`);
+    else { toast(`Coleta rodou${(ind.erros || []).length ? ` com avisos: ${ind.erros[0]}` : ''}, mas ainda não há UCs guardadas para ${compBR(comp)}.`, 8000); render(); }
+  } catch (e) {
+    toast(`Coleta não concluída: ${e.message}`, 8000);
+  } finally {
+    coletando = false;
+    $$('#btnColetar, #btnColetar2').forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar agora na base'; });
+  }
+}
+async function salvarRateio() {
+  const r = state.res;
+  const erros = r.validacoes.filter((v) => v.severidade === 'erro').length;
+  if (state.fonte === 'demo' && !confirm('A tela está com dados fictícios. Salvar mesmo assim?')) return;
+  if (erros && !confirm(`A validação tem ${erros} erro(s). Salvar mesmo assim?`)) return;
+  try {
+    const fonte = state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : state.fonte === 'demo' ? 'Dados fictícios' : `Importado: ${state.fonte}`;
+    const j = await api('/api/admin/rateio-gd/ciclos', { method: 'POST', body: JSON.stringify({ competencia: r.competencia, fonte, resultado: r }) });
+    toast(`Rateio ${compBR(r.competencia)} salvo (nº ${j.id}).`);
+    await carregarCiclos();
+    if (location.hash.includes('/dados')) render();
+  } catch (e) {
+    toast(`Não salvou: ${e.message}`, 8000);
+  }
+}
+
+// ---------------------------------------------------------------- início
+await init();
+$('#ver').textContent = versao();
+carregarDemo();
+if (state.aferi) {
+  const ok = await carregarAferi(competenciaAnterior(), state.entrada.params);
+  if (!ok) state.entrada.competencia = competenciaAnterior();
+  carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
+  $('#btnColetar').onclick = coletarAgora;
+  $('#btnSalvar').onclick = salvarRateio;
+}
+$('#toggleSidebar').onclick = () => $('#app').classList.toggle('collapsed');
+// celular: menu fechado ao abrir e ao escolher uma tela
+const celular = matchMedia('(max-width: 760px)');
+if (celular.matches) $('#app').classList.add('collapsed');
+$('#menu').addEventListener('click', (e) => { if (celular.matches && e.target.closest('a[href^="#"]')) $('#app').classList.add('collapsed'); });
+$('#menuSearch').oninput = renderMenu;
+$('#compPrev').onclick = () => shiftComp(-1);
+$('#compNext').onclick = () => shiftComp(1);
+$('#competencia').onchange = (e) => { if (/^\d{2}\/\d{4}$/.test(e.target.value)) trocarCompetencia(compISO(e.target.value)); };
+window.addEventListener('hashchange', () => { render(); $('#content').focus({ preventScroll: true }); window.scrollTo(0, 0); });
+if (!location.hash) location.replace('#/rateio/visao');
+recalcular();

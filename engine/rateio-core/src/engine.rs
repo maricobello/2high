@@ -1,0 +1,823 @@
+//! Motor de rateio: regras de permanência, liberação por performance,
+//! preenchimento de carga com pool da concessão (best-fit), cálculo L/M/N
+//! e arredondamento com soma exata de 100,00%.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::model::*;
+use crate::projecao;
+use crate::validacao;
+
+const EPS: f64 = 1e-9;
+
+fn norm(s: &str) -> String {
+    s.trim().to_uppercase()
+}
+
+/// Mesma distribuidora? UC sem distribuidora informada é aceita.
+fn mesma_distribuidora(uc: &str, usina: &str) -> bool {
+    let a = norm(uc);
+    a.is_empty() || a == norm(usina)
+}
+
+#[derive(Debug, Clone)]
+struct Membro {
+    uc: Uc,
+    pct_atual: f64,
+    origem: Origem,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Origem {
+    Permanece,
+    Nova,
+    Reativada,
+    Realocada { de: String },
+}
+
+#[derive(Debug, Clone)]
+struct Zerada {
+    usina_id: String,
+    uc: Uc,
+    pct_atual: f64,
+    motivo: Motivo,
+    texto: String,
+}
+
+#[derive(Debug, Clone)]
+struct Candidato {
+    uc: Uc,
+    /// Listada na base com 0% (não veio da base de faturas).
+    reativada: bool,
+    /// Usina de origem, quando liberada por performance (não volta para ela).
+    origem: Option<String>,
+}
+
+pub struct Ctx<'a> {
+    pub p: &'a Params,
+    pub usinas: &'a [Usina],
+}
+
+impl<'a> Ctx<'a> {
+    pub fn injetada(&self, u: &Usina) -> f64 {
+        if u.injetada_media_kwh > EPS {
+            u.injetada_media_kwh
+        } else {
+            u.gerada_media_kwh
+        }
+    }
+    fn usina(&self, id: &str) -> Option<&'a Usina> {
+        self.usinas.iter().find(|u| u.id == id)
+    }
+    fn nome(&self, id: &str) -> String {
+        self.usina(id).map(|u| u.nome.clone()).unwrap_or_else(|| id.to_string())
+    }
+}
+
+/// Gerada ÷ contratada. Sem contrato cadastrado = indefinida (tratada como 1 para não acionar a regra de performance).
+fn performance(u: &Usina) -> f64 {
+    if u.contratada_kwh_mes > EPS {
+        u.gerada_media_kwh / u.contratada_kwh_mes
+    } else {
+        1.0
+    }
+}
+
+fn soma_h(m: &[Membro]) -> f64 {
+    m.iter().map(|x| x.uc.compensavel_kwh_mes).sum()
+}
+
+/// Colunas L (uso do próprio saldo) e M (demanda de crédito novo).
+/// L = SE(G>0; SE(carga excede oferta; G×30%; 0); 0)
+/// M = 0 se fixa/saldo>12H; senão SE(L>H; H×10%; H−L)
+pub fn colunas_lm(saldo: f64, h: f64, carga_excede_oferta: bool, p: &Params) -> (f64, f64) {
+    let g = saldo.max(0.0);
+    if h <= EPS || g > p.saldo_meses_max * h {
+        return (0.0, 0.0);
+    }
+    let l = if g > EPS && carga_excede_oferta { g * p.uso_saldo_mensal } else { 0.0 };
+    let m = if l > h { h * p.piso_demanda } else { h - l };
+    (l, m)
+}
+
+/// Otimizado: L = uso mensal do próprio saldo (30% do saldo, sem a condição de carga),
+/// limitado para que M nunca fique abaixo do piso (H × 10%).
+pub fn colunas_lm_otimizado(saldo: f64, h: f64, p: &Params) -> (f64, f64) {
+    let g = saldo.max(0.0);
+    if h <= EPS || g > p.saldo_meses_max * h {
+        return (0.0, 0.0);
+    }
+    let l = (g * p.uso_saldo_mensal).min(h * (1.0 - p.piso_demanda));
+    (l, h - l)
+}
+
+/// Distribui `oferta` kWh: se Σdemanda ≥ oferta, proporcional à demanda;
+/// senão cobre a demanda e reparte o excedente pela capacidade restante (H − M),
+/// sem passar de H; o que ainda sobrar (ΣH < oferta) vai proporcional a H.
+pub fn water_filling(demanda: &[f64], h: &[f64], oferta: f64) -> Vec<f64> {
+    let sd: f64 = demanda.iter().sum();
+    if sd + EPS >= oferta || oferta <= EPS {
+        return demanda.to_vec();
+    }
+    let mut w = demanda.to_vec();
+    let mut excedente = oferta - sd;
+    // iterativo: reparte pela folga, satura em H
+    for _ in 0..50 {
+        let folgas: Vec<f64> = w.iter().zip(h).map(|(wi, hi)| (hi - wi).max(0.0)).collect();
+        let sf: f64 = folgas.iter().sum();
+        if sf <= EPS || excedente <= EPS {
+            break;
+        }
+        let k = (excedente / sf).min(1.0);
+        for (wi, f) in w.iter_mut().zip(&folgas) {
+            *wi += f * k;
+        }
+        excedente -= sf * k;
+    }
+    if excedente > EPS {
+        let sh: f64 = h.iter().sum();
+        if sh > EPS {
+            for (wi, hi) in w.iter_mut().zip(h) {
+                *wi += excedente * hi / sh;
+            }
+        }
+    }
+    w
+}
+
+/// Converte pesos em percentuais com 2 casas, soma exata 100,00 e mínimo `pct_min`
+/// (método do maior resto, em centésimos de ponto percentual).
+pub fn arredondar_100(pesos: &[f64], pct_min: f64) -> Vec<f64> {
+    let n = pesos.len();
+    if n == 0 {
+        return vec![];
+    }
+    let total: f64 = pesos.iter().sum();
+    let unidades_total: i64 = 10_000; // 100,00% em centésimos
+    let minimo: i64 = (pct_min * 100.0).round().max(1.0) as i64;
+    if (n as i64) * minimo > unidades_total {
+        // mais UCs que centésimos disponíveis: distribuição uniforme possível
+        let base = unidades_total / n as i64;
+        let mut v = vec![base; n];
+        let resto = unidades_total - base * n as i64;
+        for x in v.iter_mut().take(resto as usize) {
+            *x += 1;
+        }
+        return v.into_iter().map(|u| u as f64 / 100.0).collect();
+    }
+    let exatos: Vec<f64> = if total > EPS {
+        pesos.iter().map(|w| w / total * unidades_total as f64).collect()
+    } else {
+        vec![unidades_total as f64 / n as f64; n]
+    };
+    let mut unidades: Vec<i64> = exatos.iter().map(|x| x.floor() as i64).collect();
+    let mut faltam = unidades_total - unidades.iter().sum::<i64>();
+    let mut ordem: Vec<usize> = (0..n).collect();
+    ordem.sort_by(|&a, &b| {
+        let ra = exatos[a] - exatos[a].floor();
+        let rb = exatos[b] - exatos[b].floor();
+        rb.partial_cmp(&ra).unwrap().then(a.cmp(&b))
+    });
+    let mut i = 0;
+    while faltam > 0 {
+        unidades[ordem[i % n]] += 1;
+        faltam -= 1;
+        i += 1;
+    }
+    // piso: ninguém que permanece com 0,00%
+    loop {
+        let Some(k) = (0..n).find(|&k| unidades[k] < minimo) else { break };
+        let need = minimo - unidades[k];
+        unidades[k] = minimo;
+        // retira dos maiores
+        let mut tirar = need;
+        while tirar > 0 {
+            let j = (0..n).filter(|&j| unidades[j] > minimo).max_by_key(|&j| unidades[j]).unwrap();
+            unidades[j] -= 1;
+            tirar -= 1;
+        }
+    }
+    unidades.into_iter().map(|u| u as f64 / 100.0).collect()
+}
+
+/// Número no formato pt-BR com separador de milhar (para textos de motivo/alerta).
+pub fn br(v: f64, casas: usize) -> String {
+    let s = format!("{:.*}", casas, v.abs());
+    let (int, dec) = s.split_once('.').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((s.clone(), None));
+    let mut out = String::new();
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    let sinal = if v < 0.0 && v.abs() >= 0.5 * 10f64.powi(-(casas as i32)) { "-" } else { "" };
+    match dec {
+        Some(d) => format!("{sinal}{out},{d}"),
+        None => format!("{sinal}{out}"),
+    }
+}
+
+pub fn calcular(e: &Entrada) -> Resultado {
+    let p = &e.params;
+    let ctx = Ctx { p, usinas: &e.usinas };
+
+    // ---------- 0. normalização
+    let mut ucs: Vec<Uc> = e.ucs.clone();
+    for u in ucs.iter_mut() {
+        if u.saldo_kwh < 0.0 {
+            u.saldo_kwh = 0.0;
+        }
+        if u.compensavel_kwh_mes < 0.0 {
+            u.compensavel_kwh_mes = 0.0;
+        }
+    }
+
+    // ---------- 1. critérios de zerar, linha a linha (antes da duplicidade)
+    let mut membros: BTreeMap<String, Vec<Membro>> =
+        e.usinas.iter().map(|u| (u.id.clone(), vec![])).collect();
+    let mut zeradas: Vec<Zerada> = vec![];
+    let mut pool: BTreeMap<String, Vec<Candidato>> = BTreeMap::new(); // por distribuidora
+    let mut ja_alocadas: BTreeSet<String> = BTreeSet::new();
+    let mut orfas: Vec<String> = vec![];
+
+    let mut criterio: Vec<Option<(Motivo, String)>> = vec![None; ucs.len()];
+    let mut candidata: Vec<bool> = vec![false; ucs.len()]; // linha com rateio > 0 numa usina cadastrada
+    for (i, uc) in ucs.iter().enumerate() {
+        let Some(uid) = uc.usina_id.as_deref() else { continue };
+        let Some(usina) = ctx.usina(uid) else {
+            if uc.pct_atual > EPS {
+                orfas.push(format!("{} (usina {})", uc.instalacao, uid));
+            }
+            continue;
+        };
+        if uc.pct_atual <= EPS {
+            // listada na base com 0%: entra no pool só se for elegível e sem saldo
+            if uc.saldo_kwh <= EPS
+                && uc.ativa
+                && uc.tem_fatura
+                && uc.compensavel_kwh_mes > EPS
+                && !uc.fixa_zero
+                && mesma_distribuidora(&uc.distribuidora, &usina.distribuidora)
+            {
+                pool.entry(norm(&usina.distribuidora))
+                    .or_default()
+                    .push(Candidato { uc: uc.clone(), origem: None, reativada: true });
+            }
+            continue;
+        }
+        candidata[i] = true;
+        let h = uc.compensavel_kwh_mes;
+        criterio[i] = if uc.fixa_zero {
+            Some((Motivo::FixaZero, "Travada em zero (regra do mês)".into()))
+        } else if !mesma_distribuidora(&uc.distribuidora, &usina.distribuidora) {
+            Some((
+                Motivo::OutraDistribuidora,
+                format!("Instalação de outra distribuidora ({}): corrigir na base", uc.distribuidora),
+            ))
+        } else if !uc.ativa {
+            Some((Motivo::Desativada, "UC desativada".into()))
+        } else if !uc.tem_fatura {
+            Some((Motivo::SemFatura, "Sem fatura no período".into()))
+        } else if h <= EPS {
+            Some((Motivo::SemConsumoCompensavel, "Sem consumo compensável".into()))
+        } else if uc.saldo_kwh > p.saldo_meses_max * h {
+            Some((
+                Motivo::SaldoAcimaLimite,
+                format!(
+                    "Saldo de {} meses de consumo (> {}): consome o próprio saldo",
+                    br(uc.saldo_kwh / h, 1),
+                    br(p.saldo_meses_max, 0)
+                ),
+            ))
+        } else {
+            None
+        };
+    }
+
+    // ---------- 2. duplicidade: entre as linhas que sobrevivem, fica a de maior rateio
+    let mut por_inst: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for i in (0..ucs.len()).filter(|&i| candidata[i]) {
+        por_inst.entry(ucs[i].instalacao.clone()).or_default().push(i);
+    }
+    let multi: BTreeSet<String> = por_inst.iter().filter(|(_, v)| v.len() > 1).map(|(k, _)| k.clone()).collect();
+    let mut perdedora: BTreeMap<usize, String> = BTreeMap::new(); // idx -> usina que fica
+    for idxs in por_inst.values().filter(|v| v.len() > 1) {
+        let vivas: Vec<usize> = idxs.iter().copied().filter(|&i| criterio[i].is_none()).collect();
+        let Some(fica) = vivas.iter().copied().max_by(|&a, &b| {
+            ucs[a].pct_atual.partial_cmp(&ucs[b].pct_atual).unwrap().then(ucs[b].usina_id.cmp(&ucs[a].usina_id))
+        }) else {
+            continue;
+        };
+        let fica_id = ucs[fica].usina_id.clone().unwrap();
+        for &i in vivas.iter().filter(|&&i| i != fica) {
+            perdedora.insert(i, fica_id.clone());
+        }
+    }
+
+    for i in (0..ucs.len()).filter(|&i| candidata[i]) {
+        let uc = &ucs[i];
+        let uid = uc.usina_id.clone().unwrap();
+        let z = match (&criterio[i], perdedora.get(&i)) {
+            (Some((m, t)), _) => Some((*m, t.clone())),
+            (None, Some(fica)) => Some((Motivo::Duplicidade, format!("Atendida pela usina {}", ctx.nome(fica)))),
+            (None, None) => None,
+        };
+        match z {
+            Some((motivo, texto)) => zeradas.push(Zerada { usina_id: uid, uc: uc.clone(), pct_atual: uc.pct_atual, motivo, texto }),
+            None => {
+                ja_alocadas.insert(uc.instalacao.clone());
+                membros.get_mut(&uid).unwrap().push(Membro {
+                    uc: uc.clone(),
+                    pct_atual: uc.pct_atual,
+                    origem: Origem::Permanece,
+                });
+            }
+        }
+    }
+
+    // ---------- 3. liberação por performance (< 80%: carga limitada à carga mínima)
+    for usina in e.usinas.iter() {
+        if performance(usina) + EPS >= p.performance_minima || usina.contratada_kwh_mes <= EPS {
+            continue;
+        }
+        let c = usina.contratada_kwh_mes;
+        let teto = p.carga_minima;
+        let lista = membros.get_mut(&usina.id).unwrap();
+        if soma_h(lista) / c <= teto + EPS {
+            continue;
+        }
+        // candidatas: sem saldo, maiores primeiro, desde que a carga continue >= teto
+        let mut ordem: Vec<usize> = (0..lista.len())
+            .filter(|&k| lista[k].uc.saldo_kwh <= EPS && !multi.contains(&lista[k].uc.instalacao))
+            .collect();
+        ordem.sort_by(|&a, &b| {
+            lista[b].uc.compensavel_kwh_mes.partial_cmp(&lista[a].uc.compensavel_kwh_mes).unwrap()
+        });
+        let mut total = soma_h(lista);
+        let mut sair: BTreeSet<usize> = BTreeSet::new();
+        for k in ordem {
+            let h = lista[k].uc.compensavel_kwh_mes;
+            if (total - h) / c + EPS >= teto {
+                total -= h;
+                sair.insert(k);
+            }
+            if total / c <= teto + 0.005 {
+                break;
+            }
+        }
+        let mut fica = vec![];
+        for (k, m) in lista.drain(..).enumerate() {
+            if sair.contains(&k) {
+                ja_alocadas.remove(&m.uc.instalacao);
+                pool.entry(norm(&usina.distribuidora))
+                    .or_default()
+                    .push(Candidato { uc: m.uc.clone(), origem: Some(usina.id.clone()), reativada: false });
+                zeradas.push(Zerada {
+                    usina_id: usina.id.clone(),
+                    pct_atual: m.pct_atual,
+                    motivo: Motivo::LiberadaPerformance,
+                    texto: format!(
+                        "Liberada: performance {:.0}% < {:.0}%",
+                        performance(usina) * 100.0,
+                        p.performance_minima * 100.0
+                    ),
+                    uc: m.uc,
+                });
+            } else {
+                fica.push(m);
+            }
+        }
+        *lista = fica;
+    }
+
+    // ---------- 4. pool: UCs novas da base de faturas (só sem saldo)
+    let mut novas_rejeitadas: Vec<(Uc, String)> = vec![];
+    for uc in ucs.iter().filter(|u| u.usina_id.is_none()) {
+        if ja_alocadas.contains(&uc.instalacao) {
+            continue;
+        }
+        let motivo = if uc.saldo_kwh > EPS {
+            Some("UC nova com saldo: não entra (regra: novas só sem saldo)")
+        } else if !uc.ativa {
+            Some("UC desativada")
+        } else if !uc.tem_fatura {
+            Some("Sem fatura no período")
+        } else if uc.compensavel_kwh_mes <= EPS {
+            Some("Sem consumo compensável")
+        } else {
+            None
+        };
+        match motivo {
+            Some(m) => novas_rejeitadas.push((uc.clone(), m.to_string())),
+            None => pool
+                .entry(norm(&uc.distribuidora))
+                .or_default()
+                .push(Candidato { uc: uc.clone(), origem: None, reativada: false }),
+        }
+    }
+    // dedup do pool por instalação (mantém a primeira ocorrência: liberadas vêm antes)
+    for lista in pool.values_mut() {
+        let mut vistos = BTreeSet::new();
+        lista.retain(|c| !ja_alocadas.contains(&c.uc.instalacao) && vistos.insert(c.uc.instalacao.clone()));
+    }
+
+    // ---------- 5. preenchimento de carga (best-fit decrescente, liberadas primeiro)
+    let mut destino_liberada: BTreeMap<(String, String), String> = BTreeMap::new(); // (origem, inst) -> destino
+    loop {
+        // usina mais longe da carga mínima primeiro
+        let mut abaixo: Vec<(&Usina, f64)> = e
+            .usinas
+            .iter()
+            .filter(|u| u.contratada_kwh_mes > EPS)
+            .map(|u| (u, soma_h(&membros[&u.id]) / u.contratada_kwh_mes))
+            .filter(|(_, carga)| *carga + EPS < p.carga_minima)
+            .collect();
+        abaixo.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        let mut progresso = false;
+        for (usina, _) in abaixo {
+            let key = norm(&usina.distribuidora);
+            let Some(cands) = pool.get_mut(&key) else { continue };
+            let elegiveis: Vec<usize> = (0..cands.len())
+                .filter(|&k| cands[k].origem.as_deref() != Some(usina.id.as_str()))
+                .collect();
+            if elegiveis.is_empty() {
+                continue;
+            }
+            let c = usina.contratada_kwh_mes;
+            let baixa_perf = performance(usina) + EPS < p.performance_minima;
+            let alvo = if baixa_perf { p.carga_minima } else { (p.carga_minima + p.carga_alvo_max) / 2.0 };
+            let teto = if baixa_perf { p.carga_minima + 0.02 } else { p.carga_alvo_max };
+            let atual = soma_h(&membros[&usina.id]);
+            let falta_alvo = alvo * c - atual;
+            let folga_teto = teto * c - atual;
+            // prioridade: liberadas (transferência interna) antes de novas; maior que caiba no alvo
+            let escolher = |limite: f64| -> Option<usize> {
+                let mut melhor: Option<usize> = None;
+                for &k in &elegiveis {
+                    let h = cands[k].uc.compensavel_kwh_mes;
+                    if h > limite + EPS {
+                        continue;
+                    }
+                    melhor = match melhor {
+                        None => Some(k),
+                        Some(b) => {
+                            let pk = cands[k].origem.is_some();
+                            let pb = cands[b].origem.is_some();
+                            if (pk && !pb) || (pk == pb && h > cands[b].uc.compensavel_kwh_mes) {
+                                Some(k)
+                            } else {
+                                Some(b)
+                            }
+                        }
+                    };
+                }
+                melhor
+            };
+            // nunca passa do teto: se nada cabe, a usina fica abaixo do mínimo e o alerta aponta o déficit
+            let pick = escolher(falta_alvo).or_else(|| escolher(folga_teto));
+            if let Some(k) = pick {
+                let cand = cands.remove(k);
+                let origem = match &cand.origem {
+                    Some(de) => {
+                        destino_liberada.insert((de.clone(), cand.uc.instalacao.clone()), usina.id.clone());
+                        Origem::Realocada { de: de.clone() }
+                    }
+                    None if cand.reativada => Origem::Reativada,
+                    None => Origem::Nova,
+                };
+                ja_alocadas.insert(cand.uc.instalacao.clone());
+                membros.get_mut(&usina.id).unwrap().push(Membro { uc: cand.uc, pct_atual: 0.0, origem });
+                progresso = true;
+            }
+        }
+        if !progresso {
+            break;
+        }
+    }
+
+    // ---------- 6. rateio N = M / ΣM, por usina
+    let mut linhas: Vec<Linha> = vec![];
+    for usina in e.usinas.iter() {
+        let inj = ctx.injetada(usina);
+        let lista = &membros[&usina.id];
+        let excede = soma_h(lista) > inj + EPS;
+        let hs: Vec<f64> = lista.iter().map(|m| m.uc.compensavel_kwh_mes).collect();
+        let (lm, pesos) = match p.metodo {
+            Metodo::Classico => {
+                let lm: Vec<(f64, f64)> =
+                    lista.iter().map(|m| colunas_lm(m.uc.saldo_kwh, m.uc.compensavel_kwh_mes, excede, p)).collect();
+                let pesos = lm.iter().map(|x| x.1).collect::<Vec<_>>();
+                (lm, pesos)
+            }
+            Metodo::Otimizado => {
+                let lm: Vec<(f64, f64)> = lista
+                    .iter()
+                    .map(|m| colunas_lm_otimizado(m.uc.saldo_kwh, m.uc.compensavel_kwh_mes, p))
+                    .collect();
+                let dem: Vec<f64> = lm.iter().map(|x| x.1).collect();
+                let pesos = water_filling(&dem, &hs, inj);
+                // exibição: M = crédito-alvo efetivo; L = parte do consumo que fica com o próprio saldo
+                let lm = pesos.iter().zip(&hs).map(|(w, h)| ((h - w).max(0.0), *w)).collect::<Vec<_>>();
+                (lm, pesos)
+            }
+        };
+        let pcts = arredondar_100(&pesos, p.pct_minimo);
+        for ((m, (l, mm)), pct) in lista.iter().zip(lm).zip(pcts) {
+            let (acao, motivo, texto) = match &m.origem {
+                Origem::Permanece => (Acao::Manter, Motivo::Permanece, "Permanece na usina".to_string()),
+                Origem::Nova => (Acao::Incluir, Motivo::NovaSemSaldo, "UC nova sem saldo (base de faturas)".to_string()),
+                Origem::Reativada => {
+                    (Acao::Incluir, Motivo::Reativada, "Listada na base com 0%: reincluída, sem saldo".to_string())
+                }
+                Origem::Realocada { de } => {
+                    (Acao::Incluir, Motivo::Realocada, format!("Transferida da usina {}", ctx.nome(de)))
+                }
+            };
+            linhas.push(linha(&usina.id, &m.uc, m.pct_atual, pct, l, mm, acao, motivo, texto, inj));
+        }
+    }
+    for z in zeradas.iter() {
+        let mut texto = z.texto.clone();
+        if z.motivo == Motivo::LiberadaPerformance {
+            match destino_liberada.get(&(z.usina_id.clone(), z.uc.instalacao.clone())) {
+                Some(dest) => texto.push_str(&format!(": transferida para {}", ctx.nome(dest))),
+                None => texto.push_str(": disponível para outros projetos"),
+            }
+        }
+        let inj = ctx.usina(&z.usina_id).map(|u| ctx.injetada(u)).unwrap_or(0.0);
+        linhas.push(linha(&z.usina_id, &z.uc, z.pct_atual, 0.0, 0.0, 0.0, Acao::Zerar, z.motivo, texto, inj));
+    }
+    // ordem estável: usina, ação (Zerar por último), maior rateio
+    let ordem_usina: BTreeMap<&str, usize> = e.usinas.iter().enumerate().map(|(i, u)| (u.id.as_str(), i)).collect();
+    linhas.sort_by(|a, b| {
+        ordem_usina[a.usina_id.as_str()]
+            .cmp(&ordem_usina[b.usina_id.as_str()])
+            .then((a.acao == Acao::Zerar).cmp(&(b.acao == Acao::Zerar)))
+            .then(b.pct_novo.partial_cmp(&a.pct_novo).unwrap())
+            .then(b.pct_atual.partial_cmp(&a.pct_atual).unwrap())
+            .then(a.instalacao.cmp(&b.instalacao))
+    });
+
+    // novas que sobraram no pool
+    let mut novas_nao_alocadas: Vec<Linha> = vec![];
+    for cands in pool.values() {
+        for c in cands.iter().filter(|c| c.origem.is_none() && !c.reativada) {
+            novas_nao_alocadas.push(linha(
+                "",
+                &c.uc,
+                0.0,
+                0.0,
+                0.0,
+                c.uc.compensavel_kwh_mes,
+                Acao::Zerar,
+                Motivo::NovaSemSaldo,
+                "Disponível: nenhuma usina da concessão precisa de carga".into(),
+                0.0,
+            ));
+        }
+    }
+    for (uc, m) in novas_rejeitadas {
+        novas_nao_alocadas.push(linha("", &uc, 0.0, 0.0, 0.0, 0.0, Acao::Zerar, Motivo::NovaSemSaldo, m, 0.0));
+    }
+
+    // ---------- 7. resumos
+    let usinas_res = resumir_usinas(&ctx, &linhas);
+    let projecoes = projecao::projetar(&ctx, &e.competencia, &linhas);
+    let concessoes = resumir_concessoes(&ctx, &usinas_res, &linhas, &pool);
+    let kpis = kpis(&ctx, &usinas_res, &linhas, &projecoes);
+    let mut res = Resultado {
+        competencia: e.competencia.clone(),
+        params: p.clone(),
+        kpis,
+        usinas: usinas_res,
+        linhas,
+        novas_nao_alocadas,
+        concessoes,
+        projecoes,
+        validacoes: vec![],
+        orfas,
+    };
+    res.validacoes = validacao::validar(e, &res);
+    res
+}
+
+#[allow(clippy::too_many_arguments)]
+fn linha(
+    usina_id: &str,
+    uc: &Uc,
+    pct_atual: f64,
+    pct_novo: f64,
+    l: f64,
+    m: f64,
+    acao: Acao,
+    motivo: Motivo,
+    texto: String,
+    injetada: f64,
+) -> Linha {
+    let h = uc.compensavel_kwh_mes;
+    Linha {
+        usina_id: usina_id.to_string(),
+        instalacao: uc.instalacao.clone(),
+        apelido: uc.apelido.clone(),
+        distribuidora: uc.distribuidora.clone(),
+        saldo_kwh: uc.saldo_kwh.max(0.0),
+        compensavel_kwh_mes: h,
+        meses_saldo: if h > EPS { uc.saldo_kwh.max(0.0) / h } else { 0.0 },
+        uso_saldo_kwh: l,
+        demanda_kwh: m,
+        pct_atual,
+        pct_novo,
+        acao,
+        motivo,
+        motivo_texto: texto,
+        credito_novo_kwh: pct_novo / 100.0 * injetada,
+        tarifa_rs_kwh: uc.tarifa_rs_kwh,
+    }
+}
+
+fn resumir_usinas(ctx: &Ctx, linhas: &[Linha]) -> Vec<UsinaResultado> {
+    let p = ctx.p;
+    ctx.usinas
+        .iter()
+        .map(|u| {
+            let ls: Vec<&Linha> = linhas.iter().filter(|l| l.usina_id == u.id).collect();
+            let tem_contrato = u.contratada_kwh_mes > EPS;
+            let c = if tem_contrato { u.contratada_kwh_mes } else { f64::INFINITY };
+            let atual: Vec<&&Linha> = ls.iter().filter(|l| l.pct_atual > EPS).collect();
+            let novo: Vec<&&Linha> = ls.iter().filter(|l| l.pct_novo > EPS).collect();
+            let comp_atual: f64 = atual.iter().map(|l| l.compensavel_kwh_mes).sum();
+            let comp_novo: f64 = novo.iter().map(|l| l.compensavel_kwh_mes).sum();
+            let perf = performance(u);
+            let mut r = UsinaResultado {
+                id: u.id.clone(),
+                nome: u.nome.clone(),
+                distribuidora: u.distribuidora.clone(),
+                contratada_kwh_mes: u.contratada_kwh_mes,
+                gerada_media_kwh: u.gerada_media_kwh,
+                injetada_media_kwh: ctx.injetada(u),
+                injetada_proxy: u.injetada_media_kwh <= EPS,
+                periodo_media: u.periodo_media.clone(),
+                performance: perf,
+                abaixo_performance: perf + EPS < p.performance_minima,
+                carga_atual: comp_atual / c,
+                carga_nova: comp_novo / c,
+                compensavel_atual_kwh: comp_atual,
+                compensavel_novo_kwh: comp_novo,
+                saldo_atual_kwh: atual.iter().map(|l| l.saldo_kwh).sum(),
+                saldo_novo_kwh: novo.iter().map(|l| l.saldo_kwh).sum(),
+                ucs_atual: atual.len(),
+                ucs_novo: novo.len(),
+                incluidas: ls.iter().filter(|l| l.acao == Acao::Incluir).count(),
+                mantidas: ls.iter().filter(|l| l.acao == Acao::Manter).count(),
+                zeradas: ls.iter().filter(|l| l.acao == Acao::Zerar).count(),
+                realocadas_entrada: ls.iter().filter(|l| l.motivo == Motivo::Realocada).count(),
+                liberadas: ls.iter().filter(|l| l.motivo == Motivo::LiberadaPerformance).count(),
+                soma_pct_atual: atual.iter().map(|l| l.pct_atual).sum(),
+                soma_pct_novo: novo.iter().map(|l| l.pct_novo).sum(),
+                alertas: vec![],
+            };
+            if !tem_contrato {
+                r.alertas.push("Sem energia contratada cadastrada: carga e performance indefinidas".into());
+            }
+            if r.injetada_proxy {
+                r.alertas.push("Sem fatura da usina: injetada = 100% da gerada (proxy)".into());
+            }
+            if r.abaixo_performance {
+                r.alertas.push(format!(
+                    "Performance {:.0}% < {:.0}%: carga limitada a {:.0}% do contrato",
+                    perf * 100.0,
+                    p.performance_minima * 100.0,
+                    p.carga_minima * 100.0
+                ));
+            }
+            if r.carga_nova + EPS < p.carga_minima && u.contratada_kwh_mes > EPS {
+                r.alertas.push(format!(
+                    "Carga {}% abaixo do mínimo de {}%: faltam {} kWh/mês de UCs sem saldo na concessão",
+                    br(r.carga_nova * 100.0, 1),
+                    br(p.carga_minima * 100.0, 0),
+                    br((p.carga_minima - r.carga_nova) * u.contratada_kwh_mes, 0)
+                ));
+            }
+            if (r.soma_pct_atual - 100.0).abs() > 0.005 && r.ucs_atual > 0 {
+                r.alertas.push(format!("Rateio atual na base soma {}%", br(r.soma_pct_atual, 2)));
+            }
+            r
+        })
+        .collect()
+}
+
+fn resumir_concessoes(
+    ctx: &Ctx,
+    usinas: &[UsinaResultado],
+    linhas: &[Linha],
+    pool: &BTreeMap<String, Vec<Candidato>>,
+) -> Vec<Concessao> {
+    let mut chaves: Vec<String> = vec![];
+    for u in usinas {
+        if !chaves.contains(&u.distribuidora) {
+            chaves.push(u.distribuidora.clone());
+        }
+    }
+    chaves
+        .into_iter()
+        .map(|d| {
+            let us: Vec<&UsinaResultado> = usinas.iter().filter(|u| u.distribuidora == d).collect();
+            let ids: BTreeSet<&str> = us.iter().map(|u| u.id.as_str()).collect();
+            let ls: Vec<&Linha> = linhas.iter().filter(|l| ids.contains(l.usina_id.as_str())).collect();
+            // saldo por instalação, contado uma vez na concessão
+            let uniq = |f: &dyn Fn(&Linha) -> bool| -> f64 {
+                let mut m: BTreeMap<&str, f64> = BTreeMap::new();
+                for l in ls.iter().filter(|l| f(l)) {
+                    m.insert(l.instalacao.as_str(), l.saldo_kwh);
+                }
+                m.values().sum()
+            };
+            let atual_set: BTreeSet<&str> =
+                ls.iter().filter(|l| l.pct_atual > EPS).map(|l| l.instalacao.as_str()).collect();
+            let novo_set: BTreeSet<&str> =
+                ls.iter().filter(|l| l.pct_novo > EPS).map(|l| l.instalacao.as_str()).collect();
+            let saldo_atual = uniq(&|l| l.pct_atual > EPS);
+            let saidas = uniq(&|l| l.pct_atual > EPS && !novo_set.contains(l.instalacao.as_str()));
+            let entradas = uniq(&|l| l.pct_novo > EPS && !atual_set.contains(l.instalacao.as_str()));
+            let restante = pool.get(&norm(&d)).map(|v| v.as_slice()).unwrap_or(&[]);
+            let contratada: f64 = us.iter().map(|u| u.contratada_kwh_mes).sum();
+            let comp_atual: f64 = comp_unico(ls.iter().copied().filter(|l| l.pct_atual > EPS));
+            let comp_novo: f64 = us.iter().map(|u| u.compensavel_novo_kwh).sum();
+            let novas_alocadas = ls.iter().filter(|l| l.motivo == Motivo::NovaSemSaldo).count();
+            Concessao {
+                distribuidora: d.clone(),
+                usinas: us.len(),
+                contratada_kwh_mes: contratada,
+                injetada_kwh_mes: us.iter().map(|u| u.injetada_media_kwh).sum(),
+                compensavel_atual_kwh: comp_atual,
+                compensavel_novo_kwh: comp_novo,
+                carga_atual: if contratada > EPS { comp_atual / contratada } else { 0.0 },
+                carga_nova: if contratada > EPS { comp_novo / contratada } else { 0.0 },
+                saldo_atual_kwh: saldo_atual,
+                saidas_saldo_kwh: saidas,
+                entradas_saldo_kwh: entradas,
+                saldo_abertura_novo_kwh: saldo_atual - saidas + entradas,
+                novas_disponiveis: restante.iter().filter(|c| c.origem.is_none()).count() + novas_alocadas,
+                novas_alocadas,
+                liberadas_sem_destino: restante.iter().filter(|c| c.origem.is_some()).count(),
+            }
+        })
+        .filter(|c| !ctx.usinas.is_empty() || c.usinas > 0)
+        .collect()
+}
+
+/// Σ compensável contando cada instalação uma vez.
+fn comp_unico<'a>(it: impl Iterator<Item = &'a Linha>) -> f64 {
+    let mut m: BTreeMap<&str, f64> = BTreeMap::new();
+    for l in it {
+        m.insert(l.instalacao.as_str(), l.compensavel_kwh_mes);
+    }
+    m.values().sum()
+}
+
+fn kpis(ctx: &Ctx, usinas: &[UsinaResultado], linhas: &[Linha], proj: &[Projecao]) -> Kpis {
+    let p = ctx.p;
+    let total = proj.iter().find(|x| x.escopo == "TOTAL");
+    let soma = |f: &dyn Fn(&PontoProjecao) -> f64| total.map(|t| t.pontos.iter().map(f).sum()).unwrap_or(0.0);
+    let inj: f64 = usinas.iter().map(|u| u.injetada_media_kwh).sum();
+    let gerado = inj * p.horizonte_meses as f64;
+    let sobra_atual = soma(&|x| x.sobra_atual_kwh);
+    let sobra_novo = soma(&|x| x.sobra_novo_kwh);
+    let contratada: f64 = usinas.iter().map(|u| u.contratada_kwh_mes).sum();
+    let comp_atual: f64 = usinas.iter().map(|u| u.compensavel_atual_kwh).sum();
+    let comp_novo: f64 = usinas.iter().map(|u| u.compensavel_novo_kwh).sum();
+    let uni = projecao::universo(ctx, linhas);
+    let ucs_atual: BTreeSet<&str> = linhas.iter().filter(|l| l.pct_atual > EPS).map(|l| l.instalacao.as_str()).collect();
+    let ucs_novo: BTreeSet<&str> = linhas.iter().filter(|l| l.pct_novo > EPS).map(|l| l.instalacao.as_str()).collect();
+    Kpis {
+        usinas: usinas.len(),
+        ucs_atual: ucs_atual.len(),
+        ucs_novo: ucs_novo.len(),
+        incluidas: linhas.iter().filter(|l| l.acao == Acao::Incluir).count(),
+        zeradas: linhas.iter().filter(|l| l.acao == Acao::Zerar).count(),
+        realocadas: linhas.iter().filter(|l| l.motivo == Motivo::Realocada).count(),
+        contratada_kwh_mes: contratada,
+        injetada_kwh_mes: inj,
+        carga_atual: if contratada > EPS { comp_atual / contratada } else { 0.0 },
+        carga_nova: if contratada > EPS { comp_novo / contratada } else { 0.0 },
+        saldo_atual_kwh: total.map(|t| t.abertura_atual_kwh).unwrap_or(0.0),
+        saldo_fim_atual_kwh: total.and_then(|t| t.pontos.last()).map(|x| x.saldo_atual_kwh).unwrap_or(0.0),
+        saldo_fim_novo_kwh: total.and_then(|t| t.pontos.last()).map(|x| x.saldo_novo_kwh).unwrap_or(0.0),
+        sobra_atual_kwh: sobra_atual,
+        sobra_novo_kwh: sobra_novo,
+        descoberto_atual_kwh: soma(&|x| x.descoberto_atual_kwh),
+        descoberto_novo_kwh: soma(&|x| x.descoberto_novo_kwh),
+        eficiencia_atual: if gerado > EPS { 1.0 - sobra_atual / gerado } else { 0.0 },
+        eficiencia_nova: if gerado > EPS { 1.0 - sobra_novo / gerado } else { 0.0 },
+        saldo_convertido_rs: uni.saldo_convertido_rs,
+        saldo_fim_universo_atual_kwh: uni.saldo_fim_atual,
+        saldo_fim_universo_novo_kwh: uni.saldo_fim_novo,
+        saldo_saida_kwh: total.map(|t| t.abertura_atual_kwh - t.abertura_novo_kwh).unwrap_or(0.0).max(0.0),
+        usinas_abaixo_carga: usinas
+            .iter()
+            .filter(|u| u.contratada_kwh_mes > EPS && u.carga_nova + EPS < p.carga_minima)
+            .count(),
+        usinas_abaixo_performance: usinas.iter().filter(|u| u.abaixo_performance).count(),
+    }
+}

@@ -47,3 +47,6 @@ next-env.d.ts
 # testes e2e (Playwright)
 /test-results/
 /playwright-report/
+
+# motor do rateio (Rust)
+/engine/rateio-core/target

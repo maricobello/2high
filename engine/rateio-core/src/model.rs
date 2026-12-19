@@ -1,0 +1,354 @@
+//! Modelo de dados do módulo Rateio GD.
+//!
+//! Os nomes seguem o contrato de dados da integração base × Rateio
+//! (lista "Unidade Rateio GD", bloco Energia da usina e base de faturas).
+//! Toda energia em kWh; percentuais de rateio em pontos percentuais (0–100).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entrada {
+    /// Competência do ciclo, AAAA-MM.
+    pub competencia: String,
+    pub usinas: Vec<Usina>,
+    /// Uma linha por (UC, usina). UC sem `usina_id` = UC nova vinda da base de faturas.
+    pub ucs: Vec<Uc>,
+    #[serde(default)]
+    pub params: Params,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usina {
+    pub id: String,
+    pub nome: String,
+    /// Distribuidora / área de concessão (chave de agrupamento e de validação regulatória).
+    pub distribuidora: String,
+    #[serde(default)]
+    pub cliente: String,
+    /// Energia contratada (tabela de contratos), kWh/mês.
+    pub contratada_kwh_mes: f64,
+    /// Média mensal de geração (base), kWh/mês.
+    pub gerada_media_kwh: f64,
+    /// Média mensal de injeção (faturas da usina), kWh/mês. 0 = sem fatura → proxy 100% da gerada.
+    #[serde(default)]
+    pub injetada_media_kwh: f64,
+    /// Período usado na média, ex. "jan–set/26".
+    #[serde(default)]
+    pub periodo_media: String,
+    /// Potência instalada (kW), para o enquadramento GD III.
+    #[serde(default)]
+    pub potencia_kw: f64,
+    /// "autoconsumo_remoto" | "compartilhada" | "emuc".
+    #[serde(default)]
+    pub modalidade: String,
+    /// CNPJ raiz (8 dígitos) do titular da geradora.
+    #[serde(default)]
+    pub titular_cnpj_raiz: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Uc {
+    /// Número de instalação na distribuidora (chave principal).
+    pub instalacao: String,
+    #[serde(default)]
+    pub apelido: String,
+    /// Usina onde a UC está na base; None = UC nova (base de faturas do mês).
+    #[serde(default)]
+    pub usina_id: Option<String>,
+    /// Rateio atual na base (p.p., 0–100).
+    #[serde(default)]
+    pub pct_atual: f64,
+    /// Saldo de créditos (foto do export). Negativo conta como 0.
+    #[serde(default)]
+    pub saldo_kwh: f64,
+    /// Consumo compensável médio (consumo − custo de disponibilidade), kWh/mês.
+    #[serde(default)]
+    pub compensavel_kwh_mes: f64,
+    /// Distribuidora da instalação.
+    #[serde(default)]
+    pub distribuidora: String,
+    #[serde(default = "verdadeiro")]
+    pub ativa: bool,
+    #[serde(default = "verdadeiro")]
+    pub tem_fatura: bool,
+    #[serde(default)]
+    pub subgrupo: String,
+    /// Tarifa R$/kWh, para valorar crédito parado.
+    #[serde(default)]
+    pub tarifa_rs_kwh: f64,
+    /// Linha travada em 0 pelo analista (exceção do mês escrita como regra).
+    #[serde(default)]
+    pub fixa_zero: bool,
+    /// CNPJ raiz do titular da UC (checagem de autoconsumo remoto e GD III).
+    #[serde(default)]
+    pub titular_cnpj_raiz: String,
+}
+
+fn verdadeiro() -> bool {
+    true
+}
+
+/// Parâmetros da metodologia. Defaults = regras vigentes do rateio ALFA.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Params {
+    /// Carga mínima da usina, fração do contrato (contrato bilateral).
+    pub carga_minima: f64,
+    /// Teto de carga ao completar uma usina com UCs do pool.
+    pub carga_alvo_max: f64,
+    /// Performance (gerada ÷ contratada) abaixo da qual a carga é limitada à carga mínima.
+    pub performance_minima: f64,
+    /// Saldo acima de N meses de consumo compensável → zerar (consome o próprio saldo).
+    pub saldo_meses_max: f64,
+    /// Fração do saldo que a UC consome por mês quando a carga excede a oferta (coluna L).
+    pub uso_saldo_mensal: f64,
+    /// Piso da demanda quando o saldo cobre o mês (coluna M: H × 10%).
+    pub piso_demanda: f64,
+    /// Menor rateio exibido para UC que permanece (p.p.).
+    pub pct_minimo: f64,
+    /// Meses da projeção de saldo.
+    pub horizonte_meses: u32,
+    /// Validade dos créditos (Lei 14.300/2022): 60 meses.
+    pub validade_credito_meses: f64,
+    /// Método de cálculo do percentual.
+    pub metodo: Metodo,
+}
+
+/// Classico = fórmula da planilha (N = M/ΣM).
+/// Otimizado = water-filling: cobre a demanda M de todas; se sobrar crédito, distribui só para
+/// quem ainda tem consumo descoberto (H − M), limitado a H. Minimiza crédito parado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Metodo {
+    Classico,
+    Otimizado,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params {
+            carga_minima: 0.90,
+            carga_alvo_max: 1.00,
+            performance_minima: 0.80,
+            saldo_meses_max: 12.0,
+            uso_saldo_mensal: 0.30,
+            piso_demanda: 0.10,
+            pct_minimo: 0.01,
+            horizonte_meses: 6,
+            validade_credito_meses: 60.0,
+            metodo: Metodo::Otimizado,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- saída
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Acao {
+    Incluir,
+    Manter,
+    Zerar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Motivo {
+    /// Permanece na usina.
+    Permanece,
+    /// UC nova da base de faturas, sem saldo.
+    NovaSemSaldo,
+    /// Listada na base com 0% e reincluída (sem saldo).
+    Reativada,
+    /// Veio de outra usina da mesma concessão (liberada por performance).
+    Realocada,
+    SaldoAcimaLimite,
+    SemConsumoCompensavel,
+    Desativada,
+    SemFatura,
+    OutraDistribuidora,
+    /// Estava em duas usinas; fica só na outra.
+    Duplicidade,
+    /// Liberada: usina com performance < mínimo e carga acima do teto.
+    LiberadaPerformance,
+    /// Travada em zero por regra do mês.
+    FixaZero,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Linha {
+    pub usina_id: String,
+    pub instalacao: String,
+    pub apelido: String,
+    pub distribuidora: String,
+    pub saldo_kwh: f64,
+    pub compensavel_kwh_mes: f64,
+    /// Meses de consumo cobertos pelo saldo.
+    pub meses_saldo: f64,
+    /// Coluna L: consumo mensal coberto pelo próprio saldo.
+    pub uso_saldo_kwh: f64,
+    /// Coluna M: demanda de crédito novo.
+    pub demanda_kwh: f64,
+    pub pct_atual: f64,
+    pub pct_novo: f64,
+    pub acao: Acao,
+    pub motivo: Motivo,
+    /// Texto pronto para a coluna Motivo da planilha.
+    pub motivo_texto: String,
+    /// Crédito novo mensal previsto (pct_novo × injetada).
+    pub credito_novo_kwh: f64,
+    pub tarifa_rs_kwh: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UsinaResultado {
+    pub id: String,
+    pub nome: String,
+    pub distribuidora: String,
+    pub contratada_kwh_mes: f64,
+    pub gerada_media_kwh: f64,
+    pub injetada_media_kwh: f64,
+    pub injetada_proxy: bool,
+    pub periodo_media: String,
+    pub performance: f64,
+    pub abaixo_performance: bool,
+    /// Σ compensável das UCs com rateio > 0 ÷ contratada.
+    pub carga_atual: f64,
+    pub carga_nova: f64,
+    pub compensavel_atual_kwh: f64,
+    pub compensavel_novo_kwh: f64,
+    pub saldo_atual_kwh: f64,
+    pub saldo_novo_kwh: f64,
+    pub ucs_atual: usize,
+    pub ucs_novo: usize,
+    pub incluidas: usize,
+    pub mantidas: usize,
+    pub zeradas: usize,
+    pub realocadas_entrada: usize,
+    pub liberadas: usize,
+    pub soma_pct_atual: f64,
+    pub soma_pct_novo: f64,
+    pub alertas: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PontoProjecao {
+    pub mes: String,
+    pub saldo_atual_kwh: f64,
+    pub saldo_novo_kwh: f64,
+    /// Crédito que sobrou no mês (vira saldo parado) em cada cenário.
+    pub sobra_atual_kwh: f64,
+    pub sobra_novo_kwh: f64,
+    /// Consumo compensável que ficou sem crédito (pago à distribuidora).
+    pub descoberto_atual_kwh: f64,
+    pub descoberto_novo_kwh: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Projecao {
+    /// "TOTAL", nome da distribuidora ou id da usina.
+    pub escopo: String,
+    pub abertura_atual_kwh: f64,
+    pub abertura_novo_kwh: f64,
+    pub pontos: Vec<PontoProjecao>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Concessao {
+    pub distribuidora: String,
+    pub usinas: usize,
+    pub contratada_kwh_mes: f64,
+    pub injetada_kwh_mes: f64,
+    pub compensavel_atual_kwh: f64,
+    pub compensavel_novo_kwh: f64,
+    pub carga_atual: f64,
+    pub carga_nova: f64,
+    pub saldo_atual_kwh: f64,
+    pub saidas_saldo_kwh: f64,
+    pub entradas_saldo_kwh: f64,
+    pub saldo_abertura_novo_kwh: f64,
+    pub novas_disponiveis: usize,
+    pub novas_alocadas: usize,
+    pub liberadas_sem_destino: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Severidade {
+    Ok,
+    Alerta,
+    Erro,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Validacao {
+    pub codigo: String,
+    pub descricao: String,
+    pub severidade: Severidade,
+    pub detalhe: String,
+    /// Fundamento (regra de negócio ou norma).
+    pub fonte: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Kpis {
+    pub usinas: usize,
+    pub ucs_atual: usize,
+    pub ucs_novo: usize,
+    pub incluidas: usize,
+    pub zeradas: usize,
+    pub realocadas: usize,
+    pub contratada_kwh_mes: f64,
+    pub injetada_kwh_mes: f64,
+    pub carga_atual: f64,
+    pub carga_nova: f64,
+    pub saldo_atual_kwh: f64,
+    pub saldo_fim_atual_kwh: f64,
+    pub saldo_fim_novo_kwh: f64,
+    /// Crédito que vira saldo parado no horizonte.
+    pub sobra_atual_kwh: f64,
+    pub sobra_novo_kwh: f64,
+    /// Consumo pago à distribuidora por falta de crédito no horizonte.
+    pub descoberto_atual_kwh: f64,
+    pub descoberto_novo_kwh: f64,
+    /// Saldo final no mesmo universo de UCs (inclui as retiradas, que consomem o próprio saldo).
+    pub saldo_fim_universo_atual_kwh: f64,
+    pub saldo_fim_universo_novo_kwh: f64,
+    /// Saldo das UCs que saem do rateio (continua nelas).
+    pub saldo_saida_kwh: f64,
+    /// Eficiência = crédito compensado ÷ crédito gerado (horizonte).
+    pub eficiencia_atual: f64,
+    pub eficiencia_nova: f64,
+    /// Valor (R$) do crédito parado convertido em desconto no horizonte (mesmo universo de UCs).
+    /// Não é economia nova: é saldo usado antes, em vez de ficar parado (e sujeito à validade).
+    pub saldo_convertido_rs: f64,
+    pub usinas_abaixo_carga: usize,
+    pub usinas_abaixo_performance: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resultado {
+    pub competencia: String,
+    pub params: Params,
+    pub kpis: Kpis,
+    pub usinas: Vec<UsinaResultado>,
+    pub linhas: Vec<Linha>,
+    /// UCs novas que não couberam em nenhuma usina (disponíveis para outros projetos).
+    pub novas_nao_alocadas: Vec<Linha>,
+    pub concessoes: Vec<Concessao>,
+    pub projecoes: Vec<Projecao>,
+    pub validacoes: Vec<Validacao>,
+    /// Linhas com rateio > 0 apontando para usina não cadastrada.
+    pub orfas: Vec<String>,
+}

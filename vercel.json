@@ -7,6 +7,10 @@
     {
       "path": "/api/cron/follow-ups",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/base",
+      "schedule": "15 9 6-12 * *"
     }
   ]
 }

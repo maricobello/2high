@@ -1,0 +1,126 @@
+import "server-only";
+/**
+ * Leitura dos dados da base guardados no Supabase e gravação dos rateios calculados
+ * (tabela rateio_gd_ciclos, migration 0008). Só lê/grava no banco da Aferi; nunca na base.
+ */
+import { env } from "@/lib/env";
+import { getSql } from "@/modules/db/postgres";
+import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaUc, type LinhaUsina } from "./entrada";
+
+const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
+
+export class SemBanco extends Error {
+  constructor() {
+    super("Banco da Aferi não configurado (DATABASE_URL).");
+  }
+}
+
+export interface EntradaDoBanco {
+  entrada: EntradaMotor | null;
+  /** Competência pedida (AAAA-MM). */
+  competencia: string;
+  /** Competência de onde vieram as UCs (a mais recente até a pedida). */
+  competenciaDados: string | null;
+  /** Competências com UCs guardadas, mais recentes primeiro. */
+  disponiveis: string[];
+  avisos: AvisoEntrada[];
+  atualizadoEm: string | null;
+}
+
+const mes = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 7) : String(d).slice(0, 7));
+
+export async function entradaDoBanco(competencia: string): Promise<EntradaDoBanco> {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const dia = `${competencia}-01`;
+  const comps = await sql<{ competencia: Date }[]>`
+    select distinct competencia from base_rateio_uc order by competencia desc limit 36`;
+  const disponiveis = comps.map((c) => mes(c.competencia));
+  const base = disponiveis.find((c) => c <= competencia) ?? null;
+  if (!base) return { entrada: null, competencia, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null };
+
+  const ucs = await sql<(LinhaUc & { atualizado_em: Date })[]>`
+    select id_usina, instalacao, instalacao_formatada, apelido, subgrupo,
+           percentual::float8 as percentual, saldo_kwh::float8 as saldo_kwh,
+           consumo_compensavel_medio_kwh::float8 as consumo_compensavel_medio_kwh, rs_kwh::float8 as rs_kwh,
+           atualizado_em
+      from base_rateio_uc where competencia = ${`${base}-01`}`;
+  const ids = [...new Set(ucs.map((u) => u.id_usina))];
+  const usinas = ids.length
+    ? await sql<LinhaUsina[]>`select id_usina, nome, apelido, distribuidora from base_usinas where id_usina in ${sql(ids)}`
+    : [];
+  const energia = ids.length
+    ? await sql<(Omit<LinhaEnergia, "competencia"> & { competencia: Date })[]>`
+        select id_usina, competencia, injetada_kwh::float8 as injetada_kwh, estimada_kwh::float8 as estimada_kwh
+          from base_energia_mensal
+         where id_usina in ${sql(ids)} and competencia between ${`${competencia.slice(0, 4)}-01-01`} and ${dia}`
+    : [];
+  const { entrada, avisos } = montarEntrada(
+    competencia,
+    usinas,
+    energia.map((e) => ({ ...e, competencia: `${mes(e.competencia)}-01` })),
+    ucs,
+  );
+  if (base !== competencia) avisos.unshift({ texto: `Sem UCs guardadas para ${competencia.slice(5)}/${competencia.slice(0, 4)}: usando a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
+  const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
+  return { entrada, competencia, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null };
+}
+
+export interface CicloSalvo {
+  id: number;
+  competencia: string;
+  metodo: string;
+  fonte: string;
+  usinas: number;
+  ucs: number;
+  kpis: Record<string, unknown>;
+  criadoPor: string | null;
+  criadoEm: string;
+}
+
+export async function salvarCiclo(c: {
+  competencia: string;
+  metodo: string;
+  fonte: string;
+  params: unknown;
+  kpis: unknown;
+  resultado: unknown;
+  usinas: number;
+  ucs: number;
+  criadoPor: string | null;
+}): Promise<number> {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const [r] = await sql<{ id: number }[]>`
+    insert into rateio_gd_ciclos (competencia, metodo, fonte, params, kpis, resultado, usinas, ucs, criado_por)
+    values (${`${c.competencia}-01`}, ${c.metodo}, ${c.fonte}, ${sql.json(c.params as never)}, ${sql.json(c.kpis as never)},
+            ${sql.json(c.resultado as never)}, ${c.usinas}, ${c.ucs}, ${c.criadoPor})
+    returning id`;
+  return Number(r.id);
+}
+
+export async function listarCiclos(limite = 20): Promise<CicloSalvo[]> {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const rows = await sql<{ id: number; competencia: Date; metodo: string; fonte: string; usinas: number; ucs: number; kpis: Record<string, unknown>; criado_por: string | null; criado_em: Date }[]>`
+    select id, competencia, metodo, fonte, usinas, ucs, kpis, criado_por, criado_em
+      from rateio_gd_ciclos order by criado_em desc limit ${limite}`;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    competencia: mes(r.competencia),
+    metodo: r.metodo,
+    fonte: r.fonte,
+    usinas: r.usinas,
+    ucs: r.ucs,
+    kpis: r.kpis,
+    criadoPor: r.criado_por,
+    criadoEm: r.criado_em.toISOString(),
+  }));
+}
+
+export async function lerCiclo(id: number): Promise<{ resultado: unknown; params: unknown } | null> {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const [r] = await sql<{ resultado: unknown; params: unknown }[]>`select resultado, params from rateio_gd_ciclos where id = ${id}`;
+  return r ?? null;
+}

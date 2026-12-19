@@ -1,0 +1,264 @@
+use rateio_core::engine::{arredondar_100, colunas_lm, water_filling};
+use rateio_core::*;
+
+fn usina(id: &str, dist: &str, contratada: f64, gerada: f64) -> Usina {
+    Usina {
+        id: id.into(), nome: format!("U{id}"), distribuidora: dist.into(), cliente: "X".into(),
+        contratada_kwh_mes: contratada, gerada_media_kwh: gerada, injetada_media_kwh: gerada,
+        periodo_media: "jan–nov/26".into(), potencia_kw: 1000.0, modalidade: "autoconsumo_remoto".into(),
+        titular_cnpj_raiz: "11111111".into(),
+    }
+}
+fn uc(inst: &str, usina: Option<&str>, pct: f64, saldo: f64, h: f64, dist: &str) -> Uc {
+    Uc {
+        instalacao: inst.into(), apelido: inst.into(), usina_id: usina.map(|s| s.into()), pct_atual: pct,
+        saldo_kwh: saldo, compensavel_kwh_mes: h, distribuidora: dist.into(), ativa: true, tem_fatura: true,
+        subgrupo: "B3".into(), tarifa_rs_kwh: 0.9, fixa_zero: false, titular_cnpj_raiz: "11111111".into(),
+    }
+}
+fn entrada(usinas: Vec<Usina>, ucs: Vec<Uc>) -> Entrada {
+    Entrada { competencia: "2026-11".into(), usinas, ucs, params: Params::default() }
+}
+fn linha<'a>(r: &'a Resultado, usina: &str, inst: &str) -> &'a Linha {
+    r.linhas.iter().find(|l| l.usina_id == usina && l.instalacao == inst).expect("linha")
+}
+
+#[test]
+fn arredondamento_soma_100_e_minimo() {
+    let v = arredondar_100(&[1000.0, 1.0, 0.0001, 333.0, 333.0], 0.01);
+    let s: f64 = v.iter().sum();
+    assert!((s - 100.0).abs() < 1e-9, "soma {s}");
+    assert!(v.iter().all(|x| *x >= 0.01));
+    assert!(v.iter().all(|x| ((x * 100.0).round() - x * 100.0).abs() < 1e-9), "2 casas");
+}
+
+#[test]
+fn formula_classica_l_m() {
+    let p = Params::default();
+    // sem saldo: M = H
+    assert_eq!(colunas_lm(0.0, 1000.0, true, &p), (0.0, 1000.0));
+    // saldo 2000, carga excede: L = 600, M = 400
+    assert_eq!(colunas_lm(2000.0, 1000.0, true, &p), (600.0, 400.0));
+    // L > H → M = 10% H
+    let (l, m) = colunas_lm(5000.0, 1000.0, true, &p);
+    assert_eq!(l, 1500.0);
+    assert_eq!(m, 100.0);
+    // carga não excede: L = 0
+    assert_eq!(colunas_lm(2000.0, 1000.0, false, &p), (0.0, 1000.0));
+    // saldo > 12 meses: zera
+    assert_eq!(colunas_lm(13000.0, 1000.0, true, &p), (0.0, 0.0));
+}
+
+#[test]
+fn water_filling_nao_passa_de_h_quando_ha_folga() {
+    let w = water_filling(&[100.0, 1000.0], &[1000.0, 1000.0], 1500.0);
+    assert!((w[0] - 500.0).abs() < 1e-6 && (w[1] - 1000.0).abs() < 1e-6, "{w:?}");
+    // escassez: proporcional à demanda
+    assert_eq!(water_filling(&[100.0, 1000.0], &[1000.0, 1000.0], 500.0), vec![100.0, 1000.0]);
+}
+
+#[test]
+fn criterios_de_zerar() {
+    let mut ucs = vec![
+        uc("ok", Some("1"), 20.0, 0.0, 1000.0, "D1"),
+        uc("saldo13", Some("1"), 20.0, 13_000.0, 1000.0, "D1"),
+        uc("semcons", Some("1"), 20.0, 0.0, 0.0, "D1"),
+        uc("outra", Some("1"), 20.0, 0.0, 1000.0, "D2"),
+        uc("desat", Some("1"), 10.0, 0.0, 1000.0, "D1"),
+        uc("semfat", Some("1"), 10.0, 0.0, 1000.0, "D1"),
+    ];
+    ucs[4].ativa = false;
+    ucs[5].tem_fatura = false;
+    let r = calcular(&entrada(vec![usina("1", "D1", 1100.0, 1000.0)], ucs));
+    assert_eq!(linha(&r, "1", "ok").acao, Acao::Manter);
+    assert_eq!(linha(&r, "1", "ok").pct_novo, 100.0);
+    for (i, m) in [("saldo13", Motivo::SaldoAcimaLimite), ("semcons", Motivo::SemConsumoCompensavel),
+                   ("outra", Motivo::OutraDistribuidora), ("desat", Motivo::Desativada), ("semfat", Motivo::SemFatura)] {
+        let l = linha(&r, "1", i);
+        assert_eq!((l.acao, l.motivo), (Acao::Zerar, m), "{i}");
+        assert_eq!(l.pct_novo, 0.0);
+    }
+}
+
+#[test]
+fn duplicidade_fica_na_usina_de_maior_rateio() {
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 1000.0, 1000.0), usina("2", "D", 1000.0, 1000.0)],
+        vec![
+            uc("a", Some("1"), 60.0, 0.0, 950.0, "D"),
+            uc("dup", Some("1"), 40.0, 0.0, 100.0, "D"),
+            uc("b", Some("2"), 90.0, 0.0, 900.0, "D"),
+            uc("dup", Some("2"), 10.0, 0.0, 100.0, "D"),
+        ],
+    ));
+    assert_eq!(linha(&r, "1", "dup").acao, Acao::Manter);
+    let z = linha(&r, "2", "dup");
+    assert_eq!((z.acao, z.motivo), (Acao::Zerar, Motivo::Duplicidade));
+    assert!(z.motivo_texto.contains("U1"));
+    assert!(r.validacoes.iter().find(|v| v.codigo == "V02").unwrap().severidade == Severidade::Ok);
+}
+
+#[test]
+fn novas_so_sem_saldo_e_preenche_ate_carga_minima() {
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0)],
+        vec![
+            uc("base", Some("1"), 100.0, 0.0, 5_000.0, "D"),
+            uc("n1", None, 0.0, 0.0, 2_500.0, "D"),
+            uc("n2", None, 0.0, 0.0, 2_000.0, "D"),
+            uc("n3", None, 0.0, 0.0, 1_500.0, "D"),
+            uc("comsaldo", None, 0.0, 900.0, 3_000.0, "D"),
+            uc("outra", None, 0.0, 0.0, 3_000.0, "OUTRA"),
+        ],
+    ));
+    let u = &r.usinas[0];
+    assert!(u.carga_nova >= 0.90, "carga {}", u.carga_nova);
+    assert!(u.carga_nova <= 1.00, "carga {}", u.carga_nova);
+    assert!(!r.linhas.iter().any(|l| l.instalacao == "comsaldo" && l.pct_novo > 0.0));
+    assert!(!r.linhas.iter().any(|l| l.instalacao == "outra" && l.pct_novo > 0.0));
+    assert!(r.novas_nao_alocadas.iter().any(|l| l.instalacao == "comsaldo"));
+    assert!(r.linhas.iter().filter(|l| l.acao == Acao::Incluir).all(|l| l.saldo_kwh == 0.0));
+}
+
+#[test]
+fn performance_baixa_libera_e_transfere_na_concessao() {
+    // U1 performance 70% e carga 120% → libera UCs sem saldo até ~90%; U2 com carga 60% recebe
+    let mut ucs = vec![];
+    for i in 0..12 { ucs.push(uc(&format!("a{i}"), Some("1"), 100.0 / 12.0, 0.0, 1_000.0, "D")); }
+    for i in 0..6 { ucs.push(uc(&format!("b{i}"), Some("2"), 100.0 / 6.0, 0.0, 1_000.0, "D")); }
+    let r = calcular(&entrada(vec![usina("1", "D", 10_000.0, 7_000.0), usina("2", "D", 10_000.0, 9_500.0)], ucs));
+    let u1 = &r.usinas[0];
+    let u2 = &r.usinas[1];
+    assert!(u1.abaixo_performance);
+    assert!((u1.carga_nova - 0.90).abs() < 0.0001, "u1 {}", u1.carga_nova);
+    assert_eq!(u1.liberadas, 3);
+    assert_eq!(u2.realocadas_entrada, 3);
+    assert!((u2.carga_nova - 0.90).abs() < 0.0001, "u2 {}", u2.carga_nova);
+    assert!(r.linhas.iter().any(|l| l.motivo == Motivo::LiberadaPerformance && l.motivo_texto.contains("transferida para U2")));
+}
+
+#[test]
+fn demo_passa_em_todas_as_validacoes_bloqueantes() {
+    for seed in [1u64, 7, 42, 2026] {
+        let r = calcular(&demo::gerar(seed));
+        let erros: Vec<_> = r.validacoes.iter().filter(|v| v.severidade == Severidade::Erro).collect();
+        assert!(erros.is_empty(), "seed {seed}: {erros:?}");
+        for u in r.usinas.iter().filter(|u| u.ucs_novo > 0) {
+            assert!((u.soma_pct_novo - 100.0).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn otimizado_tem_eficiencia_maior_ou_igual_ao_classico() {
+    let mut e = demo::gerar(7);
+    e.params.metodo = Metodo::Classico;
+    let c = calcular(&e);
+    e.params.metodo = Metodo::Otimizado;
+    let o = calcular(&e);
+    assert!(o.kpis.eficiencia_nova + 1e-9 >= c.kpis.eficiencia_nova);
+    assert!(o.kpis.descoberto_novo_kwh <= c.kpis.descoberto_novo_kwh + 1e-6);
+}
+
+// ---------------- casos de borda da revisão GD
+
+#[test]
+fn duplicidade_vencedora_zerada_fica_na_outra_usina() {
+    // 60% em U1 (D1), 10% em U2 (D2); a UC é da D2 → zera em U1 por distribuidora e FICA em U2
+    let r = calcular(&entrada(
+        vec![usina("1", "D1", 1000.0, 1000.0), usina("2", "D2", 1000.0, 1000.0)],
+        vec![
+            uc("a", Some("1"), 40.0, 0.0, 900.0, "D1"),
+            uc("dup", Some("1"), 60.0, 0.0, 300.0, "D2"),
+            uc("b", Some("2"), 90.0, 0.0, 700.0, "D2"),
+            uc("dup", Some("2"), 10.0, 0.0, 300.0, "D2"),
+        ],
+    ));
+    assert_eq!(linha(&r, "1", "dup").motivo, Motivo::OutraDistribuidora);
+    assert_eq!(linha(&r, "2", "dup").acao, Acao::Manter);
+    assert!(linha(&r, "2", "dup").pct_novo > 0.0);
+}
+
+#[test]
+fn usina_sem_beneficiaria_e_erro() {
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 1000.0, 1000.0)],
+        vec![uc("a", Some("1"), 50.0, 20_000.0, 1000.0, "D"), uc("b", Some("1"), 50.0, 0.0, 0.0, "D")],
+    ));
+    assert_eq!(r.validacoes.iter().find(|v| v.codigo == "V01b").unwrap().severidade, Severidade::Erro);
+}
+
+#[test]
+fn preenchimento_nunca_passa_do_teto() {
+    // performance 70%, carga 80%, só existe uma UC nova enorme: não entra
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 7_000.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 8_000.0, "D"), uc("grande", None, 0.0, 0.0, 6_000.0, "D")],
+    ));
+    assert!(r.usinas[0].carga_nova <= 0.92 + 1e-9, "carga {}", r.usinas[0].carga_nova);
+    assert!(r.novas_nao_alocadas.iter().any(|l| l.instalacao == "grande"));
+}
+
+#[test]
+fn rateio_atual_acima_de_100_nao_cria_credito() {
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 2000.0, 1000.0)],
+        vec![uc("a", Some("1"), 60.0, 0.0, 900.0, "D"), uc("b", Some("1"), 60.0, 0.0, 900.0, "D")],
+    ));
+    let t = r.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap();
+    // crédito atual normalizado: 1000/mês para 1800 de consumo → nada sobra
+    assert!(t.pontos.iter().all(|x| x.sobra_atual_kwh.abs() < 1e-6));
+    assert!((t.pontos[0].descoberto_atual_kwh - 800.0).abs() < 1e-6);
+    assert_eq!(r.validacoes.iter().find(|v| v.codigo == "I01").unwrap().severidade, Severidade::Alerta);
+}
+
+#[test]
+fn uc_com_usina_inexistente_vira_erro() {
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 1000.0, 1000.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 950.0, "D"), uc("orf", Some("9"), 100.0, 0.0, 500.0, "D")],
+    ));
+    let v = r.validacoes.iter().find(|v| v.codigo == "V16").unwrap();
+    assert_eq!(v.severidade, Severidade::Erro);
+    assert!(v.detalhe.contains("orf"));
+}
+
+#[test]
+fn contrato_zero_nao_dispara_performance_nem_divide_por_zero() {
+    let r = calcular(&entrada(vec![usina("1", "D", 0.0, 1000.0)], vec![uc("a", Some("1"), 100.0, 0.0, 950.0, "D")]));
+    let u = &r.usinas[0];
+    assert!(!u.abaixo_performance);
+    assert!(u.carga_nova.is_finite() && u.carga_nova == 0.0);
+    assert_eq!(r.validacoes.iter().find(|v| v.codigo == "V17").unwrap().severidade, Severidade::Erro);
+}
+
+#[test]
+fn listada_com_zero_entra_como_reativada() {
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 6_000.0, "D"), uc("z", Some("1"), 0.0, 0.0, 3_000.0, "D")],
+    ));
+    let l = linha(&r, "1", "z");
+    assert_eq!((l.acao, l.motivo), (Acao::Incluir, Motivo::Reativada));
+}
+
+#[test]
+fn universo_igual_inclui_saldo_das_retiradas() {
+    let r = calcular(&demo::gerar(7));
+    let k = &r.kpis;
+    assert!(k.saldo_saida_kwh > 0.0);
+    // no mesmo universo o saldo final novo não "some" com as retiradas
+    assert!(k.saldo_fim_universo_novo_kwh > k.saldo_fim_novo_kwh);
+}
+
+#[test]
+fn otimizado_ganha_em_varias_sementes() {
+    for seed in [1u64, 7, 42, 2026] {
+        let mut e = demo::gerar(seed);
+        e.params.metodo = Metodo::Classico;
+        let c = calcular(&e);
+        e.params.metodo = Metodo::Otimizado;
+        let o = calcular(&e);
+        assert!(o.kpis.eficiencia_nova + 1e-9 >= c.kpis.eficiencia_nova, "seed {seed}");
+    }
+}

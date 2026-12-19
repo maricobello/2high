@@ -16,6 +16,9 @@ const eslintConfig = defineConfig([
     "studio/**",
     // jogo PRUMO: projeto à parte, com testes próprios (jogo/README.md)
     "jogo/**",
+    // módulo Rateio GD (estilo base): JS estático + motor Rust/wasm, fora do bundle do Next
+    "public/rateio-gd/**",
+    "engine/**",
   ]),
 ]);
 

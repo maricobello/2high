@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChartPie, KanbanSquare, LogOut, PlugZap, Rows3, ShieldCheck, Users } from "lucide-react";
+import { Bot, ChartPie, KanbanSquare, LogOut, PlugZap, Rows3, ShieldCheck, Users, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Logo } from "@/components/site/logo";
@@ -10,6 +10,8 @@ const NAV = [
   { href: "/admin", label: "Pipeline", icon: KanbanSquare, exact: true },
   { href: "/admin/leads", label: "Leads", icon: Rows3 },
   { href: "/admin/rateio", label: "Rateio GD", icon: ChartPie },
+  // tela inteira servida por rota (visual da base), fora do painel: link comum, sem navegação do Next
+  { href: "/admin/rateio-gd", label: "Rateio base", icon: Zap, pagina: true },
   { href: "/admin/ia", label: "Uso da IA", icon: Bot },
   { href: "/admin/parceiros", label: "Parceiros", icon: Users },
   { href: "/admin/lgpd", label: "LGPD", icon: ShieldCheck },
@@ -32,8 +34,14 @@ export function AdminShell({ email, children }: { email: string; children: React
             <Logo className="[&_span]:text-[15px]" />
           </Link>
           <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-            {NAV.map(({ href, label, icon: Icon, exact }) => {
-              const active = exact ? path === href : path.startsWith(href);
+            {NAV.map(({ href, label, icon: Icon, exact, pagina }) => {
+              const active = exact ? path === href : path === href || path.startsWith(`${href}/`);
+              if (pagina)
+                return (
+                  <a key={href} href={href} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm whitespace-nowrap text-white/60 transition-colors hover:text-white">
+                    <Icon className="size-4" /> {label}
+                  </a>
+                );
               return (
                 <Link
                   key={href}

@@ -1,0 +1,26 @@
+[package]
+name = "rateio-core"
+version = "1.0.0"
+edition = "2021"
+description = "Motor de rateio de créditos GD (sistema de origem · módulo Rateio)"
+license = "UNLICENSED"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "rateio"
+path = "src/bin/rateio.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

@@ -1,0 +1,189 @@
+/**
+ * Monta a entrada do motor de rateio (Rust/wasm, engine/rateio-core) a partir do que o robô
+ * guardou da base no Supabase (tabelas base_*, migration 0007). Função pura: testável sem banco.
+ *
+ * Regras (skill de rateio ALFA):
+ *  - gerada/injetada = média mensal da injeção na base, de janeiro até a competência base,
+ *    mostrando o período; mês zerado seguido de mês acumulado conta como fatura acumulada
+ *    (entra no denominador). Sem injeção registrada: 0 (o motor sinaliza).
+ *  - contratada = média da energia estimada/contratada no mesmo período.
+ *  - saldo = foto da tela Unidade Rateio GD na competência; negativo conta como 0 (no motor).
+ *  - UCs novas só da base de faturas: o robô não traz essa base, então aqui não há UC nova.
+ */
+
+export interface LinhaUsina {
+  id_usina: number;
+  nome: string | null;
+  apelido: string | null;
+  distribuidora: string | null;
+}
+
+export interface LinhaEnergia {
+  id_usina: number;
+  /** AAAA-MM-01 */
+  competencia: string;
+  injetada_kwh: number | null;
+  estimada_kwh: number | null;
+}
+
+export interface LinhaUc {
+  id_usina: number;
+  instalacao: string;
+  instalacao_formatada: string | null;
+  apelido: string | null;
+  subgrupo: string | null;
+  percentual: number | null;
+  saldo_kwh: number | null;
+  consumo_compensavel_medio_kwh: number | null;
+  rs_kwh: number | null;
+}
+
+export interface EntradaMotor {
+  competencia: string;
+  usinas: {
+    id: string;
+    nome: string;
+    distribuidora: string;
+    cliente: string;
+    contratadaKwhMes: number;
+    geradaMediaKwh: number;
+    injetadaMediaKwh: number;
+    periodoMedia: string;
+    potenciaKw: number;
+    modalidade: string;
+    titularCnpjRaiz: string;
+  }[];
+  ucs: {
+    instalacao: string;
+    apelido: string;
+    usinaId: string;
+    pctAtual: number;
+    saldoKwh: number;
+    compensavelKwhMes: number;
+    distribuidora: string;
+    ativa: boolean;
+    temFatura: boolean;
+    subgrupo: string;
+    tarifaRsKwh: number;
+    fixaZero: boolean;
+    titularCnpjRaiz: string;
+  }[];
+  params?: Record<string, unknown>;
+}
+
+export interface AvisoEntrada {
+  usina?: string;
+  texto: string;
+}
+
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const n = (v: unknown) => {
+  const x = typeof v === "string" ? Number(v) : (v as number);
+  return typeof x === "number" && Number.isFinite(x) ? x : 0;
+};
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/** "jan–nov/26" (ou "nov/26" com um mês só). */
+export function rotuloPeriodo(inicio: string, fim: string): string {
+  const [ai, mi] = inicio.split("-").map(Number);
+  const [af, mf] = fim.split("-").map(Number);
+  const f = `${MESES[mf - 1]}/${String(af).slice(2)}`;
+  if (ai === af && mi === mf) return f;
+  return ai === af ? `${MESES[mi - 1]}–${f}` : `${MESES[mi - 1]}/${String(ai).slice(2)}–${f}`;
+}
+
+/** Média mensal de janeiro até a base, do primeiro ao último mês com dado (meses vazios no meio contam). */
+export function mediaDoPeriodo(linhas: LinhaEnergia[], competencia: string) {
+  const fim = competencia.slice(0, 7);
+  const ini = `${fim.slice(0, 4)}-01`;
+  const doPeriodo = linhas
+    .map((l) => ({ ...l, mes: l.competencia.slice(0, 7) }))
+    .filter((l) => l.mes >= ini && l.mes <= fim)
+    .sort((a, b) => a.mes.localeCompare(b.mes));
+  const comInjecao = doPeriodo.filter((l) => l.injetada_kwh != null);
+  if (!comInjecao.length) {
+    const est = doPeriodo.filter((l) => l.estimada_kwh != null);
+    return { injetada: 0, contratada: est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0, periodo: "", meses: 0 };
+  }
+  // começa no primeiro mês com injeção > 0 (antes disso a usina não injetava)
+  const primeiro = comInjecao.find((l) => n(l.injetada_kwh) > 0)?.mes ?? comInjecao[0].mes;
+  const ultimo = comInjecao[comInjecao.length - 1].mes;
+  const [a1, m1] = primeiro.split("-").map(Number);
+  const [a2, m2] = ultimo.split("-").map(Number);
+  const meses = (a2 - a1) * 12 + (m2 - m1) + 1;
+  const janela = doPeriodo.filter((l) => l.mes >= primeiro && l.mes <= ultimo);
+  const injetada = janela.reduce((s, l) => s + n(l.injetada_kwh), 0) / meses;
+  const est = janela.filter((l) => l.estimada_kwh != null);
+  const contratada = est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0;
+  return { injetada, contratada, periodo: rotuloPeriodo(primeiro, ultimo), meses };
+}
+
+/** Percentual da base em p.p. (0–100): se a usina soma ≤ 1,5, veio em fração. */
+export function emPontosPercentuais(ucs: LinhaUc[]): Map<number, number> {
+  const soma = new Map<number, number>();
+  for (const u of ucs) soma.set(u.id_usina, (soma.get(u.id_usina) ?? 0) + n(u.percentual));
+  const fator = new Map<number, number>();
+  // fração soma ~1 (até 1,5 com sobra de cadastro); em p.p. soma ~100
+  for (const [id, s] of soma) fator.set(id, s > 0 && s <= 1.5 ? 100 : 1);
+  return fator;
+}
+
+export function montarEntrada(
+  competencia: string,
+  usinas: LinhaUsina[],
+  energia: LinhaEnergia[],
+  ucs: LinhaUc[],
+): { entrada: EntradaMotor; avisos: AvisoEntrada[] } {
+  const avisos: AvisoEntrada[] = [];
+  const comUcs = new Set(ucs.map((u) => u.id_usina));
+  const porUsina = new Map<number, LinhaEnergia[]>();
+  for (const e of energia) porUsina.set(e.id_usina, [...(porUsina.get(e.id_usina) ?? []), e]);
+  const lista = usinas.filter((u) => comUcs.has(u.id_usina));
+  // UC de usina que não está no cadastro: cria a usina com o id, para não sumir do rateio
+  for (const id of comUcs) if (!lista.some((u) => u.id_usina === id)) lista.push({ id_usina: id, nome: `Usina ${id}`, apelido: null, distribuidora: null });
+
+  const distr = new Map<number, string>();
+  const saida: EntradaMotor["usinas"] = lista
+    .sort((a, b) => (a.apelido || a.nome || "").localeCompare(b.apelido || b.nome || "", "pt-BR"))
+    .map((u) => {
+      const nome = (u.apelido || u.nome || `Usina ${u.id_usina}`).trim();
+      const d = (u.distribuidora || "").trim();
+      distr.set(u.id_usina, d);
+      const m = mediaDoPeriodo(porUsina.get(u.id_usina) ?? [], competencia);
+      if (!m.meses) avisos.push({ usina: nome, texto: "sem injeção registrada na base no ano: rode a coleta ou confira a Gestão de Usinas." });
+      if (!m.contratada) avisos.push({ usina: nome, texto: "sem energia estimada/contratada na base: o motor aponta contrato zerado." });
+      if (!d) avisos.push({ usina: nome, texto: "sem distribuidora no cadastro da base." });
+      return {
+        id: String(u.id_usina),
+        nome,
+        distribuidora: d,
+        cliente: /\bTIM\b/i.test(`${u.nome} ${u.apelido}`) ? "ALFA" : "",
+        contratadaKwhMes: r2(m.contratada),
+        geradaMediaKwh: r2(m.injetada),
+        injetadaMediaKwh: r2(m.injetada),
+        periodoMedia: m.periodo,
+        potenciaKw: 0,
+        modalidade: "autoconsumo_remoto",
+        titularCnpjRaiz: "",
+      };
+    });
+
+  const fator = emPontosPercentuais(ucs);
+  const saidaUcs: EntradaMotor["ucs"] = ucs.map((u) => ({
+    instalacao: u.instalacao_formatada?.trim() || u.instalacao,
+    apelido: (u.apelido || "").trim(),
+    usinaId: String(u.id_usina),
+    pctAtual: Math.round(n(u.percentual) * (fator.get(u.id_usina) ?? 1) * 10000) / 10000,
+    saldoKwh: n(u.saldo_kwh),
+    compensavelKwhMes: n(u.consumo_compensavel_medio_kwh),
+    distribuidora: distr.get(u.id_usina) ?? "",
+    ativa: true,
+    temFatura: true,
+    subgrupo: (u.subgrupo || "").trim(),
+    tarifaRsKwh: n(u.rs_kwh),
+    fixaZero: false,
+    titularCnpjRaiz: "",
+  }));
+
+  return { entrada: { competencia: competencia.slice(0, 7), usinas: saida, ucs: saidaUcs }, avisos };
+}
