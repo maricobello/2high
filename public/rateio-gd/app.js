@@ -2,6 +2,7 @@
 // Motor de cálculo: Rust compilado para WebAssembly (pkg/, fonte em engine/rateio-core). Este arquivo só cuida da tela.
 // Na Aferi (body[data-aferi]) os dados vêm do Supabase (o robô lê a base, só leitura) e o rateio é salvo por competência.
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
+import { deveParar, linhasDaRodada, progressoColeta } from './progresso.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -42,6 +43,11 @@ function recalcular(msg) {
   const t0 = performance.now();
   state.res = JSON.parse(calcularRateio(JSON.stringify(state.entrada)));
   const ms = performance.now() - t0;
+  // mesma entrada no outro método: comparação lado a lado (trava de segurança da metodologia)
+  try {
+    const outro = state.res.params.metodo === 'otimizado' ? 'classico' : 'otimizado';
+    state.alt = { metodo: outro, kpis: JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: outro } }))).kpis };
+  } catch { state.alt = null; }
   if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
   $('#competencia').value = compBR(state.entrada.competencia);
   const b = $('#dataBadge');
@@ -53,20 +59,28 @@ function recalcular(msg) {
 
 const compBR = (c) => { const [a, m] = c.split('-'); return `${m}/${a}`; };
 const compISO = (b) => { const [m, a] = b.split('/'); return `${a}-${m.padStart(2, '0')}`; };
+let compAlvo = null;
+let pedidoComp = 0;
 function shiftComp(d) {
-  let [a, m] = state.entrada.competencia.split('-').map(Number);
+  let [a, m] = (compAlvo || state.entrada.competencia).split('-').map(Number);
   m += d; if (m < 1) { m = 12; a--; } if (m > 12) { m = 1; a++; }
   trocarCompetencia(`${a}-${String(m).padStart(2, '0')}`);
 }
 async function trocarCompetencia(comp) {
+  compAlvo = comp;
+  const meu = ++pedidoComp;
+  $('#competencia').value = compBR(comp);
   if (state.aferi && (state.fonte === 'base' || state.fonte === 'demo')) {
-    const ok = await carregarAferi(comp, state.entrada.params);
+    const ok = await carregarAferi(comp, state.entrada.params, () => meu === pedidoComp);
+    if (meu !== pedidoComp) return; // chegou uma resposta mais nova
+    compAlvo = null;
     if (ok) return recalcular(`Competência ${compBR(comp)} · dados da base`);
     if (state.fonte === 'base') {
       state.entrada.competencia = comp;
       return recalcular(`Sem foto da base até ${compBR(comp)}: mantida a foto de ${compBR(state.banco.competenciaDados)}`);
     }
   }
+  compAlvo = null;
   state.entrada.competencia = comp;
   recalcular(`Competência ${compBR(comp)}`);
 }
@@ -153,10 +167,10 @@ function render() {
           </div></div>
       </div>
     </div>
-    <nav class="tabs">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" class="${tab === k || (tab === 'usina' && k === 'usinas') ? 'active' : ''}">${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}</a>`).join('')}</nav>
+    <nav class="tabs" aria-label="Telas do rateio">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" ${tab === k || (tab === 'usina' && k === 'usinas') ? 'class="active" aria-current="page"' : ''}>${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}</a>`).join('')}</nav>
     <div id="tab"></div>`;
   const el = $('#tab');
-  ({ visao, usinas: telaUsinas, usina: () => telaUsina(parts[2]), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
+  ({ visao, usinas: telaUsinas, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
   const dd = $('#ddExport');
   dd.firstElementChild.onclick = (e) => { e.stopPropagation(); dd.classList.toggle('open'); };
@@ -187,7 +201,7 @@ function previsao(el) {
     </div></div>
     <div class="card"><div class="card-h"><h2>Por usina (MWh)</h2><span class="hint">a projeção de saldo já usa estes valores mês a mês</span></div><div class="card-b"><div class="grid-wrap"><table class="grid">
       <thead><tr><th>Usina</th><th>Método</th><th class="num">Performance</th><th class="num">Meses</th>${meses.map((m) => `<th class="num">${compBR(m)}</th>`).join('')}</tr></thead>
-      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${METODO_PREV[u.metodo] || u.metodo}</td><td class="num">${u.fatorPerformance == null ? '—' : pct(u.fatorPerformance)}</td><td class="num">${u.mesesUsados}</td>
+      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(METODO_PREV[u.metodo] || u.metodo)}</td><td class="num">${u.fatorPerformance == null ? '—' : pct(u.fatorPerformance)}</td><td class="num">${u.mesesUsados}</td>
         ${u.meses.map((m) => `<td class="num" title="faixa ${mwh(m.p10Kwh)}–${mwh(m.p90Kwh)} MWh">${mwh(m.previstaKwh)}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div></div></div>
     ${alertas.length ? `<div class="card"><div class="card-h"><h2>Alertas da previsão</h2></div><div class="card-b"><ul class="note">${alertas.map(([n, a]) => `<li><b>${esc(n)}</b>: ${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
@@ -212,7 +226,7 @@ function cargaBar(atual, novo, min) {
   return `<div class="carga-cell" title="Carga atual ${pct(atual)} → nova ${pct(novo)} (mínimo ${pct(min)})"><div class="carga"><div class="fill" style="width:${sc(novo)}%"></div><div class="fill atual" style="width:${sc(atual)}%"></div><div class="mark" style="left:${sc(min)}%"></div></div></div>`;
 }
 const pill = (acao) => `<span class="pill ${acao.toLowerCase()}">${acao}</span>`;
-const sevPill = (s) => `<span class="pill ${s}">${{ ok: '✓ OK', alerta: '! Alerta', erro: '✕ Erro', info: 'i Info' }[s]}</span>`;
+const sevPill = (s) => `<span class="pill ${s}">${{ ok: '✓ OK', alerta: '⚠ Alerta', erro: '✕ Erro', info: 'i Info' }[s]}</span>`;
 const nomeUsina = (id) => state.res.usinas.find((u) => u.id === id)?.nome || id;
 
 // gráfico de barras agrupadas (atual × novo)
@@ -263,6 +277,37 @@ function niceMax(v) {
 }
 
 // ---------------------------------------------------------------- telas
+const NOME_METODO = { classico: 'Fórmula clássica (padrão ALFA)', otimizado: 'Otimizado (water-filling)' };
+/** Os dois métodos com os mesmos dados: eficiência, saldo parado, consumo descoberto e crédito convertido. */
+function cardComparacao(r) {
+  if (!state.alt) return '';
+  const a = { metodo: r.params.metodo, kpis: r.kpis }, b = state.alt;
+  const [cl, ot] = a.metodo === 'classico' ? [a, b] : [b, a];
+  const mwhC = (v) => nf0.format(Math.round(v / 1000));
+  const linhas = [
+    ['Eficiência do crédito', (k) => pct(k.eficienciaNova), (k) => k.eficienciaNova, 1],
+    [`Saldo parado em ${r.params.horizonteMeses} meses (MWh)`, (k) => mwhC(k.saldoFimUniversoNovoKwh), (k) => k.saldoFimUniversoNovoKwh, -1],
+    ['Consumo sem crédito (MWh)', (k) => mwhC(k.descobertoNovoKwh), (k) => k.descobertoNovoKwh, -1],
+    ['Crédito parado → desconto', (k) => brl.format(k.saldoConvertidoRs), (k) => k.saldoConvertidoRs, 1],
+  ];
+  const ganho = (ot.kpis.eficienciaNova - cl.kpis.eficienciaNova) * 100;
+  const melhor = (f, dir) => { const d = (f(ot.kpis) - f(cl.kpis)) * dir; return d > 1e-9 ? 'ot' : d < -1e-9 ? 'cl' : ''; };
+  const difSaldo = cl.kpis.saldoFimUniversoNovoKwh - ot.kpis.saldoFimUniversoNovoKwh;
+  const difDesc = cl.kpis.descobertoNovoKwh - ot.kpis.descobertoNovoKwh;
+  const leitura = Math.abs(ganho) < 0.05
+    ? (Math.abs(difSaldo) < 500 && Math.abs(difDesc) < 500
+      ? 'Os dois métodos dão o mesmo resultado nestes dados.'
+      : `Mesma eficiência nos dois. Diferença no detalhe: ${Math.abs(difDesc) >= 500 ? `${mwhC(Math.abs(difDesc))} MWh de consumo sem crédito a ${difDesc > 0 ? 'menos no otimizado' : 'menos na fórmula clássica'}` : `${mwhC(Math.abs(difSaldo))} MWh de saldo parado a ${difSaldo > 0 ? 'menos no otimizado' : 'menos na fórmula clássica'}`}.`)
+    : ganho > 0
+      ? `O otimizado aproveita ${nf1.format(ganho)} p.p. a mais do crédito gerado, com as mesmas UCs, ações e regras ALFA. A fórmula clássica continua o padrão da planilha.`
+      : `A fórmula clássica aproveita ${nf1.format(-ganho)} p.p. a mais nestes dados.`;
+  const outro = state.alt.metodo;
+  return `<div class="card comp"><div class="card-h"><h2>Comparação de métodos</h2><span class="hint">mesmos dados, mesmas regras; muda só o cálculo do percentual</span>
+    <button class="btn sm right" id="btnTrocaMetodo" data-m="${outro}">Usar ${outro === 'otimizado' ? 'o otimizado' : 'a fórmula clássica'}</button></div>
+    <div class="card-b"><div class="grid-wrap"><table class="grid"><thead><tr><th></th><th class="num">${NOME_METODO.classico}${a.metodo === 'classico' ? ' · em uso' : ''}</th><th class="num">${NOME_METODO.otimizado}${a.metodo === 'otimizado' ? ' · em uso' : ''}</th></tr></thead>
+    <tbody>${linhas.map(([n, fmt, f, dir]) => { const m = melhor(f, dir); return `<tr><td>${n}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="note">${leitura}</p></div></div>`;
+}
 function visao(el) {
   const r = state.res, k = r.kpis, p = r.params;
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
@@ -278,11 +323,12 @@ function visao(el) {
   <div class="kpis">
     ${kpi('Carga dos contratos', pct(k.cargaNova), `atual ${pct(k.cargaAtual)} · mínimo ${pct(p.cargaMinima)}`, k.usinasAbaixoCarga ? { c: 'down', t: `${k.usinasAbaixoCarga} usina(s) abaixo do mínimo` } : { c: 'up', t: 'todas as usinas ≥ mínimo' }, 'accent')}
     ${kpi('Eficiência do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)} · crédito compensado ÷ gerado`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent')}
-    ${kpi(`Saldo total em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} MWh · hoje ${mwh(k.saldoAtualKwh)} MWh · mesmo universo de UCs`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${mwh(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh)} MWh de crédito parado a menos` })}
+    ${kpi(`Saldo total em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} MWh · hoje ${mwh(k.saldoAtualKwh)} MWh · mesmo universo de UCs`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${mwh(Math.abs(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh))} MWh de crédito parado ${k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'a menos' : 'a mais'}` })}
     ${kpi('Crédito parado → desconto', brl.format(k.saldoConvertidoRs), `saldo usado em ${p.horizonteMeses} meses em vez de ficar parado (tarifa por UC)`, { c: '', t: `<span class="muted">não é economia nova: antecipa o uso do saldo</span>` })}
     ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas} incluir</span> · <span class="down">−${k.zeradas} zerar</span> · ${k.realocadas} transferidas` })}
     ${kpi('Validação', nErr ? `${nErr} <small>erro(s)</small>` : '✓ <small>pronto</small>', `${nAl} alerta(s) · ${r.validacoes.length} checagens`, nErr ? { c: 'down', t: 'corrigir antes de enviar' } : { c: 'up', t: 'apto para envio à distribuidora' })}
   </div>
+  ${cardComparacao(r)}
   <div class="grid-2">
     <div class="card"><div class="card-h"><h2>Saldo de créditos em ${p.horizonteMeses} meses: rateio atual × novo rateio (MWh)</h2><span class="hint">UCs do rateio em cada cenário · ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas</span></div><div class="card-b" id="chTotal"></div></div>
     <div class="card"><div class="card-h"><h2>Pontos de atenção</h2><span class="hint">${alertas.length}</span></div><div class="card-b alerts" style="max-height:330px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}"><div><div class="t">${esc(a.t)}</div>${esc(a.d)}</div></div>`).join('') || '<div class="muted">Nenhum ponto de atenção.</div>'}</div></div>
@@ -291,14 +337,16 @@ function visao(el) {
   <div class="table-wrap">${tabelaUsinas(r.usinas)}</div></div>`;
   barras($('#chTotal'), tot.pontos.map((x) => x.mes), tot.pontos.map((x) => x.saldoAtualKwh), tot.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', titulo: 'Saldo projetado' });
   bindUsinaRows(el);
+  const bt = $('#btnTrocaMetodo', el);
+  if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
 }
 function tabelaUsinas(us) {
   const p = state.res.params;
   return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">UCs</th><th class="num">Incluir</th><th class="num">Zerar</th><th class="num">Saldo (MWh)</th><th>Situação</th></tr></thead><tbody>${us
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${u.alertas.filter((a) => !a.startsWith('Rateio atual')).length ? '<span class="pill alerta">! atenção</span>' : '<span class="pill ok">✓ ok</span>'}</td></tr>`)
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${u.alertas.filter((a) => !a.startsWith('Rateio atual')).length ? '<span class="pill alerta">⚠ atenção</span>' : '<span class="pill ok">✓ ok</span>'}</td></tr>`)
     .join('')}</tbody></table>`;
 }
-const bindUsinaRows = (el) => $$('tr[data-usina]', el).forEach((tr) => (tr.onclick = () => (location.hash = `#/rateio/usina/${tr.dataset.usina}`)));
+const bindUsinaRows = (el) => $$('tr[data-usina]', el).forEach((tr) => (tr.onclick = () => (location.hash = `#/rateio/usina/${encodeURIComponent(tr.dataset.usina)}`)));
 
 function telaUsinas(el) {
   el.innerHTML = `<div class="card"><div class="card-h"><h2>Resumo por usina</h2><span class="hint">clique numa usina para abrir o resumo do rateio</span></div><div class="table-wrap">${tabelaUsinas(state.res.usinas)}</div></div>`;
@@ -343,7 +391,7 @@ function observacoes(u, ls, ret, novas, transf) {
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
   const out = [];
   if (ret.length) {
-    const motivos = [...new Set(ret.map((l) => MOTIVO[l.motivo].toLowerCase()))].join(', ');
+    const motivos = [...new Set(ret.map((l) => (MOTIVO[l.motivo] ?? l.motivo).toLowerCase()))].join(', ');
     const s = soma(ret, (l) => l.saldoKwh);
     out.push(`<b>UCs Retiradas:</b> ${esc(motivos)}.<br>&nbsp;&nbsp;– ${ret.length} UCs, com ${mwh(soma(ret, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável e ${s > 0 ? mwh(s) + ' MWh de créditos' : 'sem saldo de créditos'}.`);
   }
@@ -363,7 +411,7 @@ function analise(el) {
     <div class="filters">
       <label>Usina<select id="fUsina"><option value="">Todas</option>${r.usinas.map((u) => `<option value="${esc(u.id)}" ${f.usina === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
       <label>Ação<select id="fAcao"><option value="">Todas</option>${['Incluir', 'Manter', 'Zerar'].map((a) => `<option ${f.acao === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
-      <label>Motivo<select id="fMotivo"><option value="">Todos</option>${motivos.map((m) => `<option value="${m}" ${f.motivo === m ? 'selected' : ''}>${MOTIVO[m]}</option>`).join('')}</select></label>
+      <label>Motivo<select id="fMotivo"><option value="">Todos</option>${motivos.map((m) => `<option value="${m}" ${f.motivo === m ? 'selected' : ''}>${esc(MOTIVO[m] ?? m)}</option>`).join('')}</select></label>
       <label>Instalação ou apelido<input id="fQ" type="search" value="${esc(f.q)}" placeholder="Buscar"></label>
       <button class="btn sm" id="fLimpar">Limpar</button>
       <span class="note" style="margin-left:auto">L = uso mensal do próprio saldo · M = demanda de crédito novo · N = novo rateio</span>
@@ -455,7 +503,7 @@ function validacao(el) {
   el.innerHTML = `<div class="card"><div class="card-h"><h2>Validação do lote</h2><span class="hint">critério de pronto: 0 erro; cada alerta explicado</span></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th><th>Fundamento</th></tr></thead><tbody>${r.validacoes
     .map((v) => `<tr><td class="mono">${v.codigo}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td><td class="wrap note">${esc(v.fonte)}</td></tr>`)
     .join('')}</tbody></table></div></div>
-  <p class="note" style="margin-top:10px">Fundamentos regulatórios levantados pelo squad a partir de trechos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação.</p>`;
+  <p class="note" style="margin-top:10px">Fundamentos regulatórios extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação.</p>`;
 }
 
 function dados(el) {
@@ -464,8 +512,8 @@ function dados(el) {
   el.innerHTML = `<div class="stack">
   ${state.aferi ? cardAferi() : ''}
   <div class="card"><div class="card-h"><h2>Método de cálculo do percentual</h2></div><div class="card-b metodo-box">
-    <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado"><b>Otimizado (recomendado)</b><span>Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta.</span></button>
-    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico"><b>Fórmula clássica (planilha)</b><span>N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio.</span></button>
+    <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado"><b>Otimizado (water-filling)</b><span>Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta.</span></button>
+    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico"><b>Fórmula clássica (padrão ALFA)</b><span>N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio.</span></button>
   </div></div>
   <div class="card"><div class="card-h"><h2>Parâmetros da metodologia</h2><button class="btn primary sm right" id="btnRecalc">Recalcular</button></div><div class="card-b form">
     ${campo('cargaMinima', 'Carga mínima (% do contrato)', 1, 'contrato bilateral: 90%', 100)}
@@ -589,7 +637,17 @@ function folhaAnalise(ls) {
   ws['!cols'] = [28, 18, 16, 12, 14, 10, 10, 10, 11, 12, 9, 12, 9, 60].map((w) => ({ wch: w }));
   return ws;
 }
+function nomeAba(nome, usados) {
+  const base = String(nome || 'Usina').replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31) || 'Usina';
+  let n = base, k = 2;
+  while (usados.has(n.toLowerCase())) { const suf = ` (${k++})`; n = base.slice(0, 31 - suf.length) + suf; }
+  usados.add(n.toLowerCase());
+  return n;
+}
 function exportar(tipo) {
+  try { exportarSemErro(tipo); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
+}
+function exportarSemErro(tipo) {
   const r = state.res;
   if (tipo === 'json') {
     const a = document.createElement('a');
@@ -599,10 +657,11 @@ function exportar(tipo) {
   }
   const wb = XLSX.utils.book_new();
   if (tipo === 'distribuidora') {
+    const usados = new Set();
     for (const u of r.usinas) {
       const rows = r.linhas.filter((l) => l.usinaId === u.id && l.pctNovo > 0).sort((a, b) => b.pctNovo - a.pctNovo).map((l) => ({ Instalação: l.instalacao, 'Percentual (%)': l.pctNovo }));
       rows.push({ Instalação: 'TOTAL', 'Percentual (%)': +rows.reduce((s, x) => s + x['Percentual (%)'], 0).toFixed(2) });
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), u.nome.slice(0, 31));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), nomeAba(u.nome, usados));
     }
     XLSX.writeFile(wb, `lista_rateio_distribuidora_${r.competencia}.xlsx`);
     return;
@@ -658,9 +717,10 @@ function competenciaAnterior() {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 /** Carrega a entrada montada no servidor; false = sem dados guardados (fica no que estava). */
-async function carregarAferi(comp, params) {
+async function carregarAferi(comp, params, valido = () => true) {
   try {
     const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}`);
+    if (!valido()) return false;
     // sem foto até esta competência: mantém a foto que já estava na tela (só atualiza a lista)
     if (!j.entrada || !j.entrada.ucs.length) { state.banco = state.fonte === 'base' && state.banco ? { ...state.banco, disponiveis: j.disponiveis } : j; return false; }
     state.banco = j;
@@ -668,7 +728,8 @@ async function carregarAferi(comp, params) {
     state.fonte = 'base';
     return true;
   } catch (e) {
-    if (state.fonte === 'base' && state.banco) toast(`Não deu para ler o banco: ${e.message}`, 6000);
+    if (!valido()) return false;
+    if (state.fonte === 'base' && state.banco) toast(`Não foi possível ler o banco: ${e.message}`, 6000);
     else state.banco = { erro: e.message, disponiveis: [], avisos: [] };
     return false;
   }
@@ -680,13 +741,13 @@ function cardAferi() {
   const b = state.banco || {};
   const av = (b.avisos || []).slice(0, 30);
   const ciclos = Array.isArray(state.ciclos) ? state.ciclos : [];
-  const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${c.metodo === 'otimizado' ? 'Otimizado' : 'Clássica'}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
+  const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${c.metodo === 'otimizado' ? 'Otimizado' : 'Clássica'}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis?.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis?.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
   return `<div class="card"><div class="card-h"><h2>Dados da base (banco da Aferi)</h2><span class="hint">o robô lê a base em modo somente leitura e guarda aqui</span></div><div class="card-b stack">
-    ${b.erro ? `<p class="note"><b>Não deu para ler o banco:</b> ${esc(b.erro)}</p>` : ''}
+    ${b.erro ? `<p class="note"><b>Não foi possível ler o banco:</b> ${esc(b.erro)}</p>` : ''}
     <p>${state.fonte === 'base'
       ? `Usando a foto de <b>${compBR(b.competenciaDados)}</b> (${nf0.format(state.entrada.usinas.length)} usinas, ${nf0.format(state.entrada.ucs.length)} UCs)${b.atualizadoEm ? `, lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''}.`
       : 'Ainda não há UCs da base guardadas para esta competência: a tela mostra dados <b>fictícios</b>. Clique em <b>Coletar agora</b> ou rode um rateio em "Buscar na base" no Rateio GD da Aferi.'}</p>
-    ${(b.disponiveis || []).length ? `<p class="note">Competências guardadas: ${b.disponiveis.map((c) => `<a href="#" data-comp="${c}">${compBR(c)}</a>`).join(' · ')}</p>` : ''}
+    ${(b.disponiveis || []).length ? `<p class="note">Competências guardadas: ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' · ')}</p>` : ''}
     ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s) dos dados</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
     <p class="note">UCs novas vêm da base de faturas do mês, que o robô não traz: importe a planilha em "Dados do ciclo" para incluir UCs novas.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase">↻ Recarregar do banco</button><button class="btn" id="btnColetar2">⟳ Coletar agora na base</button><button class="btn primary" id="btnSalvar2">Salvar este rateio</button></div>
@@ -703,45 +764,138 @@ function ligarCardAferi(el) {
   $('#btnSalvar2', el).onclick = salvarRateio;
 }
 let coletando = false;
+let pararColeta = false;
+const MAX_RODADAS = 20;
+const LOG_KEY = 'rgd-log-coleta';
+/** Log de atividades da coleta (fica salvo no navegador para reabrir depois). */
+const logColeta = { linhas: [], pct: 0, fase: '', rodada: 0, inicio: 0, fimEm: 0, ativo: false };
+try { Object.assign(logColeta, JSON.parse(localStorage.getItem(LOG_KEY) || '{}'), { ativo: false }); } catch { /* sem log salvo */ }
+const FASES = { inicio: 'Entrando na base', ucs: 'Baixando UCs e saldos', gerencial: 'Lendo geração e Relatório Gerencial', fim: 'Leitura concluída', rateio: 'Calculando o rateio', pronto: 'Concluído', erro: 'Interrompido' };
+function registrar(tipo, texto) {
+  logColeta.linhas.push({ t: Date.now(), tipo, texto });
+  if (logColeta.linhas.length > 300) logColeta.linhas.splice(0, logColeta.linhas.length - 300);
+  salvarLog(); pintarLog();
+}
+function salvarLog() { try { localStorage.setItem(LOG_KEY, JSON.stringify({ ...logColeta, ativo: false })); } catch { /* cota cheia */ } }
+function abrirLog() {
+  let d = $('#logColeta');
+  if (!d) {
+    d = document.createElement('div');
+    d.id = 'logColeta'; d.className = 'log-drawer'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-labelledby', 'logTitulo');
+    d.innerHTML = `<div class="log-h"><h2 id="logTitulo">Coleta da base</h2><span class="hint">somente leitura</span><button class="btn sm" id="logFechar" aria-label="Fechar o log">✕</button></div>
+      <div class="log-prog"><div class="log-pct" id="logPct">0%</div><div class="log-fase"><b id="logFase"></b><span id="logTempo"></span></div>
+      <div class="log-bar" role="progressbar" aria-label="Andamento da coleta" aria-valuemin="0" aria-valuemax="100" id="logBar"><span id="logBarFill"></span></div></div>
+      <ol class="log-lista" id="logLista" aria-live="polite"></ol>
+      <div class="log-f"><button class="btn sm" id="logParar">Parar após esta rodada</button><button class="btn sm" id="logLimpar">Limpar log</button><button class="btn sm primary" id="logColetar">⟳ Coletar agora</button></div>`;
+    document.body.appendChild(d);
+    $('#logFechar', d).onclick = () => d.classList.remove('open');
+    $('#logParar', d).onclick = () => { pararColeta = true; registrar('aviso', 'Pedido de parada: termina a rodada atual e calcula o rateio com o que já foi lido.'); };
+    $('#logLimpar', d).onclick = () => { if (logColeta.ativo) return; Object.assign(logColeta, { linhas: [], pct: 0, fase: '', rodada: 0, inicio: 0, fimEm: 0 }); salvarLog(); pintarLog(); };
+    $('#logColetar', d).onclick = coletarAgora;
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') d.classList.remove('open'); });
+  }
+  d.classList.add('open');
+  pintarLog();
+  $('#logFechar', d).focus();
+}
+let relogio = null;
+function pintarLog() {
+  const d = $('#logColeta'); if (!d) return;
+  const pctTxt = `${logColeta.pct}%`;
+  $('#logPct', d).textContent = pctTxt;
+  $('#logBar', d).setAttribute('aria-valuenow', String(logColeta.pct));
+  $('#logBarFill', d).style.width = pctTxt;
+  d.classList.toggle('ativo', logColeta.ativo);
+  $('#logFase', d).textContent = logColeta.fase ? `${FASES[logColeta.fase] || logColeta.fase}${logColeta.ativo && logColeta.rodada ? ` · rodada ${logColeta.rodada}` : ''}` : 'Nenhuma coleta registrada';
+  const seg = logColeta.inicio ? Math.max(0, Math.round(((logColeta.ativo ? Date.now() : logColeta.fimEm || Date.now()) - logColeta.inicio) / 1000)) : 0;
+  $('#logTempo', d).textContent = logColeta.inicio ? ` · ${Math.floor(seg / 60)}min ${String(seg % 60).padStart(2, '0')}s` : '';
+  $('#logParar', d).hidden = !logColeta.ativo;
+  $('#logColetar', d).hidden = logColeta.ativo;
+  $('#logLimpar', d).disabled = logColeta.ativo;
+  const hora = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const ol = $('#logLista', d);
+  ol.innerHTML = logColeta.linhas.length
+    ? logColeta.linhas.map((l) => `<li class="lg ${l.tipo}"><time>${hora(l.t)}</time><span>${esc(l.texto)}</span></li>`).join('')
+    : '<li class="lg info"><span>Clique em Coletar agora para ler a base. O log mostra cada etapa: usinas, UCs e saldos, geração e o rateio calculado.</span></li>';
+  ol.scrollTop = ol.scrollHeight;
+  $$('#btnColetar, #btnColetar2').forEach((b) => { if (logColeta.ativo && logColeta.fase !== 'rateio') b.textContent = `⟳ Coletando · ${logColeta.pct}%`; });
+}
 /** Lê a base (somente leitura) em rodadas até terminar todas as usinas; depois roda o rateio automático. */
 async function coletarAgora() {
-  if (coletando) return;
-  coletando = true;
+  if (coletando) { abrirLog(); return; }
+  coletando = true; pararColeta = false;
   const comp = state.entrada.competencia;
   const botoes = () => $$('#btnColetar, #btnColetar2');
+  Object.assign(logColeta, { linhas: [], pct: 0, fase: 'inicio', rodada: 0, inicio: Date.now(), fimEm: 0, ativo: true });
+  botoes().forEach((b) => (b.disabled = true));
+  abrirLog();
+  relogio = setInterval(pintarLog, 1000);
+  registrar('info', `Coleta de ${compBR(comp)} iniciada. O robô só lê a base: nada é alterado lá.`);
+  let anterior = null, ultimo = null, paradas = 0, falhas = 0;
   try {
-    let pend = 1, rodada = 0, ultimo = null;
-    while (pend > 0 && rodada < 15) {
-      rodada++;
-      botoes().forEach((b) => { b.disabled = true; b.textContent = `⟳ Lendo a base · rodada ${rodada}`; });
-      toast(`Lendo a base (${compBR(comp)}), somente leitura · rodada ${rodada}…`, 70000);
-      const j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp, refazerUcs: rodada === 1 }) });
-      ultimo = j.indice || {};
-      const antes = pend;
-      pend = (ultimo.pendentes || 0) + (ultimo.pendentesUcs || 0);
-      if (rodada > 1 && pend >= antes) break; // não avançou: para e mostra o que houve
+    for (let rodada = 1; rodada <= MAX_RODADAS; rodada++) {
+      logColeta.rodada = rodada;
+      registrar('info', rodada === 1 ? 'Entrando na base e listando as usinas…' : `Rodada ${rodada}: continuando de onde parou…`);
+      let j;
+      try {
+        j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp, refazerUcs: rodada === 1 }) });
+      } catch (e) {
+        if (/sessão expirada/.test(e.message)) throw e;
+        falhas++;
+        registrar('erro', `Rodada ${rodada} falhou: ${e.message}${falhas < 3 ? '. Tentando de novo…' : ''}`);
+        if (falhas >= 3) throw new Error('três rodadas seguidas falharam');
+        continue;
+      }
+      falhas = 0;
+      if (j.ok === false || !j.indice) throw new Error(j.erro || 'o base não respondeu');
+      ultimo = j.indice;
+      for (const l of linhasDaRodada(anterior, ultimo, rodada)) registrar(l.tipo, l.texto);
+      const p = progressoColeta(ultimo);
+      Object.assign(logColeta, { pct: p.pct, fase: p.fase });
+      pintarLog();
+      const d = deveParar(anterior, ultimo, rodada, MAX_RODADAS);
+      anterior = ultimo;
+      if (d.motivo === 'sem_avanco') { if (++paradas < 2 && !pararColeta) continue; } else paradas = 0;
+      if (d.parar || pararColeta) {
+        const txt = { concluida: 'Leitura da base concluída.', sem_usinas: 'A base não listou nenhuma usina de GD para este usuário.', limite: `Limite de ${MAX_RODADAS} rodadas: o que faltou fica para a rotina diária.`, sem_avanco: 'Duas rodadas sem avanço: parando para não insistir na base.' }[d.motivo] || 'Parada pedida.';
+        registrar(d.motivo === 'concluida' ? 'ok' : 'aviso', txt);
+        break;
+      }
     }
+    logColeta.fase = 'rateio';
     botoes().forEach((b) => (b.textContent = '⟳ Calculando o rateio…'));
+    registrar('info', 'Montando o rateio com os dados guardados (regras ALFA, previsão e projeção de saldo)…');
     const auto = await api('/api/admin/rateio-gd/automatico', { method: 'POST', body: JSON.stringify({ competencia: comp }) }).catch((e) => ({ erro: e.message }));
-    const ok = await carregarAferi(comp, state.entrada.params);
+    if (auto.id) registrar('ok', `Rateio automático nº ${auto.id} salvo: ${auto.usinas} usina(s), ${auto.ucs} UC(s), ${auto.erros} erro(s) de validação.`);
+    else registrar('aviso', `Rateio não calculado: ${auto.erro || 'sem UCs guardadas para a competência'}.`);
+    const mesmaComp = comp === state.entrada.competencia && !compAlvo;
+    const ok = mesmaComp && (await carregarAferi(comp, state.entrada.params));
     await Promise.all([carregarCiclos(), carregarRotina()]);
-    const erros = (ultimo?.erros || []).length;
-    if (ok) recalcular(`base lido${pend ? ` · ${pend} usina(s) ainda pendentes` : ''}${erros ? ` · ${erros} aviso(s)` : ''}${auto.id ? ` · rateio automático nº ${auto.id} salvo` : ''}`);
-    else { toast(`Coleta rodou${erros ? `: ${ultimo.erros[0]}` : ''}, mas ainda não há UCs guardadas para ${compBR(comp)}.`, 9000); render(); }
+    if (!mesmaComp) registrar('aviso', `A competência da tela mudou durante a coleta: abra ${compBR(comp)} para ver os dados lidos.`);
+    Object.assign(logColeta, { fase: 'pronto', pct: ultimo ? progressoColeta(ultimo).pct : 0 });
+    registrar(ok ? 'ok' : 'aviso', ok ? `Tela atualizada com a foto da base de ${compBR(state.banco?.competenciaDados || comp)}.` : `Ainda não há UCs guardadas para ${compBR(comp)}: a tela continua como estava.`);
+    if (ok) recalcular(`base lido · ${logColeta.pct}%${auto.id ? ` · rateio nº ${auto.id} salvo` : ''}`);
+    else render();
   } catch (e) {
+    logColeta.fase = 'erro';
+    registrar('erro', `Coleta não concluída: ${e.message}`);
     toast(`Coleta não concluída: ${e.message}`, 9000);
   } finally {
+    clearInterval(relogio);
     coletando = false;
+    Object.assign(logColeta, { ativo: false, fimEm: Date.now() });
+    salvarLog(); pintarLog();
     botoes().forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar agora na base'; });
   }
 }
 async function carregarRotina() {
-  try { state.rotina = await api('/api/admin/rateio-gd/automatico'); } catch { state.rotina = null; }
+  try { state.rotina = await api('/api/admin/rateio-gd/automatico'); } catch (e) { state.rotina = { erro: e.message }; }
   pintarRotina();
 }
 function pintarRotina() {
   const el = $('#rotina'); if (!el) return;
   const c = state.rotina?.coleta;
+  if (state.rotina?.erro) { el.textContent = 'Rotina diária: não foi possível ler o status'; el.className = 'rotina atencao'; el.title = state.rotina.erro; return; }
   if (!c) { el.textContent = 'Rotina diária: aguardando a primeira leitura'; el.className = 'rotina'; return; }
   const quando = new Date(c.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const hoje = new Date(c.em).toDateString() === new Date().toDateString();
@@ -749,11 +903,15 @@ function pintarRotina() {
   el.className = `rotina ${hoje && !c.pendentes ? 'ok' : 'atencao'}`;
   el.title = 'Todo dia, perto de 0h e de 6h, o robô lê a base (somente leitura), guarda no banco e recalcula o rateio.' + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
 }
+let salvando = false;
 async function salvarRateio() {
+  if (salvando) return;
   const r = state.res;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro').length;
   if (state.fonte === 'demo' && !confirm('A tela está com dados fictícios. Salvar mesmo assim?')) return;
   if (erros && !confirm(`A validação tem ${erros} erro(s). Salvar mesmo assim?`)) return;
+  salvando = true;
+  $$('#btnSalvar, #btnSalvar2').forEach((b) => (b.disabled = true));
   try {
     const fonte = state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : state.fonte === 'demo' ? 'Dados fictícios' : `Importado: ${state.fonte}`;
     const j = await api('/api/admin/rateio-gd/ciclos', { method: 'POST', body: JSON.stringify({ competencia: r.competencia, fonte, resultado: r }) });
@@ -762,6 +920,9 @@ async function salvarRateio() {
     if (location.hash.includes('/dados')) render();
   } catch (e) {
     toast(`Não salvou: ${e.message}`, 8000);
+  } finally {
+    salvando = false;
+    $$('#btnSalvar, #btnSalvar2').forEach((b) => (b.disabled = false));
   }
 }
 
@@ -776,7 +937,10 @@ if (state.aferi) {
   carregarRotina();
   $('#btnColetar').onclick = coletarAgora;
   $('#btnSalvar').onclick = salvarRateio;
+  $('#btnLog').onclick = abrirLog;
+  $('#rotina').onclick = abrirLog;
 }
+$('#btnStack').onclick = abrirStack;
 $('#toggleSidebar').onclick = () => $('#app').classList.toggle('collapsed');
 // celular: menu fechado ao abrir e ao escolher uma tela
 const celular = matchMedia('(max-width: 760px)');
@@ -785,7 +949,67 @@ $('#menu').addEventListener('click', (e) => { if (celular.matches && e.target.cl
 renderTopo();
 $('#compPrev').onclick = () => shiftComp(-1);
 $('#compNext').onclick = () => shiftComp(1);
-$('#competencia').onchange = (e) => { if (/^\d{2}\/\d{4}$/.test(e.target.value)) trocarCompetencia(compISO(e.target.value)); };
+$('#competencia').onchange = (e) => {
+  const m = /^(\d{1,2})\/(\d{4})$/.exec(e.target.value.trim());
+  if (m && +m[1] >= 1 && +m[1] <= 12) return trocarCompetencia(compISO(e.target.value.trim()));
+  toast('Use o formato MM/AAAA, com mês de 01 a 12.');
+  e.target.value = compBR(state.entrada.competencia);
+};
 window.addEventListener('hashchange', () => { render(); $('#content').focus({ preventScroll: true }); window.scrollTo(0, 0); });
 if (!location.hash) location.replace('#/home');
 recalcular();
+
+// ---------------------------------------------------------------- stack e metodologia (botão discreto no rodapé)
+const STACK = [
+  ['Motor de cálculo', [
+    ['Rust → WebAssembly', 'Motor próprio (rateio-core) compilado para WebAssembly e otimizado (wasm-opt -Oz). Roda no navegador e no servidor com o mesmo código, sem diferença de resultado.'],
+    ['Números determinísticos', 'Mesma entrada, mesmo resultado, em qualquer máquina. Testes de regressão travam o resultado de bases fixas.'],
+  ]],
+  ['Otimização matemática', [
+    ['Fórmula clássica (L/M/N)', 'Regra do rateio ALFA: L = 30% do saldo quando a carga excede a oferta, M = demanda de crédito novo, N = M ÷ ΣM.'],
+    ['Water-filling (enchimento por níveis)', 'Método otimizado: distribui a injeção até cada UC atingir o seu consumo compensável, sem criar sobra enquanto há demanda. Usa o saldo antes de gerar crédito parado.'],
+    ['Empacotamento best-fit decrescente', 'Completa a carga mínima de 90% com o menor número de UCs sem saldo, escolhendo a maior que ainda cabe.'],
+    ['Carteira da concessão', 'Usina abaixo de 90% recebe UCs sem saldo do excedente de outra usina ALFA da mesma concessão e do mesmo CNPJ raiz, sem deixar a doadora abaixo do mínimo nem da injeção.'],
+    ['Programação linear inteira (MILP, HiGHS)', 'No rateio por usina do robô da Aferi: escolhe UCs e percentuais com variáveis binárias, projeção de saldo e penalidade de troca. Uma trava compara com o proporcional e fica com o melhor.'],
+    ['Arredondamento por maiores restos', 'Duas casas, soma exata de 100,00% e mínimo de 0,01% para quem permanece.'],
+  ]],
+  ['Modelagem e previsão', [
+    ['Projeção de saldo mês a mês', 'Memorial de 6 meses, cenário atual × novo: crédito novo = rateio × injeção prevista do mês; uso do saldo = mín(saldo, necessidade).'],
+    ['Previsão sazonal de injeção', 'Estimada da base × performance mediana dos últimos 12 meses. Sem estimada, mesmo mês do ano anterior com tendência. Sem histórico, índice sazonal do Sudeste.'],
+    ['Estatística robusta', 'Mediana e desvio absoluto mediano (MAD) para descartar meses fora da curva. Faixa de 80% (p10–p90) pelos quantis empíricos.'],
+    ['Fatura acumulada', 'Mês zerado seguido de mês bem acima da mediana conta como acumulado. Zeros no fim (fatura ainda não lida) ficam fora da média.'],
+  ]],
+  ['Regras e conformidade', [
+    ['Regras ALFA em código', 'Carga mínima de 90%, performance < 80% limitada a 90%, critérios de zerar fechados, UCs novas só sem saldo, nenhuma UC em duas usinas, ações Incluir/Manter/Zerar.'],
+    ['Regulação', 'Mesma área de concessão e mesmo titular no autoconsumo remoto (Lei 14.300/2022), créditos com validade de 60 meses (REN 1.000/2021).'],
+    ['18 validações automáticas', 'Soma de 100% por usina, duplicidade, UC nova com saldo, distribuidora, titular, GD III, saldo acima de 12 meses e outras, com bloqueio do envio quando há erro.'],
+  ]],
+  ['Dados e automação', [
+    ['Robô da base somente leitura', 'Rotas de escrita bloqueadas no cliente. Lê UCs, saldos, geração e o Relatório Gerencial.'],
+    ['Rotina diária', 'Vercel Cron duas vezes por dia, com rodadas encadeadas até ler todas as usinas, seguidas do rateio automático salvo por competência.'],
+    ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
+    ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],
+  ]],
+  ['Qualidade', [
+    ['Testes', 'Testes do motor em Rust (regras ALFA, sazonalidade, carteira e regressão), testes de unidade em TypeScript (adaptador, previsão, progresso da coleta) e testes ponta a ponta no navegador (Playwright).'],
+    ['Auditoria', 'Revisão de regras GD/ALFA e da interface antes de publicar. Build, lint e checagem de tipos sem erro.'],
+  ]],
+];
+function abrirStack() {
+  let d = $('#stackModal');
+  if (!d) {
+    d = document.createElement('div');
+    d.id = 'stackModal'; d.className = 'modal-fundo';
+    d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="stackTitulo">
+      <div class="modal-h"><h2 id="stackTitulo">Stack e metodologia</h2><span class="hint">motor v${esc(versao())}</span><button class="btn sm" id="stackFechar" aria-label="Fechar">✕</button></div>
+      <div class="modal-b">${STACK.map(([g, itens]) => `<section class="stk"><h3>${g}</h3><dl>${itens.map(([t, x]) => `<dt>${t}</dt><dd>${x}</dd>`).join('')}</dl></section>`).join('')}</div>
+    </div>`;
+    document.body.appendChild(d);
+    const fechar = () => d.classList.remove('open');
+    $('#stackFechar', d).onclick = fechar;
+    d.addEventListener('click', (e) => { if (e.target === d) fechar(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
+  }
+  d.classList.add('open');
+  $('#stackFechar', d).focus();
+}

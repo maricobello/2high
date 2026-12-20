@@ -8,7 +8,7 @@
   --primary-fg: #FFFFFF;
   --bc-ativo: #BD5C07;
   --rail-bg: #ECECEC;
-  --rail-fg: #8F8C8C;
+  --rail-fg: #6B6868;
   --rail-borda: #B1B1B1;
   --rail-agrup: #327EBF;
   --topbar-bg: #FFFFFF;
@@ -251,7 +251,7 @@ table.grid tfoot td { font-weight: 700; background: #F3F4F6; border-top: 1px sol
 .note { font-size: 12px; color: var(--muted); }
 .placeholder { padding: 40px; text-align: center; color: var(--muted); }
 .placeholder .skel { height: 12px; background: #EEF0F3; border-radius: 6px; margin: 10px auto; }
-.toast { position: fixed; right: 18px; bottom: 20px; background: #111827; color: #fff; padding: 10px 14px; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.2); opacity: 0; pointer-events: none; transform: translateY(6px); transition: all .2s; z-index: 60; max-width: 380px; font-size: 12.5px; }
+.toast { position: fixed; right: 18px; bottom: 20px; background: #111827; color: #fff; padding: 10px 14px; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.2); opacity: 0; pointer-events: none; transform: translateY(6px); transition: all .2s; z-index: 60; max-width: min(380px, calc(100vw - 36px)); font-size: 12.5px; }
 .toast.show { opacity: 1; transform: none; }
 .method-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--primary-soft); color: var(--primary-hover); border: 1px solid #FAD3B5; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -300,3 +300,63 @@ details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12p
 /* tabelas largas rolam dentro do card (não alargam a página no celular) */
 .grid-wrap { overflow-x: auto; max-width: 100%; }
 .card, .card-b, #tab, main#content { min-width: 0; }
+
+/* rotina vira botão (abre o log) */
+button.rotina { background: none; border: 0; font: inherit; font-size: 11.5px; cursor: pointer; }
+button.rotina:hover { color: var(--text); text-decoration: underline; }
+
+/* Log de atividades da coleta: painel lateral no visual da base */
+.log-drawer { position: fixed; top: var(--topbar-h); right: 0; bottom: 0; width: min(440px, 100vw); background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(0,0,0,.12); z-index: 55; display: flex; flex-direction: column; transform: translateX(105%); transition: transform .25s ease; }
+.log-drawer.open { transform: none; }
+.log-h { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.log-h h2 { font-size: 15px; margin: 0; }
+.log-h .btn { margin-left: auto; }
+.log-prog { padding: 14px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; }
+.log-pct { font-size: 30px; font-weight: 600; color: var(--primary); font-variant-numeric: tabular-nums; grid-row: span 2; min-width: 72px; }
+.log-fase { font-size: 12.5px; color: var(--muted); }
+.log-fase b { color: var(--text); font-weight: 600; }
+.log-bar { height: 8px; background: var(--grid-header-bg); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
+.log-bar span { display: block; height: 100%; width: 0; background: var(--primary); transition: width .4s ease; }
+.log-drawer.ativo .log-bar span { background-image: linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%); background-size: 16px 16px; animation: log-listras 1s linear infinite; }
+@keyframes log-listras { to { background-position: 16px 0; } }
+.log-lista { list-style: none; margin: 0; padding: 8px 14px; overflow-y: auto; flex: 1; font-size: 12.5px; }
+.lg { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 6px 0 6px 12px; border-bottom: 1px dashed var(--border); position: relative; line-height: 1.4; }
+.lg::before { content: ""; position: absolute; left: 0; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--secondary); }
+.lg.ok::before { background: var(--success); }
+.lg.aviso::before { background: var(--warning); }
+.lg.erro::before { background: var(--danger); }
+.lg.erro span { color: var(--danger); }
+.lg time { color: var(--muted); font-family: var(--font-mono); font-size: 11px; padding-top: 1px; }
+.log-f { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); justify-content: flex-end; flex-wrap: wrap; }
+
+/* Stack e metodologia: link discreto no rodapé + modal */
+.link-stack { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); text-decoration: underline dotted; cursor: pointer; }
+.link-stack:hover { color: var(--primary); }
+.modal-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 70; display: none; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow-y: auto; }
+.modal-fundo.open { display: flex; }
+.modal { background: var(--card); border-radius: 6px; width: min(860px, 100%); box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+.modal-h { display: flex; align-items: center; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.modal-h h2 { font-size: 16px; margin: 0; }
+.modal-h .btn { margin-left: auto; }
+.modal-b { padding: 6px 18px 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 4px 24px; }
+.stk h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--bc-ativo); margin: 14px 0 6px; }
+.stk dl { margin: 0; }
+.stk dt { font-weight: 600; font-size: 13px; margin-top: 8px; }
+.stk dd { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+
+/* foco visível e celular com alvos de toque maiores */
+.btn:focus-visible, .card-menu:focus-visible, .rail a:focus-visible, .tabs a:focus-visible, button.rotina:focus-visible, .link-stack:focus-visible { outline: 2px solid var(--rail-agrup); outline-offset: 2px; }
+.rail:focus-within { width: 250px; }
+.rail:focus-within .item span { opacity: 1; }
+@media (max-width: 760px) {
+  .modbar { position: static; }
+  .btn.sm, .arrow, #toggleSidebar { min-height: 40px; min-width: 40px; }
+  .modal-b { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .card-menu:hover { transform: none !important; }
+}
+.log-f [hidden] { display: none !important; }
+body:has(.log-drawer.open) .toast { right: calc(min(440px, 100vw) + 18px); }
+@media (max-width: 760px) { body:has(.log-drawer.open) .toast { right: 18px; bottom: 76px; } }

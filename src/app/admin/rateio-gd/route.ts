@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "9"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "11"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -35,14 +35,15 @@ const HTML = `<!DOCTYPE html>
         <input id="competencia" value="" size="7" aria-label="Competência">
         <button class="arrow" id="compNext" aria-label="Próxima competência">›</button>
       </label>
-      <span class="rotina" id="rotina">Rotina diária</span>
+      <button type="button" class="rotina" id="rotina" title="Ver o log da coleta">Rotina diária</button>
       <div class="top-spacer"></div>
       <button class="btn sm" id="btnColetar" title="Lê a base agora (somente leitura) e guarda no banco da Aferi">⟳ Coletar agora</button>
+      <button class="btn sm" id="btnLog" title="Log de atividades da coleta" aria-label="Log de atividades da coleta">☰ Log</button>
       <button class="btn primary sm" id="btnSalvar" title="Guarda este rateio no banco da Aferi, por competência">Salvar rateio</button>
       <span class="data-badge" id="dataBadge">Carregando…</span>
     </div>
     <main class="content" id="content" tabindex="-1"></main>
-    <footer class="footer" id="rodape">Módulo Rateio Inteligente GD (Aferi) no visual do sistema de origem · v<span id="ver">1.0</span> · motor Rust/WebAssembly. Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi. <a href="/admin/rateio">Voltar ao painel Aferi</a></footer>
+    <footer class="footer" id="rodape">Módulo Rateio Inteligente GD (Aferi) no visual do sistema de origem · v<span id="ver">1.0</span>. Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi. <a href="/admin/rateio">Voltar ao painel Aferi</a> · <button type="button" class="link-stack" id="btnStack">Stack e metodologia</button></footer>
   </div>
 </div>
 
