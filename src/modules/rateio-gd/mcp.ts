@@ -6,6 +6,7 @@ import "server-only";
  */
 import { z } from "zod";
 import type { createMcpHandler } from "mcp-handler";
+import { env } from "@/lib/env";
 import { coletar, competenciaAnterior, lerConfig, ultimaColeta } from "@/modules/base/coleta";
 import { rateioDoDia } from "./automatico";
 import { entradaDoBanco, listarCiclos } from "./banco";
@@ -27,7 +28,7 @@ const texto = (o: unknown) => ({ content: [{ type: "text" as const, text: typeof
 const falha = (msg: string) => ({ ...texto(msg), isError: true });
 
 /** Roda o motor nos dois métodos com os dados guardados da competência e empresa. */
-async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado") {
+export async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado") {
   const comp = competencia ?? competenciaAnterior();
   const dados = await entradaDoBanco(comp, empresaPedida(empresa));
   if (!dados.entrada || !dados.entrada.ucs.length) return { dados, r: null, alt: null };
@@ -114,7 +115,7 @@ export function registrarFerramentas(server: Servidor) {
     {
       title: "Curva de usinas agressoras",
       description:
-        "Curva ABC das usinas que mais custam à ALFA (crédito que sobra parado + consumo sem crédito, em R$ pela tarifa das UCs), quanto o novo rateio recupera e as ações de cada usina pelas regras ALFA. Use para priorizar onde agir para maximizar o ganho da ALFA.",
+        "Curva ABC das usinas pela perda evitável (consumo pago à distribuidora enquanto sobra crédito na mesma usina, em R$ pela tarifa das UCs), a economia de caixa do novo rateio e as ações de cada usina pelas regras ALFA. Use para priorizar onde agir para maximizar o ganho da ALFA.",
       inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, top: z.number().int().min(1).max(200).optional().describe("Quantas usinas listar (padrão 20).") }),
       annotations: leitura,
     },
@@ -152,6 +153,34 @@ export function registrarFerramentas(server: Servidor) {
       annotations: leitura,
     },
     async ({ limite }) => texto(await listarCiclos(limite ?? 20)),
+  );
+
+  server.registerTool(
+    "dossie_pdf",
+    {
+      title: "Dossiê executivo em PDF (prontuário do rateio)",
+      description:
+        "Gera o prontuário do rateio em PDF com os dados guardados: indicadores do rateio atual, da fórmula clássica e do otimizado lado a lado, classificação de risco por usina, gráficos (saldo projetado, consumo sem crédito, carga, performance, curva ABC, previsão de injeção), hipóteses diagnósticas, conduta e prognóstico. Devolve o link de download (abre para quem está logado no admin da Aferi) e o resumo do documento.",
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO }),
+      annotations: leitura,
+    },
+    async ({ competencia, empresa, metodo }) => {
+      const { gerarDossiePdf } = await import("./dossie-servidor");
+      const d = await gerarDossiePdf({ competencia, empresa: empresaPedida(empresa), metodo });
+      if (!d) return semDados(competencia, empresa, []);
+      const q = new URLSearchParams({ competencia: d.competencia, empresa: d.empresa, ...(metodo ? { metodo } : {}) });
+      return texto({
+        prontuario: d.numero,
+        arquivo: d.nome,
+        folhas: d.folhas,
+        tamanho_kb: Math.round(d.bytes.length / 1024),
+        empresa: d.empresa,
+        competencia: d.competencia,
+        foto_da_base: d.fotoDaBase,
+        link: `${env.appUrl}/api/rateio-gd/dossie?${q}`,
+        como_abrir: "Abra o link no navegador logado no admin da Aferi (ou envie a mesma chave do MCP no cabeçalho Authorization: Bearer). Na tela do Rateio GD, o botão Exportar PDF gera o mesmo dossiê.",
+      });
+    },
   );
 
   server.registerTool(

@@ -24,7 +24,9 @@ describe("curva de usinas agressoras (motor real, base de demonstração)", () =
     const ordem = c.itens.map((x) => x.classe).join("");
     expect(ordem).toMatch(/^A+B*C*$/);
     expect(c.total.perdaAtualRs).toBeCloseTo(c.itens.reduce((a, x) => a + x.perdaAtualRs, 0), 6);
-    expect(c.total.recuperavelRs).toBeCloseTo(c.total.perdaAtualRs - c.total.perdaNovoRs, 6);
+    const t = c.total as unknown as { recuperavelRs: number; semCreditoAtualRs: number; semCreditoNovoRs: number; perdaAtualRs: number };
+    expect(t.recuperavelRs).toBeCloseTo(t.semCreditoAtualRs - t.semCreditoNovoRs, 6);
+    expect(t.perdaAtualRs).toBeLessThanOrEqual(t.semCreditoAtualRs + 1e-6);
     expect(c.concentracao.fracaoPerda).toBeGreaterThan(0);
   });
 
@@ -58,29 +60,36 @@ describe("conta conferível à mão", () => {
     ],
     projecoes: [
       { escopo: "1", pontos: [{ sobraAtualKwh: 0, sobraNovoKwh: 0, descobertoAtualKwh: 100, descobertoNovoKwh: 50 }, { sobraAtualKwh: 0, sobraNovoKwh: 0, descobertoAtualKwh: 100, descobertoNovoKwh: 50 }] },
-      { escopo: "2", pontos: [{ sobraAtualKwh: 400, sobraNovoKwh: 300, descobertoAtualKwh: 0, descobertoNovoKwh: 0 }, { sobraAtualKwh: 400, sobraNovoKwh: 300, descobertoAtualKwh: 0, descobertoNovoKwh: 0 }] },
+      { escopo: "2", pontos: [{ sobraAtualKwh: 400, sobraNovoKwh: 300, descobertoAtualKwh: 100, descobertoNovoKwh: 50 }, { sobraAtualKwh: 400, sobraNovoKwh: 300, descobertoAtualKwh: 100, descobertoNovoKwh: 50 }] },
     ],
   };
 
-  it("perda = (sobra + descoberto) × tarifa média ponderada pelo compensável", () => {
+  it("perda evitável = mín(sobra, sem crédito) × tarifa; economia = sem crédito a menos × tarifa", () => {
     const c: Curva = curvaAgressoras(base);
     const u2 = c.itens.find((x) => x.id === "2")!;
-    // tarifa U2 = (0,5×100 + 0,8×300) / 400 = 0,725; perda atual = 400 × 0,725 = 290; novo = 300 × 0,725 = 217,5
-    expect(u2.perdaAtualRs).toBeCloseTo(290, 6);
-    expect(u2.perdaNovoRs).toBeCloseTo(217.5, 6);
-    expect(u2.recuperavelRs).toBeCloseTo(72.5, 6);
+    // tarifa U2 = (0,5×100 + 0,8×300) / 400 = 0,725
+    // perda evitável atual = mín(400, 100) × 0,725 = 72,5; nova = mín(300, 50) × 0,725 = 36,25
+    // economia = (100 − 50) × 0,725 = 36,25
+    expect(u2.perdaAtualRs).toBeCloseTo(72.5, 6);
+    expect(u2.perdaNovoRs).toBeCloseTo(36.25, 6);
+    expect(u2.recuperavelRs).toBeCloseTo(36.25, 6);
     const u1 = c.itens.find((x) => x.id === "1")!;
-    expect(u1.perdaAtualRs).toBeCloseTo(100, 6);
+    // U1 não tem sobra: os 100 kWh sem crédito são falta de geração (perda evitável 0), mas o novo rateio economiza 50 × 1,0
+    expect(u1.perdaAtualRs).toBeCloseTo(0, 6);
+    expect((u1 as unknown as { faltaGeracaoAtualKwh: number }).faltaGeracaoAtualKwh).toBeCloseTo(100, 6);
+    expect(u1.recuperavelRs).toBeCloseTo(50, 6);
+    expect(c.total.recuperavelRs).toBeCloseTo(86.25, 6);
     expect(c.itens.map((x) => x.id)).toEqual(["2", "1"]);
     expect(c.itens[0].classe).toBe("A");
+    expect(c.itens[1].classe).toBe("C");
   });
 
   it("ações pelas regras ALFA", () => {
     const c: Curva = curvaAgressoras(base);
     const regras = (id: string) => c.itens.find((x) => x.id === id)!.acoes.map((a) => a.regra);
     expect(regras("1")).toEqual(expect.arrayContaining(["performance"]));
-    // U2: carga 60% < 90%, saldo 2000 > 12 × 100, sobra 300 > 5% de 1000, sem distribuidora
-    expect(regras("2")).toEqual(["carga", "saldo", "sobra", "cadastro"]);
+    // U2: carga 60% < 90%, saldo 2000 > 12 × 100, sobra 300 > 5% de 1000, 50 sem crédito > 5% de 600, sem distribuidora
+    expect(regras("2")).toEqual(["carga", "saldo", "sobra", "descoberto", "cadastro"]);
   });
 
   it("sem tarifa na usina usa a mediana geral e marca como estimada", () => {
@@ -107,7 +116,7 @@ describe("tarifa implausível da base (só no nosso cálculo)", () => {
       { usinaId: "1", distribuidora: "ENEL CE", pctAtual: 20, pctNovo: 20, tarifaRsKwh: 16.82, compensavelKwhMes: 4000, saldoKwh: 0 },
       { usinaId: "1", distribuidora: "ENEL CE", pctAtual: 20, pctNovo: 20, tarifaRsKwh: 0.002, compensavelKwhMes: 100, saldoKwh: 0 },
     ],
-    projecoes: [{ escopo: "1", pontos: [{ sobraAtualKwh: 100, sobraNovoKwh: 0, descobertoAtualKwh: 0, descobertoNovoKwh: 0 }] }],
+    projecoes: [{ escopo: "1", pontos: [{ sobraAtualKwh: 100, sobraNovoKwh: 0, descobertoAtualKwh: 150, descobertoNovoKwh: 0 }] }],
   };
 
   it("troca a tarifa fora da faixa pela mediana da distribuidora e avisa", () => {

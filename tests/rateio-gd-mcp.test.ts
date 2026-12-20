@@ -36,8 +36,11 @@ describe("resumos do MCP (motor real, base de demonstração)", () => {
   it("agressoras: totais batem com a soma, ordem pela perda e ações em texto", () => {
     const o = resumoAgressoras(rodar("classico"), rodar("otimizado"), 5);
     expect(o.usinas).toHaveLength(Math.min(5, o.total_usinas));
-    for (let i = 1; i < o.usinas.length; i++) expect((o.usinas[i - 1] as { perda_hoje_rs_mes: number }).perda_hoje_rs_mes).toBeGreaterThanOrEqual(o.usinas[i].perda_hoje_rs_mes);
-    expect(Math.abs(o.total.recuperavel_rs_mes - (o.total.perda_hoje_rs_mes - o.total.perda_com_novo_rateio_rs_mes))).toBeLessThanOrEqual(1);
+    for (let i = 1; i < o.usinas.length; i++) expect((o.usinas[i - 1] as { perda_evitavel_hoje_rs_mes: number }).perda_evitavel_hoje_rs_mes).toBeGreaterThanOrEqual(o.usinas[i].perda_evitavel_hoje_rs_mes);
+    // economia = consumo sem crédito a menos (caixa pago à distribuidora)
+    expect(Math.abs(o.total.economia_novo_rateio_rs_mes - (o.total.consumo_sem_credito_hoje_rs_mes - o.total.consumo_sem_credito_novo_rs_mes))).toBeLessThanOrEqual(1);
+    // a perda evitável nunca passa do consumo pago sem crédito
+    expect(o.total.perda_evitavel_hoje_rs_mes).toBeLessThanOrEqual(o.total.consumo_sem_credito_hoje_rs_mes + 1);
     expect(o.usinas.every((u: { classe: string; acoes: unknown }) => ["A", "B", "C"].includes(u.classe) && Array.isArray(u.acoes))).toBe(true);
     expect(o.metodologia).toMatch(/80%/);
   });

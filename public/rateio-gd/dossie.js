@@ -50,6 +50,10 @@ const mwh = (kwh) => (ok(kwh) ? N0.format(kwh / 1000) : '—');
 const pct = (x) => (ok(x) ? `${N1.format(x * 100)}%` : '—');
 const pct0 = (x) => (ok(x) ? `${N0.format(x * 100)}%` : '—');
 const brl = (v) => (ok(v) ? `R$ ${N0.format(v)}` : '—');
+// emissão sempre no horário de Brasília (o servidor roda em UTC)
+const FUSO = { timeZone: 'America/Sao_Paulo' };
+const dataBR = (d) => d.toLocaleDateString('pt-BR', FUSO);
+const horaBR = (d) => d.toLocaleTimeString('pt-BR', { ...FUSO, hour: '2-digit', minute: '2-digit' });
 const comp = (c) => (c ? `${c.slice(5, 7)}/${c.slice(0, 4)}` : '');
 const soma = (xs, f) => xs.reduce((a, x) => a + (f(x) || 0), 0);
 const corta = (doc, s, w) => {
@@ -470,8 +474,12 @@ export function exames(d) {
   g('UCs');
   e('UCs no rateio', ka.ucsAtual, kc?.ucsNovo, ko?.ucsNovo, '—', f0);
   e('Incluir · Zerar · Transferidas', null, kc ? `${f0(kc.incluidas)} · ${f0(kc.zeradas)} · ${f0(kc.realocadas)}` : null, ko ? `${f0(ko.incluidas)} · ${f0(ko.zeradas)} · ${f0(ko.realocadas)}` : null, 'regras ALFA', (v) => v ?? '—');
-  g('Estimativa financeira (R$/mês)');
-  e('Perda: crédito parado + consumo sem crédito', curva.total.perdaAtualRs, curvaCl?.total.perdaNovoRs, curvaOt?.total.perdaNovoRs, 'quanto menor, melhor', brl, () => '', -1);
+  g('Estimativa financeira (R$/mês, tarifa das UCs)');
+  e('Consumo pago sem crédito (custo na fatura)', curva.total.semCreditoAtualRs, curvaCl?.total.semCreditoNovoRs, curvaOt?.total.semCreditoNovoRs, 'quanto menor, melhor', brl, () => '', -1);
+  e('Economia do novo rateio (sem crédito a menos)', null, curvaCl?.total.recuperavelRs, curvaOt?.total.recuperavelRs, 'quanto maior, melhor', brl, () => '', 1);
+  e('Perda evitável (pago com crédito sobrando na usina)', curva.total.perdaAtualRs, curvaCl?.total.perdaNovoRs, curvaOt?.total.perdaNovoRs, 'o que o rateio resolve', brl, () => '', -1);
+  e('Falta de geração (MWh/mês, sem crédito acima da sobra)', curva.total.faltaGeracaoAtualKwh, curvaCl?.total.faltaGeracaoNovoKwh, curvaOt?.total.faltaGeracaoNovoKwh, 'cobrar a geradora / mais GD', mwh);
+  e('Crédito parado (vira saldo da ALFA)', curva.total.creditoParadoAtualRs, curvaCl?.total.creditoParadoNovoRs, curvaOt?.total.creditoParadoNovoRs, 'quanto menor, melhor', brl, () => '', -1);
   e('Saldo ocioso acima do limite (R$, estoque)', curva.total.saldoOciosoRs, curvaCl?.total.saldoOciosoRs, curvaOt?.total.saldoOciosoRs, '0', brl, (v) => (v > 0 ? 'A' : ''));
   g('Qualidade do lote');
   e('Erros de validação', null, d.errosCl, d.errosOt, '0', f0, (v) => (v > 0 ? 'A' : ''), -1);
@@ -493,7 +501,7 @@ function folhaRosto(doc, d) {
   doc.setFontSize(10.5);
   doc.setTextColor(255, 255, 255);
   doc.text(d.numero, W - M, 15.5, { align: 'right' });
-  texto(doc, `Emitido em ${d.emissao.toLocaleDateString('pt-BR')} às ${d.emissao.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`, W - M, 20.5, { t: 6.6, cor: [205, 225, 230], align: 'right' });
+  texto(doc, `Emitido em ${dataBR(d.emissao)} às ${horaBR(d.emissao)}`, W - M, 20.5, { t: 6.6, cor: [205, 225, 230], align: 'right' });
   doc.setFillColor(...SERIE.classico);
   doc.rect(0, 30, W, 0.9, 'F');
 
@@ -523,7 +531,7 @@ function folhaRosto(doc, d) {
   y += 30;
 
   // 2. classificação de risco
-  y = titulo(doc, 2, 'Classificação de risco', y, 'cores de triagem por usina, pela perda estimada e pelas regras ALFA');
+  y = titulo(doc, 2, 'Classificação de risco', y, 'cores de triagem por usina, pela perda evitável e pelas regras ALFA');
   const total = d.itens.length || 1;
   let bx = M;
   for (const t of TRIAGEM) {
@@ -545,7 +553,7 @@ function folhaRosto(doc, d) {
     texto(doc, `${d.porTriagem[t.k]} usina${d.porTriagem[t.k] === 1 ? '' : 's'}`, cx + 4.2, y + 3.4, { t: 6.4, cor: C.mudo });
   });
   y += 6.5;
-  y = paragrafo(doc, 'Vermelho: classe A da perda e fora da regra de performance ou de carga. Laranja: classe A ou performance abaixo do mínimo. Amarelo: classe B, carga abaixo do mínimo ou saldo acima do limite. Verde: alguma ação pendente. Azul: dentro das regras.', M, y, CW, { t: 6.4, cor: C.mudo }) + 3;
+  y = paragrafo(doc, 'Vermelho: classe A da perda evitável e fora da regra de performance ou de carga. Laranja: classe A ou performance abaixo do mínimo. Amarelo: classe B, carga abaixo do mínimo ou saldo acima do limite. Verde: alguma ação pendente. Azul: dentro das regras.', M, y, CW, { t: 6.4, cor: C.mudo }) + 3;
 
   // 3. sinais vitais
   y = titulo(doc, 3, 'Sinais vitais', y, 'novo rateio no método em uso; atual e outro método abaixo');
@@ -593,7 +601,7 @@ function folhaRosto(doc, d) {
     const t = TRI[it.triagem];
     quadrado(doc, M, y - 2.7, 3, t.cor);
     texto(doc, it.nome, M + 4.6, y, { t: 7.4, b: true, maxW: 92 });
-    texto(doc, `${t.nome} · perda ${brl(it.perdaAtualRs)}/mês → ${brl(it.perdaNovoRs)}`, W - M, y, { t: 6.8, cor: C.mudo, align: 'right' });
+    texto(doc, `${t.nome} · perda evitável ${brl(it.perdaAtualRs)}/mês → ${brl(it.perdaNovoRs)}`, W - M, y, { t: 6.8, cor: C.mudo, align: 'right' });
     y = paragrafo(doc, it.acoes[0]?.texto || 'Acompanhar.', M + 4.6, y + 3.4, CW - 4.6, { t: 6.6, cor: C.mudo }) + 1.6;
   }
   if (!prior.length) {
@@ -653,7 +661,9 @@ export function resumoExecutivo(d) {
   const kn = emUso === 'otimizado' ? ko : kc;
   if (kn) out.push(`Saldo em ${hz} meses no mesmo universo de UCs: ${mwh(ka.saldoFimUniversoAtualKwh)} MWh mantendo o rateio atual e ${mwh(kn.saldoFimUniversoNovoKwh)} MWh com o novo (${kn.saldoFimUniversoNovoKwh <= ka.saldoFimUniversoAtualKwh ? `${mwh(ka.saldoFimUniversoAtualKwh - kn.saldoFimUniversoNovoKwh)} MWh de crédito parado a menos` : `${mwh(kn.saldoFimUniversoNovoKwh - ka.saldoFimUniversoAtualKwh)} MWh a mais`}).`);
   if (kn) out.push(`Movimentação de UCs: incluir ${f0(kn.incluidas)}, zerar ${f0(kn.zeradas)} e transferir ${f0(kn.realocadas)}; ${f0(kn.ucsNovo)} UCs ficam no rateio.`);
-  out.push(`Perda estimada (crédito parado + consumo sem crédito, pela tarifa das UCs): ${brl(curva.total.perdaAtualRs)}/mês hoje e ${brl(curva.total.perdaNovoRs)}/mês com o novo rateio; ${curva.concentracao.usinasA} usina(s) somam ${pct(curva.concentracao.fracaoPerda)} da perda.`);
+  const { curvaCl, curvaOt } = d;
+  out.push(`Consumo pago à distribuidora sem crédito: ${brl(curva.total.semCreditoAtualRs)}/mês hoje${curvaCl ? `, ${brl(curvaCl.total.semCreditoNovoRs)} na fórmula clássica` : ''}${curvaOt ? ` e ${brl(curvaOt.total.semCreditoNovoRs)} no otimizado` : ''}; economia do novo rateio de ${brl(curvaCl?.total.recuperavelRs)}/mês (clássico) e ${brl(curvaOt?.total.recuperavelRs)}/mês (otimizado).`);
+  out.push(`Perda evitável (consumo pago enquanto sobra crédito na mesma usina): ${brl(curva.total.perdaAtualRs)}/mês hoje e ${brl(curva.total.perdaNovoRs)}/mês com o novo rateio; ${curva.concentracao.usinasA} usina(s) somam ${pct(curva.concentracao.fracaoPerda)} dela. Falta de geração de ${mwh(curva.total.faltaGeracaoAtualKwh)} MWh/mês não é resolvida pelo rateio.`);
   const erros = emUso === 'otimizado' ? d.errosOt : d.errosCl;
   out.push(erros ? `Validação: ${erros} erro(s) a corrigir antes do envio à distribuidora.` : 'Validação: nenhum erro; lote apto para envio à distribuidora (alertas explicados na seção de validação).');
   return out;
@@ -785,14 +795,14 @@ function folhaImagens2(doc, d) {
 
 function folhaImagens3(doc, autoTable, d) {
   let y = titulo(doc, 10, 'Exames de imagem · curva ABC e previsão', TOPO + 4);
-  texto(doc, 'Curva ABC da perda (acumulado)', M, y, { t: 8, b: true });
+  texto(doc, 'Curva ABC da perda evitável (acumulado)', M, y, { t: 8, b: true });
   texto(doc, `${d.curva.concentracao.usinasA} usina(s) = ${pct(d.curva.concentracao.fracaoPerda)} da perda`, W - M, y, { t: 6.4, cor: C.mudo, align: 'right' });
   grafAbc(doc, { x: M, y: y + 2, w: CW, h: 58, itens: d.itens });
   y += 64;
   const top = d.itens.filter((x) => x.perdaAtualRs > 0).slice(0, 10);
   y = tabela(doc, autoTable, {
     startY: y,
-    head: [['#', 'Usina (10 maiores perdas)', 'Risco', 'Perda hoje', 'Clássico', 'Otimizado', 'Tarifa R$/kWh']],
+    head: [['#', 'Usina (10 maiores perdas evitáveis)', 'Risco', 'Perda hoje', 'Clássico', 'Otimizado', 'Tarifa R$/kWh']],
     body: top.map((it, i) => [String(i + 1), it.nome, TRI[it.triagem].nome, brl(it.perdaAtualRs), brl(d.curvaCl?.itens.find((x) => x.id === it.id)?.perdaNovoRs), brl(d.curvaOt?.itens.find((x) => x.id === it.id)?.perdaNovoRs), `${N2.format(it.tarifa)}${it.ucsTarifaCorrigida ? ' †' : ''}`]),
     columnStyles: { 0: { cellWidth: 7, halign: 'right' }, 1: { cellWidth: 70 }, 2: { cellWidth: 17 }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
     didParseCell: (h) => {
@@ -805,7 +815,7 @@ function folhaImagens3(doc, autoTable, d) {
     },
   });
   y += 3;
-  y = paragrafo(doc, 'R$/mês. † tarifa implausível na base: no cálculo vale a mediana da distribuidora. Perda = (crédito que sobra e vira saldo + consumo pago à distribuidora por falta de crédito) × tarifa das UCs; inclui o consumo acima do que a usina gera.', M, y + 1, CW, { t: 6.2, cor: C.mudo }) + 4;
+  y = paragrafo(doc, 'R$/mês. † tarifa implausível na base: no cálculo vale a mediana da distribuidora. Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa das UCs. O consumo sem crédito acima da sobra é falta de geração e o crédito que sobra vira saldo da ALFA: nenhum dos dois entra na perda.', M, y + 1, CW, { t: 6.2, cor: C.mudo }) + 4;
   const lista = d.previsao;
   if (!lista.length) {
     paragrafo(doc, 'Previsão de injeção: aparece quando houver histórico de injeção da base guardado (dados fictícios usam a média em todos os meses).', M, y, CW, { t: 7, cor: C.mudo });
@@ -927,7 +937,7 @@ function folhaAnexo(doc, autoTable, d) {
   const itens = d.itens;
   tabela(doc, autoTable, {
     startY: y,
-    head: [['#', 'Risco', 'Usina', 'Distribuidora', 'Perf.', 'Carga atual', 'Cláss.', 'Otim.', 'Saldo hoje (MWh)', 'Perda R$/mês', 'Conduta principal']],
+    head: [['#', 'Risco', 'Usina', 'Distribuidora', 'Perf.', 'Carga atual', 'Cláss.', 'Otim.', 'Saldo hoje (MWh)', 'Perda evit. R$/mês', 'Conduta principal']],
     body: itens.map((it, i) => [String(i + 1), TRI[it.triagem].nome, it.nome, it.distribuidora || '—', pct(it.performance), pct(it.cargaAtual), pct(it.cargaCl), pct(it.cargaOt), mwh(d.res.usinas.find((u) => u.id === it.id)?.saldoAtualKwh), brl(it.perdaAtualRs), it.acoes[0]?.texto || 'Dentro das regras.']),
     styles: { font: 'Geist', fontSize: 5.9, cellPadding: 0.9, textColor: C.tinta, lineColor: C.linha, lineWidth: 0.12, overflow: 'linebreak', valign: 'middle' },
     headStyles: { fillColor: C.cabeca, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 5.8 },
@@ -962,7 +972,7 @@ function folhaTermo(doc, d) {
     'Rateio novo: fórmula clássica da planilha ALFA (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
     'Regras ALFA aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo conta como 0; UCs novas só da base de faturas e só sem saldo.',
     'Projeção mês a mês por UC: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Os créditos novos são os mesmos nos três cenários.',
-    'Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',
+    'Financeiro: consumo sem crédito × tarifa é o que a ALFA paga à distribuidora; economia do novo rateio = consumo sem crédito a menos; perda evitável = parte paga enquanto sobrava crédito na mesma usina. Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',
   ];
   for (const s of notas) y = paragrafo(doc, s, M, y, CW, { t: 6.8, cor: C.mudo }) + 1.6;
   y += 14;
@@ -998,7 +1008,7 @@ function moldura(doc, d) {
     doc.setDrawColor(...C.linha);
     doc.setLineWidth(0.2);
     doc.line(M, H - 10, W - M, H - 10);
-    texto(doc, `Prontuário ${d.numero} · emitido em ${d.emissao.toLocaleDateString('pt-BR')} · estimativas, não garantia de resultado · dados da base em somente leitura`, M, H - 6, { t: 5.8, cor: C.mudo });
+    texto(doc, `Prontuário ${d.numero} · emitido em ${dataBR(d.emissao)} · estimativas, não garantia de resultado · dados da base em somente leitura`, M, H - 6, { t: 5.8, cor: C.mudo });
     texto(doc, `Folha ${pg} de ${total}`, W - M, H - 6, { t: 6.4, b: true, cor: C.tinta, align: 'right' });
   }
 }

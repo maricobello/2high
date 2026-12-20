@@ -1,12 +1,13 @@
 // Usinas agressoras: quanto cada usina custa à ALFA na competência e o que fazer, pelas regras ALFA.
 // Módulo puro (sem DOM), usado pela tela e pelos testes. Entrada: o resultado do motor (calcular).
 //
-// Perda (R$/mês) = (crédito parado + consumo descoberto) × tarifa média das UCs da usina.
-//  - crédito parado: crédito gerado que sobrou no mês e virou saldo sem uso (projeção do motor);
-//  - consumo descoberto: consumo compensável das UCs da usina pago à distribuidora por falta de crédito.
-// Os dois vêm da projeção mês a mês do motor, nos cenários do rateio atual e do novo.
-// Energia contratada e não entregue (performance) não entra na soma: ela já aparece como consumo
-// descoberto; fica como regra e ação (cobrar a geradora).
+// Da projeção mês a mês do motor (cenário atual e novo), por usina:
+//  - crédito parado: crédito gerado que sobrou no mês e virou saldo (continua da ALFA: é dinheiro parado);
+//  - consumo sem crédito: consumo compensável pago à distribuidora (o custo que a ALFA paga de fato).
+// Perda evitável (R$/mês) = mín(crédito parado, consumo sem crédito) no mês × tarifa: consumo pago
+// enquanto sobrava crédito na mesma usina, o que só existe por causa do rateio. O consumo sem crédito
+// acima disso é falta de geração (nenhum rateio resolve: ação é cobrar a geradora ou buscar mais GD).
+// Economia do novo rateio (R$/mês) = (consumo sem crédito atual − novo) × tarifa: caixa a menos pago.
 //
 // Tarifa: o R$/kWh da base vem da fatura (valor ÷ consumo) e às vezes sai absurdo (R$ 16/kWh,
 // R$ 0,002/kWh) em fatura parcial, acumulada ou com ajuste. Só no nosso cálculo, a UC com tarifa
@@ -84,6 +85,8 @@ function mediasDaProjecao(p) {
     sobraNovo: soma(pts, (x) => x.sobraNovoKwh) / n,
     descobertoAtual: soma(pts, (x) => x.descobertoAtualKwh) / n,
     descobertoNovo: soma(pts, (x) => x.descobertoNovoKwh) / n,
+    evitavelAtual: soma(pts, (x) => Math.min(x.sobraAtualKwh || 0, x.descobertoAtualKwh || 0)) / n,
+    evitavelNovo: soma(pts, (x) => Math.min(x.sobraNovoKwh || 0, x.descobertoNovoKwh || 0)) / n,
     meses: pts.length,
   };
 }
@@ -115,8 +118,6 @@ export function curvaAgressoras(r, alt = null) {
     const atuais = ls.filter((l) => l.pctAtual > 0);
     const tarifa = tarifaDaUsina(atuais.length ? atuais : ls, refs.de(u.distribuidora));
     const m = mediasDaProjecao(proj.get(u.id));
-    const perdaKwhAtual = m.sobraAtual + m.descobertoAtual;
-    const perdaKwhNovo = m.sobraNovo + m.descobertoNovo;
     const saldoOciosoKwh = soma(atuais, (l) => Math.max(0, l.saldoKwh - mesesSaldo * l.compensavelKwhMes));
     const naoEntregueKwh = Math.max(0, u.contratadaKwhMes - u.injetadaMediaKwh);
     const ma = alt ? mediasDaProjecao(projAlt.get(u.id)) : null;
@@ -140,16 +141,27 @@ export function curvaAgressoras(r, alt = null) {
       tarifabase: tarifa.tarifabase,
       ucsTarifaCorrigida: tarifa.ucsCorrigidas,
       kwhTarifaCorrigida: tarifa.kwhCorrigido,
-      perdaAtualRs: perdaKwhAtual * tarifa.valor,
-      perdaNovoRs: perdaKwhNovo * tarifa.valor,
-      perdaAltRs: ma ? (ma.sobraNovo + ma.descobertoNovo) * tarifa.valor : null,
+      evitavelAtualKwh: m.evitavelAtual,
+      evitavelNovoKwh: m.evitavelNovo,
+      faltaGeracaoAtualKwh: m.descobertoAtual - m.evitavelAtual,
+      faltaGeracaoNovoKwh: m.descobertoNovo - m.evitavelNovo,
+      perdaAtualRs: m.evitavelAtual * tarifa.valor,
+      perdaNovoRs: m.evitavelNovo * tarifa.valor,
+      perdaAltRs: ma ? ma.evitavelNovo * tarifa.valor : null,
+      semCreditoAtualRs: m.descobertoAtual * tarifa.valor,
+      semCreditoNovoRs: m.descobertoNovo * tarifa.valor,
+      semCreditoAltRs: ma ? ma.descobertoNovo * tarifa.valor : null,
+      creditoParadoAtualRs: m.sobraAtual * tarifa.valor,
+      creditoParadoNovoRs: m.sobraNovo * tarifa.valor,
       saldoOciosoRs: saldoOciosoKwh * tarifa.valor,
       acoes: [],
       classe: 'C',
       acumulado: 0,
       participacao: 0,
     };
-    item.recuperavelRs = item.perdaAtualRs - item.perdaNovoRs;
+    // economia de caixa: consumo sem crédito a menos com o novo rateio
+    item.recuperavelRs = item.semCreditoAtualRs - item.semCreditoNovoRs;
+    item.recuperavelAltRs = ma ? item.semCreditoAtualRs - item.semCreditoAltRs : null;
     item.acoes = acoesDaUsina(u, item, { cargaMin, perfMin, mesesSaldo });
     return item;
   });
@@ -164,8 +176,16 @@ export function curvaAgressoras(r, alt = null) {
     saldoOciosoKwh: soma(itens, (x) => x.saldoOciosoKwh),
     naoEntregueKwh: soma(itens, (x) => x.naoEntregueKwh),
     ucsTarifaCorrigida: soma(itens, (x) => x.ucsTarifaCorrigida),
+    semCreditoAtualRs: soma(itens, (x) => x.semCreditoAtualRs),
+    semCreditoNovoRs: soma(itens, (x) => x.semCreditoNovoRs),
+    semCreditoAltRs: alt ? soma(itens, (x) => x.semCreditoAltRs) : null,
+    creditoParadoAtualRs: soma(itens, (x) => x.creditoParadoAtualRs),
+    creditoParadoNovoRs: soma(itens, (x) => x.creditoParadoNovoRs),
+    faltaGeracaoAtualKwh: soma(itens, (x) => x.faltaGeracaoAtualKwh),
+    faltaGeracaoNovoKwh: soma(itens, (x) => x.faltaGeracaoNovoKwh),
   };
-  total.recuperavelRs = total.perdaAtualRs - total.perdaNovoRs;
+  total.recuperavelRs = total.semCreditoAtualRs - total.semCreditoNovoRs;
+  total.recuperavelAltRs = alt ? total.semCreditoAtualRs - total.semCreditoAltRs : null;
   let acc = 0;
   for (const it of itens) {
     const antes = total.perdaAtualRs > 0 ? acc / total.perdaAtualRs : 1;
@@ -180,7 +200,8 @@ export function curvaAgressoras(r, alt = null) {
     fracaoUsinas: itens.length ? a.length / itens.length : 0,
     fracaoPerda: total.perdaAtualRs > 0 ? soma(a, (x) => x.perdaAtualRs) / total.perdaAtualRs : 0,
   };
-  const metodoMelhor = alt && total.perdaAltRs != null && total.perdaAltRs < total.perdaNovoRs - 0.005 * Math.max(1, total.perdaNovoRs)
+  // método melhor = o que deixa a ALFA pagar menos à distribuidora (consumo sem crédito)
+  const metodoMelhor = alt && total.semCreditoAltRs != null && total.semCreditoAltRs < total.semCreditoNovoRs - 0.005 * Math.max(1, total.semCreditoNovoRs)
     ? alt.params?.metodo || null
     : null;
   return { itens, total, concentracao, tarifaReferencia, metodoMelhor };
