@@ -363,3 +363,28 @@ body:has(.log-drawer.open) .toast { right: calc(min(440px, 100vw) + 18px); }
 @media (max-width: 760px) { body:has(.log-drawer.open) .toast { right: 18px; bottom: 76px; } }
 .log-fundo { display: none; }
 @media (max-width: 760px) { .log-drawer { width: calc(100vw - 40px); } body:has(.log-drawer.open) .log-fundo { display: block; position: fixed; inset: 0; background: rgba(17, 24, 39, .35); z-index: 54; } }
+/* usinas agressoras */
+.agr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; margin-top: 14px; }
+.axis .ref { stroke: var(--muted); stroke-dasharray: 4 3; stroke-width: 1; }
+.axis .ref-t { font-size: 10.5px; fill: var(--muted); }
+.abc-area { fill: var(--series-atual); opacity: .08; }
+.abc-linha { fill: none; stroke: var(--series-atual); stroke-width: 2; }
+.abc-pt { stroke: var(--card); stroke-width: 2; fill: var(--series-atual); }
+.abc-pt.cA { fill: #A61E22; }
+.abc-pt.cB { fill: #B7791F; }
+.agr-barras { display: grid; gap: 6px; }
+.agr-l { display: grid; grid-template-columns: minmax(120px, 38%) 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+.agr-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agr-b { display: grid; gap: 2px; }
+.agr-b i { display: block; height: 7px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.agr-b i.a { background: var(--series-atual); }
+.agr-b i.n { background: var(--series-novo); }
+.agr-l b { font-variant-numeric: tabular-nums; font-size: 12px; }
+.pill.clsA { background: #FDECEC; color: #A61E22; border-color: #F5C6C7; }
+.pill.clsB { background: #FFF4DE; color: #8A5A00; border-color: #F3DDB0; }
+.pill.clsC { background: #EEF2F7; color: #374151; border-color: #D9DEE6; }
+.agr-acoes { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text-card); }
+.agr-tab tr.clickable td { border-bottom: 0; }
+.agr-tab tr.agr-sub td { padding-top: 0; background: transparent; }
+.agr-tab tr.agr-sub:hover td { background: transparent; }
+.agr-acoes li + li { margin-top: 3px; }

@@ -3,6 +3,7 @@
 // Na Aferi (body[data-aferi]) os dados vêm do Supabase (o robô lê a base, só leitura) e o rateio é salvo por competência.
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
 import { deveParar, linhasDaRodada, progressoColeta } from './progresso.js';
+import { curvaAgressoras } from './agressoras.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -46,7 +47,8 @@ function recalcular(msg) {
   // mesma entrada no outro método: comparação lado a lado (trava de segurança da metodologia)
   try {
     const outro = state.res.params.metodo === 'otimizado' ? 'classico' : 'otimizado';
-    state.alt = { metodo: outro, kpis: JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: outro } }))).kpis };
+    const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: outro } })));
+    state.alt = { metodo: outro, kpis: res.kpis, res };
   } catch { state.alt = null; }
   if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
   $('#competencia').value = compBR(state.entrada.competencia);
@@ -135,7 +137,7 @@ function home(c, grupo) {
 
 // ---------------------------------------------------------------- roteamento
 const TABS = [
-  ['visao', 'Visão geral'], ['usinas', 'Usinas'], ['analise', 'Análise do Rateio'], ['projecao', 'Projeção de saldo'],
+  ['visao', 'Visão geral'], ['usinas', 'Usinas'], ['agressoras', 'Usinas agressoras'], ['analise', 'Análise do Rateio'], ['projecao', 'Projeção de saldo'],
   ['previsao', 'Previsão'], ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['dados', 'Parâmetros e dados'],
 ];
 function render() {
@@ -170,7 +172,7 @@ function render() {
     <nav class="tabs" aria-label="Telas do rateio">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" ${tab === k || (tab === 'usina' && k === 'usinas') ? 'class="active" aria-current="page"' : ''}>${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}</a>`).join('')}</nav>
     <div id="tab"></div>`;
   const el = $('#tab');
-  ({ visao, usinas: telaUsinas, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
+  ({ visao, usinas: telaUsinas, agressoras: telaAgressoras, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
   const dd = $('#ddExport');
   const botaoDd = dd.firstElementChild;
@@ -358,6 +360,74 @@ function visao(el) {
   barras($('#chTotal'), tot.pontos.map((x) => x.mes), tot.pontos.map((x) => x.saldoAtualKwh), tot.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', titulo: 'Saldo projetado' });
   bindUsinaRows(el);
   const bt = $('#btnTrocaMetodo', el);
+  if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
+}
+// ---------------------------------------------------------------- usinas agressoras
+const CLASSE_TXT = { A: 'A · prioridade', B: 'B · acompanhar', C: 'C · baixa' };
+function curvaAbcSvg(itens) {
+  const W = 640, H = 240, m = { t: 18, r: 14, b: 30, l: 46 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b, n = itens.length;
+  const x = (i) => m.l + (iw * (i + 1)) / n;
+  const y = (v) => m.t + ih - v * ih;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Curva ABC: perda acumulada por usina"><g class="axis">`;
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) svg += `<line class="${v ? 'grid-line' : 'baseline'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+  for (const [v, t] of [[0.8, 'A: até 80% da perda'], [0.95, 'B: até 95%']]) svg += `<line class="ref" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text class="ref-t" x="${m.l + 6}" y="${y(v) - 4}">${t}</text>`;
+  svg += `<text x="${m.l + iw / 2}" y="${H - 6}" text-anchor="middle">usinas, da que mais custa para a que menos custa (${n})</text></g>`;
+  const pts = [`${m.l},${y(0)}`, ...itens.map((it, i) => `${x(i).toFixed(1)},${y(it.acumulado).toFixed(1)}`)];
+  svg += `<path class="abc-area" d="M${pts.join(' L')} L${x(n - 1)},${y(0)} Z"/><path class="abc-linha" d="M${pts.join(' L')}"/>`;
+  itens.forEach((it, i) => (svg += `<circle class="abc-pt c${it.classe}" cx="${x(i)}" cy="${y(it.acumulado)}" r="${n > 40 ? 3 : 4}"/><rect class="hit" data-i="${i}" x="${x(i) - iw / n}" y="${m.t}" width="${iw / n}" height="${ih}" fill="transparent"/>`));
+  return svg + '</svg>';
+}
+function telaAgressoras(el) {
+  const r = state.res;
+  const c = curvaAgressoras(r, state.alt?.res || null);
+  const { itens, total, concentracao: k } = c;
+  if (!itens.length) { el.innerHTML = '<div class="card"><div class="card-b">Sem usinas nesta competência.</div></div>'; return; }
+  const mwhm = (v) => nf1.format(v / 1000);
+  const top = itens.filter((x) => x.perdaAtualRs > 0).slice(0, 15);
+  const maxTop = Math.max(1, ...top.map((x) => Math.max(x.perdaAtualRs, x.perdaNovoRs)));
+  const nA = k.usinasA;
+  const metodoTxt = (m) => (m === 'otimizado' ? 'otimizado (water-filling)' : 'fórmula clássica');
+  el.innerHTML = `
+    <div class="kpis">
+      ${kpi('Perda da ALFA hoje', `${brl.format(total.perdaAtualRs)} <small>/mês</small>`, 'crédito parado + consumo pago à distribuidora')}
+      ${kpi('Com o novo rateio', `${brl.format(total.perdaNovoRs)} <small>/mês</small>`, `método: ${metodoTxt(r.params.metodo)}`, total.recuperavelRs > 0 ? { c: 'up', t: `− ${brl.format(total.recuperavelRs)}/mês` } : null)}
+      ${kpi('Recuperável em 12 meses', brl.format(Math.max(0, total.recuperavelRs) * 12), 'estimativa: perda atual − nova, × 12')}
+      ${kpi('Concentração', `${nA} <small>usina${nA === 1 ? '' : 's'}</small>`, `${pct(k.fracaoUsinas)} das usinas = ${pct(k.fracaoPerda)} da perda`)}
+      ${kpi('Saldo ocioso (estoque)', brl.format(total.saldoOciosoRs), `${mwhm(total.saldoOciosoKwh)} MWh acima de ${r.params.saldoMesesMax ?? 12} meses de consumo`)}
+    </div>
+    ${c.metodoMelhor ? `<div class="card comp"><div class="card-b"><b>Menos perda com o método ${metodoTxt(c.metodoMelhor)}:</b> ${brl.format(total.perdaAltRs)}/mês, contra ${brl.format(total.perdaNovoRs)}/mês do método em uso (mesma entrada).
+      <button class="btn sm right" id="btnMetodoAgr" data-m="${c.metodoMelhor}">Usar ${c.metodoMelhor === 'otimizado' ? 'o otimizado' : 'a fórmula clássica'}</button></div></div>` : ''}
+    <div class="agr-grid">
+      <div class="card"><div class="card-h"><h2>Curva ABC das agressoras</h2><span class="hint">% acumulado da perda</span></div><div class="card-b"><div class="chart" id="chAbc">${curvaAbcSvg(itens)}</div>
+        <details class="tableview"><summary>Ver tabela</summary><table class="grid"><thead><tr><th>#</th><th>Usina</th><th class="num">Perda (R$/mês)</th><th class="num">Acumulado</th><th>Classe</th></tr></thead><tbody>${itens.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.nome)}</td><td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${pct(it.acumulado)}</td><td>${it.classe}</td></tr>`).join('')}</tbody></table></details></div></div>
+      <div class="card"><div class="card-h"><h2>Maiores perdas: hoje × novo rateio</h2><span class="hint">R$/mês, ${top.length} usinas</span></div><div class="card-b">
+        <div class="agr-barras" role="img" aria-label="Perda por usina, rateio atual e novo">${top.map((it) => `<div class="agr-l" title="${esc(it.nome)}: hoje ${brl.format(it.perdaAtualRs)} · novo ${brl.format(it.perdaNovoRs)}"><span class="agr-n">${esc(it.nome)}</span>
+          <span class="agr-b"><i class="a" style="width:${(it.perdaAtualRs / maxTop) * 100}%"></i><i class="n" style="width:${(it.perdaNovoRs / maxTop) * 100}%"></i></span><b>${brl.format(it.perdaAtualRs)}</b></div>`).join('') || '<p class="note">Nenhuma usina com perda.</p>'}</div>
+        <div class="legend"><span><i style="background:var(--series-atual)"></i>Rateio atual</span><span><i style="background:var(--series-novo)"></i>Novo rateio</span></div></div></div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas por perda e o que fazer</h2><span class="hint">regras ALFA: carga mínima ${pct(r.params.cargaMinima)} · performance mínima ${pct(r.params.performanceMinima)} · saldo até ${r.params.saldoMesesMax ?? 12} meses</span></div>
+    <div class="table-wrap"><table class="grid agr-tab"><thead><tr><th>#</th><th>Usina</th><th>Classe</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">Crédito parado (MWh/mês)</th><th class="num">Sem crédito (MWh/mês)</th><th class="num">Tarifa (R$/kWh)</th><th class="num">Perda hoje</th><th class="num">Perda nova</th><th class="num">Recupera</th><th class="num">Acumulado</th></tr></thead>
+    <tbody>${itens.map((it, i) => `<tr class="clickable" data-usina="${esc(it.id)}"><td>${i + 1}</td><td><b>${esc(it.nome)}</b><div class="note">${esc(it.distribuidora || 'sem distribuidora')}</div></td>
+      <td><span class="pill cls${it.classe}">${CLASSE_TXT[it.classe]}</span></td>
+      <td class="num ${it.performance < r.params.performanceMinima ? 'down' : ''}">${pct(it.performance)}</td>
+      <td>${cargaBar(it.cargaAtual, it.cargaNova, r.params.cargaMinima)}<span class="note">${pct(it.cargaAtual)} → <b>${pct(it.cargaNova)}</b></span></td>
+      <td class="num">${mwhm(it.sobraAtualKwh)} → ${mwhm(it.sobraNovoKwh)}</td><td class="num">${mwhm(it.descobertoAtualKwh)} → ${mwhm(it.descobertoNovoKwh)}</td>
+      <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: mediana das demais">*</span>' : ''}</td>
+      <td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${brl.format(it.perdaNovoRs)}</td><td class="num ${it.recuperavelRs > 0 ? 'up' : it.recuperavelRs < 0 ? 'down' : ''}">${brl.format(it.recuperavelRs)}</td><td class="num">${pct(it.acumulado)}</td></tr>
+      <tr class="agr-sub"><td></td><td colspan="11">${it.acoes.length ? `<ul class="agr-acoes">${it.acoes.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul>` : '<span class="pill ok">✓ dentro das regras</span>'}</td></tr>`).join('')}</tbody></table></div></div>
+    <p class="note">Perda = (crédito que sobra e vira saldo parado + consumo compensável pago à distribuidora por falta de crédito) × tarifa média das UCs da usina, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor. Energia contratada e não entregue aparece como consumo sem crédito e como ação de cobrança, sem somar duas vezes. É estimativa, não garantia. * tarifa estimada.</p>`;
+  const tip = $('#tooltip');
+  $$('#chAbc .hit', el).forEach((h) => {
+    h.onmousemove = (e) => {
+      const it = itens[+h.dataset.i];
+      tip.innerHTML = `<b>${+h.dataset.i + 1}. ${esc(it.nome)}</b><div class="row"><span>Perda hoje</span><span>${brl.format(it.perdaAtualRs)}/mês</span></div><div class="row"><span>Acumulado</span><span>${pct(it.acumulado)}</span></div><div class="row"><span>Classe</span><span>${it.classe}</span></div>`;
+      tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 14 + 'px'; tip.classList.add('show');
+    };
+    h.onmouseleave = () => tip.classList.remove('show');
+  });
+  bindUsinaRows(el);
+  const bt = $('#btnMetodoAgr', el);
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
 }
 function tabelaUsinas(us) {
@@ -720,6 +790,8 @@ function exportarSemErro(tipo) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(notas), 'Notas');
   const proj = r.projecoes.flatMap((p) => p.pontos.map((x) => ({ Escopo: r.usinas.find((u) => u.id === p.escopo)?.nome || p.escopo, Mês: x.mes, 'Saldo atual kWh': Math.round(x.saldoAtualKwh), 'Saldo novo kWh': Math.round(x.saldoNovoKwh), 'Sobra atual kWh': Math.round(x.sobraAtualKwh), 'Sobra novo kWh': Math.round(x.sobraNovoKwh), 'Sem crédito atual kWh': Math.round(x.descobertoAtualKwh), 'Sem crédito novo kWh': Math.round(x.descobertoNovoKwh) })));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(proj), 'Saldo projetado');
+  const agr = curvaAgressoras(r, state.alt?.res || null).itens.map((it, i) => ({ '#': i + 1, Usina: it.nome, Distribuidora: it.distribuidora, Classe: it.classe, Performance: +it.performance.toFixed(4), 'Carga atual': +it.cargaAtual.toFixed(4), 'Carga nova': +it.cargaNova.toFixed(4), 'Crédito parado atual kWh/mês': Math.round(it.sobraAtualKwh), 'Crédito parado novo kWh/mês': Math.round(it.sobraNovoKwh), 'Sem crédito atual kWh/mês': Math.round(it.descobertoAtualKwh), 'Sem crédito novo kWh/mês': Math.round(it.descobertoNovoKwh), 'Tarifa R$/kWh': +it.tarifa.toFixed(4), 'Perda atual R$/mês': Math.round(it.perdaAtualRs), 'Perda nova R$/mês': Math.round(it.perdaNovoRs), 'Recupera R$/mês': Math.round(it.recuperavelRs), 'Saldo ocioso kWh': Math.round(it.saldoOciosoKwh), Acumulado: +it.acumulado.toFixed(4), Ações: it.acoes.map((x) => x.texto).join(' | ') }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agr), 'Usinas agressoras');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
   XLSX.writeFile(wb, `rateio_${r.competencia}.xlsx`);
 }
