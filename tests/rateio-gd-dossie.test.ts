@@ -1,0 +1,104 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { jsPDF } from "jspdf";
+import { autoTable } from "jspdf-autotable";
+import { extractText, getDocumentProxy } from "unpdf";
+import { beforeAll, describe, expect, it } from "vitest";
+import { cenarios, dadosDoDossie, exames, limpa, montarDossie, nomeArquivoDossie, numeroProntuario, prognostico, resumoExecutivo, triagemDaUsina } from "../public/rateio-gd/dossie.js";
+import { calcularRateio, gerarDemo, initSync } from "../public/rateio-gd/pkg/rateio_core.js";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const raiz = process.cwd();
+const fonte = (n: string) => readFileSync(path.join(raiz, "public/rateio-gd/vendor/fontes", n)).toString("base64");
+let entrada: any;
+let cl: any;
+let ot: any;
+
+beforeAll(() => {
+  initSync({ module: readFileSync(path.join(raiz, "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
+  entrada = JSON.parse(gerarDemo(7));
+  cl = JSON.parse(calcularRateio(JSON.stringify({ ...entrada, params: { ...entrada.params, metodo: "classico" } })));
+  ot = JSON.parse(calcularRateio(JSON.stringify({ ...entrada, params: { ...entrada.params, metodo: "otimizado" } })));
+});
+
+async function textoDoPdf(doc: any) {
+  const pdf = await getDocumentProxy(new Uint8Array(doc.output("arraybuffer")));
+  const { text } = await extractText(pdf, { mergePages: true });
+  return { text: text as string, paginas: pdf.numPages };
+}
+
+describe("dossiê do rateio (prontuário em PDF)", () => {
+  it("põe cada método no seu lugar, com qualquer um em uso", () => {
+    expect(cenarios(cl, ot).cl).toBe(cl);
+    expect(cenarios(cl, ot).ot).toBe(ot);
+    expect(cenarios(ot, cl).cl).toBe(cl);
+    expect(cenarios(ot, cl).ot).toBe(ot);
+    expect(cenarios(cl, null).ot).toBeNull();
+  });
+
+  it("exames trazem atual, clássico e otimizado dos indicadores do motor", () => {
+    const d = dadosDoDossie({ res: cl, alt: ot, empresa: "ALFA" });
+    const L = exames(d).filter((l: any) => !l.grupo);
+    const ef = L.find((l: any) => l.nome.startsWith("Eficiência"));
+    expect(ef.v).toEqual([cl.kpis.eficienciaAtual, cl.kpis.eficienciaNova, ot.kpis.eficienciaNova]);
+    const carga = L.find((l: any) => l.nome.startsWith("Carga ("));
+    expect(carga.v).toEqual([cl.kpis.cargaAtual, cl.kpis.cargaNova, ot.kpis.cargaNova]);
+    const sem = L.find((l: any) => l.nome.startsWith("Consumo sem crédito"));
+    expect(sem.v).toEqual([cl.kpis.descobertoAtualKwh, cl.kpis.descobertoNovoKwh, ot.kpis.descobertoNovoKwh]);
+    // a mesma tabela com o otimizado em uso não muda os números
+    const d2 = dadosDoDossie({ res: ot, alt: cl, empresa: "ALFA" });
+    expect(exames(d2).filter((l: any) => !l.grupo).find((l: any) => l.nome.startsWith("Eficiência")).v).toEqual(ef.v);
+  });
+
+  it("classificação de risco segue a curva e as regras ALFA", () => {
+    const p = { cargaMinima: 0.9, performanceMinima: 0.8 };
+    const base = { contratadaKwh: 1000, performance: 0.95, cargaNova: 0.95, saldoOciosoKwh: 0, acoes: [] as unknown[], classe: "C" };
+    expect(triagemDaUsina({ ...base, classe: "A", performance: 0.7 }, p)).toBe("vermelho");
+    expect(triagemDaUsina({ ...base, classe: "A" }, p)).toBe("laranja");
+    expect(triagemDaUsina({ ...base, performance: 0.7 }, p)).toBe("laranja");
+    expect(triagemDaUsina({ ...base, classe: "B" }, p)).toBe("amarelo");
+    expect(triagemDaUsina({ ...base, cargaNova: 0.85 }, p)).toBe("amarelo");
+    expect(triagemDaUsina({ ...base, acoes: [{}] }, p)).toBe("verde");
+    expect(triagemDaUsina(base, p)).toBe("azul");
+    const d = dadosDoDossie({ res: cl, alt: ot, empresa: "ALFA" });
+    expect(Object.values(d.porTriagem).reduce((a: number, b: any) => a + b, 0)).toBe(cl.usinas.length);
+  });
+
+  it("resumo e prognóstico citam os três cenários e recomendam o método de maior eficiência", () => {
+    const d = dadosDoDossie({ res: cl, alt: ot, empresa: "ALFA" });
+    const r = resumoExecutivo(d).join(" ");
+    expect(r).toMatch(/fórmula clássica/);
+    expect(r).toMatch(/otimizado/);
+    const pr = prognostico(d);
+    expect(pr.map((x: any) => x.k)).toEqual(["atual", "classico", "otimizado", null]);
+    const melhor = ot.kpis.eficienciaNova > cl.kpis.eficienciaNova ? /método otimizado/ : /fórmula clássica/;
+    expect(pr.at(-1)!.s).toMatch(melhor);
+  });
+
+  it("número do prontuário é estável e o nome do arquivo é limpo", () => {
+    expect(numeroProntuario(cl, "ALFA")).toBe(numeroProntuario(cl, "ALFA"));
+    expect(numeroProntuario(cl, "ALFA")).toMatch(/^RGD-ALFA-202611-[0-9A-Z]{7}$/);
+    expect(numeroProntuario(cl, "ALFA")).not.toBe(numeroProntuario(ot, "ALFA"));
+    expect(nomeArquivoDossie("ALFA", "2026-11")).toBe("prontuario_rateio_tim_2026-11.pdf");
+    expect(nomeArquivoDossie("*", "2026-11")).toBe("prontuario_rateio_todas_2026-11.pdf");
+    expect(limpa("Σ novo rateio ✓")).toBe("soma do novo rateio ok");
+  });
+
+  it("gera o PDF com todas as seções, os três cenários e as folhas numeradas", async () => {
+    const doc = montarDossie({ jsPDF, autoTable, fontes: { regular: fonte("Geist-Regular.ttf"), negrito: fonte("Geist-SemiBold.ttf") } }, { res: cl, alt: ot, empresa: "ALFA", origem: "Dados fictícios (demonstração)", emissao: new Date("2026-12-20T14:05:00") });
+    const { text, paginas } = await textoDoPdf(doc);
+    expect(paginas).toBeGreaterThanOrEqual(8);
+    for (const s of ["PRONTUÁRIO DO RATEIO GD", "IDENTIFICAÇÃO", "CLASSIFICAÇÃO DE RISCO", "SINAIS VITAIS", "RESUMO EXECUTIVO", "CONDUTA PRIORITÁRIA", "PROGNÓSTICO", "EXAMES", "EXAMES DE IMAGEM", "HIPÓTESES DIAGNÓSTICAS", "PRESCRIÇÃO", "VALIDAÇÃO DO LOTE", "EVOLUÇÃO", "ANEXO I", "MÉTODO, FONTES E RESPONSABILIDADE"]) expect(text).toContain(s);
+    for (const s of ["Rateio atual", "Novo · clássico", "Novo · otimizado", "Saldo de créditos projetado", "Curva ABC", `Folha ${paginas} de ${paginas}`, numeroProntuario(cl, "ALFA"), "somente leitura"]) expect(text).toContain(s);
+    expect(text).not.toMatch(/\bIA\b|intelig[eê]ncia artificial/i);
+  });
+
+  it("sem o outro método e com previsão: não quebra e mostra a previsão", async () => {
+    const meses = ["2026-12", "2027-01"];
+    const previsao = [{ nome: "U1", metodo: "estimada", fatorPerformance: 0.9, mesesUsados: 12, alertas: [], meses: meses.map((m) => ({ competencia: m, previstaKwh: 1000, p10Kwh: 900, p90Kwh: 1100, estimadaKwh: 0 })) }];
+    const doc = montarDossie({ jsPDF, autoTable, fontes: { regular: fonte("Geist-Regular.ttf"), negrito: fonte("Geist-SemiBold.ttf") } }, { res: ot, alt: null, empresa: "*", previsao });
+    const { text } = await textoDoPdf(doc);
+    expect(text).toContain("Previsão de injeção");
+    expect(text).toContain("Todas as empresas");
+  });
+});

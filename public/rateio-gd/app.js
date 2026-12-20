@@ -164,8 +164,10 @@ function render() {
       <span class="method-tag" title="Método de cálculo do percentual">${r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'}</span>
       <div class="actions">
         <button class="btn" id="btnImportar">⇪ Importar export da base</button>
-        <div class="dropdown" id="ddExport"><button class="btn primary" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
+        <button class="btn primary" id="btnDossie" title="Prontuário do rateio: indicadores do rateio atual, da fórmula clássica e do otimizado, gráficos, previsões e conduta">⇩ Exportar PDF</button>
+        <div class="dropdown" id="ddExport"><button class="btn" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">Mais formatos ▾</button>
           <div class="dropdown-menu" id="ddExportMenu">
+            <button data-exp="dossie">Dossiê executivo (PDF)<small>Prontuário do rateio: atual × clássico × otimizado, gráficos e conduta</small></button>
             <button data-exp="planilha">Planilha do rateio (Excel)<small>Resumo · Análise do Rateio (com filtro) · Notas · Validação</small></button>
             <button data-exp="distribuidora">Lista para a distribuidora (Excel)<small>Uma aba por usina: instalação e percentual</small></button>
             <button data-exp="json">Resultado completo (JSON)<small>Para integração / auditoria</small></button>
@@ -177,6 +179,7 @@ function render() {
   const el = $('#tab');
   ({ visao, usinas: telaUsinas, agressoras: telaAgressoras, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
+  $('#btnDossie').onclick = () => exportarDossie();
   const dd = $('#ddExport');
   const botaoDd = dd.firstElementChild;
   botaoDd.onclick = (e) => {
@@ -755,7 +758,54 @@ function precisaXLSX() {
   });
   return xlsxCarregando;
 }
+// ---------------------------------------------------------------- dossiê em PDF (prontuário do rateio)
+let pdfCarregando = null;
+const carregarScript = (src) => new Promise((ok, falha) => {
+  const s = document.createElement('script');
+  s.src = src;
+  s.onload = ok;
+  s.onerror = () => falha(new Error('não carregou a biblioteca de PDF; confira a conexão'));
+  document.head.append(s);
+});
+const base64 = (buf) => {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+function precisaPDF() {
+  pdfCarregando ??= (async () => {
+    if (!window.jspdf) await carregarScript('/rateio-gd/vendor/jspdf.umd.min.js');
+    if (!window.autoTable) await carregarScript('/rateio-gd/vendor/jspdf.plugin.autotable.min.js');
+    const [r, b, mod] = await Promise.all([
+      fetch('/rateio-gd/vendor/fontes/Geist-Regular.ttf').then((x) => x.arrayBuffer()),
+      fetch('/rateio-gd/vendor/fontes/Geist-SemiBold.ttf').then((x) => x.arrayBuffer()),
+      import('./dossie.js'),
+    ]);
+    return { jsPDF: window.jspdf.jsPDF, autoTable: window.autoTable, fontes: { regular: base64(r), negrito: base64(b) }, mod };
+  })().catch((e) => { pdfCarregando = null; throw e; });
+  return pdfCarregando;
+}
+async function exportarDossie() {
+  const bt = $('#btnDossie');
+  const antes = bt?.textContent;
+  if (bt) { bt.disabled = true; bt.textContent = 'Gerando PDF…'; }
+  try {
+    const { jsPDF, autoTable, fontes, mod } = await precisaPDF();
+    await new Promise((ok) => setTimeout(ok, 30)); // deixa a tela mostrar o "Gerando"
+    const empresa = state.fonte === 'base' ? state.banco?.empresa || state.empresa : state.entrada.usinas[0]?.cliente || '';
+    const origem = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Importado: ${state.fonte}`;
+    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: state.alt?.res || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date() });
+    doc.save(mod.nomeArquivoDossie(empresa, state.res.competencia));
+    toast(`Dossiê em PDF pronto · ${doc.getNumberOfPages()} folhas`);
+  } catch (e) {
+    toast(`Não foi possível gerar o PDF: ${e.message}`, 8000);
+  } finally {
+    if (bt) { bt.disabled = false; bt.textContent = antes; }
+  }
+}
 async function exportar(tipo) {
+  if (tipo === 'dossie') return exportarDossie();
   try { if (tipo !== 'json') await precisaXLSX(); exportarSemErro(tipo); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
 }
 function exportarSemErro(tipo) {
@@ -1132,6 +1182,7 @@ const STACK = [
     ['Rotina diária', 'Vercel Cron três vezes por dia, com rodadas encadeadas até ler todas as usinas da ALFA, seguidas do rateio automático salvo por competência.'],
     ['Empresa (cadastro da base)', 'Rateio de uma empresa por vez, pela primeira palavra do nome da usina na base (padrão ALFA), com coleta sob demanda da empresa escolhida.'],
     ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a coleta, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
+    ['Dossiê em PDF (prontuário)', 'jsPDF + jsPDF-AutoTable no navegador, com a fonte Geist embutida: texto e gráficos vetoriais (selecionáveis), atual × fórmula clássica × otimizado, classificação de risco, exames com valor de referência, previsões e conduta.'],
     ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
     ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],
   ]],
