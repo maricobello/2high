@@ -14,6 +14,68 @@ const EPS: f64 = 1e-9;
 const MESES: [&str; 12] = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 /// Tarifa usada quando a UC não traz R$/kWh (estimativa B3 com tributos).
 pub const TARIFA_PADRAO: f64 = 0.85;
+/// Faixa plausível de tarifa (R$/kWh) e afastamento máximo da mediana da distribuidora: fora disso
+/// o R$/kWh da base (valor da fatura ÷ consumo) é fatura parcial/acumulada e vale a mediana.
+/// Mesma regra da curva de agressoras (public/rateio-gd/agressoras.js); só no cálculo.
+pub const TARIFA_MIN: f64 = 0.1;
+pub const TARIFA_MAX: f64 = 2.5;
+pub const TARIFA_FATOR: f64 = 3.0;
+const TARIFA_AMOSTRA_MIN: usize = 5;
+
+fn mediana(mut v: Vec<f64>) -> Option<f64> {
+    v.retain(|x| *x > 0.0);
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let m = v.len() / 2;
+    Some(if v.len() % 2 == 1 { v[m] } else { (v[m - 1] + v[m]) / 2.0 })
+}
+
+/// Referência de tarifa por distribuidora (mediana das plausíveis, com amostra mínima) e a geral.
+pub struct RefTarifa {
+    geral: Option<f64>,
+    dist: BTreeMap<String, f64>,
+}
+
+impl RefTarifa {
+    pub fn de(ctx: &Ctx, linhas: &[Linha]) -> Self {
+        let dist_usina: BTreeMap<&str, &str> =
+            ctx.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.as_str())).collect();
+        let ok = |t: f64| (TARIFA_MIN..=TARIFA_MAX).contains(&t);
+        let mut por: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+        let mut todas = Vec::new();
+        for l in linhas.iter().filter(|l| ok(l.tarifa_rs_kwh)) {
+            todas.push(l.tarifa_rs_kwh);
+            let d = dist_usina.get(l.usina_id.as_str()).copied().unwrap_or("").trim().to_uppercase();
+            if !d.is_empty() {
+                por.entry(d).or_default().push(l.tarifa_rs_kwh);
+            }
+        }
+        let dist = por
+            .into_iter()
+            .filter(|(_, v)| v.len() >= TARIFA_AMOSTRA_MIN)
+            .filter_map(|(d, v)| mediana(v).map(|m| (d, m)))
+            .collect();
+        RefTarifa { geral: mediana(todas), dist }
+    }
+
+    fn referencia(&self, distribuidora: &str) -> Option<f64> {
+        self.dist.get(&distribuidora.trim().to_uppercase()).copied().or(self.geral)
+    }
+
+    /// Tarifa do cálculo: a da base se plausível; senão a referência; sem nada, a padrão.
+    pub fn tarifa(&self, t: f64, distribuidora: &str) -> f64 {
+        let r = self.referencia(distribuidora);
+        let plausivel = (TARIFA_MIN..=TARIFA_MAX).contains(&t)
+            && r.map_or(true, |r| t <= r * TARIFA_FATOR && t >= r / TARIFA_FATOR);
+        if t > EPS && plausivel {
+            t
+        } else {
+            r.unwrap_or(if t > EPS { t } else { TARIFA_PADRAO })
+        }
+    }
+}
 
 pub fn rotulos(competencia: &str, n: u32) -> Vec<String> {
     let (ano, mes) = competencia
@@ -61,6 +123,7 @@ fn montar_filtro<'a>(ctx: &Ctx, linhas: &'a [Linha], todas: bool) -> BTreeMap<&'
     let fat = fator_atual(ctx, linhas);
     let inj: BTreeMap<&str, f64> = ctx.usinas.iter().map(|u| (u.id.as_str(), ctx.injetada(u))).collect();
     let dist: BTreeMap<&str, &str> = ctx.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.as_str())).collect();
+    let refs = RefTarifa::de(ctx, linhas);
     let mut m: BTreeMap<&str, UcProj> = BTreeMap::new();
     let mut melhor_atual: BTreeMap<&str, f64> = BTreeMap::new();
     for l in linhas.iter().filter(|l| todas || l.pct_atual > EPS || l.pct_novo > EPS) {
@@ -68,7 +131,7 @@ fn montar_filtro<'a>(ctx: &Ctx, linhas: &'a [Linha], todas: bool) -> BTreeMap<&'
         let e = m.entry(l.instalacao.as_str()).or_insert_with(|| UcProj {
             saldo: l.saldo_kwh,
             h: l.compensavel_kwh_mes,
-            tarifa: if l.tarifa_rs_kwh > EPS { l.tarifa_rs_kwh } else { TARIFA_PADRAO },
+            tarifa: refs.tarifa(l.tarifa_rs_kwh, dist.get(l.usina_id.as_str()).copied().unwrap_or("")),
             credito_atual: 0.0,
             credito_novo: 0.0,
             contrib: Vec::new(),
@@ -267,7 +330,8 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
 pub struct Universo {
     pub saldo_fim_atual: f64,
     pub saldo_fim_novo: f64,
-    /// Valor (R$) do saldo a mais convertido em desconto no horizonte (atual − novo), tarifa por UC.
+    /// Valor (R$) do saldo a mais convertido em desconto no horizonte (atual − novo), tarifa por UC
+    /// (a implausível da base vale a mediana da distribuidora).
     pub saldo_convertido_rs: f64,
 }
 

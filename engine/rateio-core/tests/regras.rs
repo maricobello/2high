@@ -346,3 +346,28 @@ fn liberacao_por_performance_chega_mais_perto_do_teto() {
     let u = &r.usinas[0];
     assert!((u.carga_nova - 0.9).abs() < 1e-6, "carga nova {}", u.carga_nova);
 }
+
+#[test]
+fn tarifa_implausivel_nao_infla_o_credito_convertido() {
+    let base = demo::gerar(7);
+    let conv = |e: &Entrada| calcular(e).kpis.saldo_convertido_rs;
+    // tarifa plausível passa direto: tudo a 1,20 dá 1,2× o mesmo cálculo a 1,00
+    let com = |t: f64| {
+        let mut e = base.clone();
+        for u in e.ucs.iter_mut() {
+            u.tarifa_rs_kwh = t;
+        }
+        e
+    };
+    let (c1, c12) = (conv(&com(1.0)), conv(&com(1.2)));
+    assert!(c1.abs() > 1.0, "demo sem crédito convertido: {c1}");
+    assert!((c12 - 1.2 * c1).abs() < 1e-6 * c1.abs().max(1.0), "{c12} vs {c1}");
+    // R$ 168/kWh numa UC (fatura acumulada na base): vale a mediana, o total não explode
+    let mut e = com(1.0);
+    let alvo = e.ucs.iter().max_by(|a, b| a.saldo_kwh.partial_cmp(&b.saldo_kwh).unwrap()).unwrap().instalacao.clone();
+    e.ucs.iter_mut().filter(|u| u.instalacao == alvo).for_each(|u| u.tarifa_rs_kwh = 168.2);
+    assert!((conv(&e) - c1).abs() < 1e-6 * c1.abs().max(1.0), "absurda deveria valer a mediana 1,00");
+    // R$ 0,002/kWh também
+    e.ucs.iter_mut().filter(|u| u.instalacao == alvo).for_each(|u| u.tarifa_rs_kwh = 0.002);
+    assert!((conv(&e) - c1).abs() < 1e-6 * c1.abs().max(1.0));
+}

@@ -470,7 +470,7 @@ export function exames(d) {
   e(`Saldo em ${hz} meses, mesmo universo de UCs (MWh)`, ka.saldoFimUniversoAtualKwh, kc?.saldoFimUniversoNovoKwh, ko?.saldoFimUniversoNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e(`Saldo em ${hz} meses, UCs do rateio (MWh)`, ka.saldoFimAtualKwh, kc?.saldoFimNovoKwh, ko?.saldoFimNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e('Saldo que sai com as UCs retiradas (MWh)', null, kc?.saldoSaidaKwh, ko?.saldoSaidaKwh, 'consumido pela própria UC', mwh);
-  e(`Crédito parado convertido em desconto (${hz} meses)`, null, kc?.saldoConvertidoRs, ko?.saldoConvertidoRs, 'tarifa por UC da base', brl, () => '', 1);
+  e(`Crédito parado convertido em desconto (${hz} meses)`, null, kc?.saldoConvertidoRs, ko?.saldoConvertidoRs, 'tarifa por UC; implausível = mediana', brl, () => '', 1);
   g('UCs');
   e('UCs no rateio', ka.ucsAtual, kc?.ucsNovo, ko?.ucsNovo, '—', f0);
   e('Incluir · Zerar · Transferidas', null, kc ? `${f0(kc.incluidas)} · ${f0(kc.zeradas)} · ${f0(kc.realocadas)}` : null, ko ? `${f0(ko.incluidas)} · ${f0(ko.zeradas)} · ${f0(ko.realocadas)}` : null, 'regras ALFA', (v) => v ?? '—');
