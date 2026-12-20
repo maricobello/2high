@@ -7,7 +7,7 @@ import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
-import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaUc, type LinhaUsina } from "./entrada";
+import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
 
@@ -82,7 +82,20 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
   const linhas: LinhaEnergia[] = energia.map((e) => ({ ...e, competencia: `${mes(e.competencia)}-01` }));
   // média (Jan..competência) como no rateio; histórico de 24 meses para a previsão sazonal
   const doAno = linhas.filter((l) => l.competencia >= `${competencia.slice(0, 4)}-01-01` && l.competencia <= dia);
-  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs);
+  // Relatório Gerencial: contratada e compensada das usinas sem o bloco Energia (locação)
+  const gerencial = ids.length
+    ? await sql<{ id_usina: number; competencia: Date; estimada_mwh: number | null; compensado_kwh: number | null }[]>`
+        select id_usina, competencia, case when jsonb_typeof(somas->'NrGeracaoEstimada') = 'number' then (somas->>'NrGeracaoEstimada')::float8 end as estimada_mwh, compensado_kwh::float8 as compensado_kwh
+          from base_relatorio_gerencial
+         where id_usina in ${sql(ids)} and competencia between ${`${competencia.slice(0, 4)}-01-01`} and ${dia}`
+    : [];
+  const ger: LinhaGerencial[] = gerencial.map((g) => ({
+    id_usina: g.id_usina,
+    competencia: `${mes(g.competencia)}-01`,
+    estimada_kwh: g.estimada_mwh != null ? g.estimada_mwh * 1000 : null,
+    compensado_kwh: g.compensado_kwh,
+  }));
+  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];
   for (const u of entrada?.usinas ?? []) {

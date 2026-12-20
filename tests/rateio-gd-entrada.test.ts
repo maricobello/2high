@@ -87,4 +87,31 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(u111).toMatchObject({ usinaId: "1", pctAtual: 70, saldoKwh: 50, compensavelKwhMes: 100, distribuidora: "CEMIG", ativa: true, temFatura: true });
     expect(avisos.some((a) => a.usina === "Usina 2" && /distribuidora/.test(a.texto))).toBe(true);
   });
+
+  it("usina sem o bloco Energia (locação) usa o Relatório Gerencial: contratada estimada e gerada compensada", () => {
+    const { entrada, avisos } = montarEntrada(
+      "2026-11",
+      [{ id_usina: 297, nome: "ALFA X ENEL SP UTE G", apelido: "ALF006_UTE - G", distribuidora: "ENEL SP" }],
+      [],
+      [uc(297, "1", 60), uc(297, "2", 40)],
+      [
+        { id_usina: 297, competencia: "2026-11-01", estimada_kwh: 3060000, compensado_kwh: 897223.78 },
+        { id_usina: 297, competencia: "2025-12-01", estimada_kwh: 1, compensado_kwh: 1 }, // fora do ano
+      ],
+    );
+    const u = entrada.usinas[0];
+    expect(u.contratadaKwhMes).toBe(3060000);
+    expect(u.geradaMediaKwh).toBe(897223.78);
+    expect(u.injetadaMediaKwh).toBe(0); // o motor usa o proxy 100% da gerada e sinaliza
+    expect(u.periodoMedia).toBe("nov/26");
+    expect(avisos.filter((a) => a.usina === "ALF006_UTE - G").map((a) => a.texto).join(" ")).toMatch(/Relatório Gerencial.*Relatório Gerencial/);
+    expect(avisos.some((a) => /contrato zerado|rode a coleta/.test(a.texto))).toBe(false);
+  });
+
+  it("sem bloco Energia e sem Relatório Gerencial mantém os avisos de dado faltante", () => {
+    const { entrada, avisos } = montarEntrada("2026-11", [{ id_usina: 5, nome: "ALFA Y", apelido: null, distribuidora: "CEMIG" }], [], [uc(5, "9", 100)]);
+    expect(entrada.usinas[0]).toMatchObject({ contratadaKwhMes: 0, geradaMediaKwh: 0, injetadaMediaKwh: 0 });
+    expect(avisos.some((a) => /contrato zerado/.test(a.texto))).toBe(true);
+    expect(avisos.some((a) => /rode a coleta/.test(a.texto))).toBe(true);
+  });
 });

@@ -9,6 +9,9 @@
  *  - contratada = média da energia estimada/contratada no mesmo período.
  *  - saldo = foto da tela Unidade Rateio GD na competência; negativo conta como 0 (no motor).
  *  - UCs novas só da base de faturas: o robô não traz essa base, então aqui não há UC nova.
+ *  - Usina sem o bloco Energia na Gestão de Usinas (ex.: locação): a contratada vem da energia
+ *    estimada do Relatório Gerencial do mesmo base (MWh → kWh) e a gerada da energia compensada
+ *    nele; a injetada fica 0 para o motor usar o proxy 100% da gerada e sinalizar (V12).
  */
 import { distribuidoraDoNome } from "./distribuidora";
 import { empresaDoNome } from "./empresa";
@@ -26,6 +29,16 @@ export interface LinhaEnergia {
   competencia: string;
   injetada_kwh: number | null;
   estimada_kwh: number | null;
+}
+
+/** Totais do Relatório Gerencial da usina na competência (base_relatorio_gerencial). */
+export interface LinhaGerencial {
+  id_usina: number;
+  /** AAAA-MM-01 */
+  competencia: string;
+  /** NrGeracaoEstimada do relatório, em kWh (o base dá em MWh). */
+  estimada_kwh: number | null;
+  compensado_kwh: number | null;
 }
 
 export interface LinhaUc {
@@ -144,11 +157,19 @@ export function montarEntrada(
   usinas: LinhaUsina[],
   energia: LinhaEnergia[],
   ucs: LinhaUc[],
+  gerencial: LinhaGerencial[] = [],
 ): { entrada: EntradaMotor; avisos: AvisoEntrada[] } {
   const avisos: AvisoEntrada[] = [];
   const comUcs = new Set(ucs.map((u) => u.id_usina));
   const porUsina = new Map<number, LinhaEnergia[]>();
   for (const e of energia) porUsina.set(e.id_usina, [...(porUsina.get(e.id_usina) ?? []), e]);
+  const fim = competencia.slice(0, 7);
+  const gerDoAno = new Map<number, LinhaGerencial[]>();
+  for (const g of gerencial) {
+    const m = g.competencia.slice(0, 7);
+    if (m < `${fim.slice(0, 4)}-01` || m > fim) continue;
+    gerDoAno.set(g.id_usina, [...(gerDoAno.get(g.id_usina) ?? []), g]);
+  }
   const lista = usinas.filter((u) => comUcs.has(u.id_usina));
   // UC de usina que não está no cadastro: cria a usina com o id, para não sumir do rateio
   for (const id of comUcs) if (!lista.some((u) => u.id_usina === id)) lista.push({ id_usina: id, nome: `Usina ${id}`, apelido: null, distribuidora: null });
@@ -161,18 +182,41 @@ export function montarEntrada(
       const d = (u.distribuidora || "").trim() || distribuidoraDoNome(u.nome || "");
       distr.set(u.id_usina, d);
       const m = mediaDoPeriodo(porUsina.get(u.id_usina) ?? [], competencia);
-      if (!m.meses) avisos.push({ usina: nome, texto: "sem injeção registrada na base no ano: rode a coleta ou confira a Gestão de Usinas." });
-      if (!m.contratada) avisos.push({ usina: nome, texto: "sem energia estimada/contratada na base: o motor aponta contrato zerado." });
+      const ger = gerDoAno.get(u.id_usina) ?? [];
+      const media = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
+      const meses = ger.map((g) => g.competencia.slice(0, 7)).sort();
+      const periodoGer = meses.length ? rotuloPeriodo(meses[0], meses[meses.length - 1]) : "";
+      let contratada = m.contratada;
+      let gerada = m.injetada;
+      let injetada = m.injetada;
+      let periodo = m.periodo;
+      if (!contratada) {
+        const est = media(ger.filter((g) => n(g.estimada_kwh) > 0).map((g) => n(g.estimada_kwh)));
+        if (est > 0) {
+          contratada = est;
+          avisos.push({ usina: nome, texto: `sem o bloco Energia na Gestão de Usinas: contratada = energia estimada do Relatório Gerencial da base (${periodoGer}).` });
+        } else avisos.push({ usina: nome, texto: "sem energia estimada/contratada na base (nem no Relatório Gerencial): o motor aponta contrato zerado." });
+      }
+      if (!m.meses) {
+        const comp = media(ger.filter((g) => n(g.compensado_kwh) > 0).map((g) => n(g.compensado_kwh)));
+        if (comp > 0) {
+          // sem injeção na base: gerada = energia compensada (o que chegou às UCs); o motor usa 100% da gerada e sinaliza o proxy
+          gerada = comp;
+          injetada = 0;
+          periodo = periodoGer;
+          avisos.push({ usina: nome, texto: `sem injeção no bloco Energia da base: gerada estimada pela energia compensada do Relatório Gerencial (${periodoGer}), injetada = proxy 100% da gerada.` });
+        } else avisos.push({ usina: nome, texto: "sem injeção registrada na base no ano: rode a coleta ou confira a Gestão de Usinas." });
+      }
       if (!d) avisos.push({ usina: nome, texto: "sem distribuidora na base nem no nome da usina: fica fora de transferências de UCs." });
       return {
         id: String(u.id_usina),
         nome,
         distribuidora: d,
         cliente: /\bTIM\b/i.test(`${u.nome} ${u.apelido}`) ? "ALFA" : empresaDoNome(u.nome),
-        contratadaKwhMes: r2(m.contratada),
-        geradaMediaKwh: r2(m.injetada),
-        injetadaMediaKwh: r2(m.injetada),
-        periodoMedia: m.periodo,
+        contratadaKwhMes: r2(contratada),
+        geradaMediaKwh: r2(gerada),
+        injetadaMediaKwh: r2(injetada),
+        periodoMedia: periodo,
         potenciaKw: 0,
         modalidade: "autoconsumo_remoto",
         titularCnpjRaiz: "",
