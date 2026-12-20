@@ -14,7 +14,7 @@ const pct = (x: unknown) => Math.round((Number(x) || 0) * 1000) / 10; // fraçã
 
 export function resumoKpis(k: Record<string, number> | undefined) {
   const o: Record<string, number> = {};
-  for (const [n, v] of Object.entries(k ?? {})) if (typeof v === "number") o[n] = /carga|eficiencia|performance|pct/i.test(n) && Math.abs(v) <= 5 ? pct(v) : r1(v);
+  for (const [n, v] of Object.entries(k ?? {})) if (typeof v === "number") o[n] = /^(carga|eficiencia|performance)/i.test(n) ? pct(v) : r1(v); // frações → %; contagens (usinasAbaixoCarga…) ficam como estão
   return o;
 }
 

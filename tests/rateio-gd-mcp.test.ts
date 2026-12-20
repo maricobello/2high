@@ -16,7 +16,7 @@ beforeAll(() => {
 
 describe("resumos do MCP (motor real, base de demonstração)", () => {
   it("indicadores em % com 1 casa e kWh arredondado", () => {
-    expect(resumoKpis({ cargaNova: 0.91234, saldoNovoKwh: 1234.567 })).toEqual({ cargaNova: 91.2, saldoNovoKwh: 1234.6 });
+    expect(resumoKpis({ cargaNova: 0.91234, saldoNovoKwh: 1234.567, usinasAbaixoCarga: 5, eficienciaAtual: 0.871 })).toEqual({ cargaNova: 91.2, saldoNovoKwh: 1234.6, usinasAbaixoCarga: 5, eficienciaAtual: 87.1 });
   });
 
   it("rateio da competência: usinas, validação, concessões e o outro método", () => {
