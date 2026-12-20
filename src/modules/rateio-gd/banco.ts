@@ -117,6 +117,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   // UCs novas: base de faturas da empresa, a mais recente até a competência (rateio_ucs_candidatas, migration 0010).
   // A base é de uma empresa (as UCs são dela): com "todas as empresas" não entra.
   const candidatas: { linhas: LinhaCandidata[]; rotulo: string } = { linhas: [], rotulo: "" };
+  const avisos0: AvisoEntrada[] = [];
   if (ids.length && empresa !== TODAS_EMPRESAS) {
     try {
       const [b] = await sql<{ competencia: Date | null; fonte: string | null }[]>`
@@ -127,12 +128,16 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
           select instalacao, apelido, distribuidora, classe, compensavel_kwh_mes::float8 as compensavel_kwh_mes, saldo_kwh::float8 as saldo_kwh
             from rateio_ucs_candidatas where empresa = ${empresa} and competencia = ${`${c}-01`}`;
         candidatas.rotulo = `faturas ${c.slice(5)}/${c.slice(0, 4)}`;
+        const idade = (Number(competencia.slice(0, 4)) - Number(c.slice(0, 4))) * 12 + Number(competencia.slice(5)) - Number(c.slice(5));
+        if (idade > 2)
+          avisos0.push({ texto: `Base de faturas das UCs novas é de ${c.slice(5)}/${c.slice(0, 4)}, ${idade} meses antes da foto: importe a base do mês para não incluir UC que já tem saldo.` });
       }
     } catch {
       /* sem a tabela: sem UCs novas */
     }
   }
   const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas);
+  avisos.unshift(...avisos0);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];
   for (const u of entrada?.usinas ?? []) {

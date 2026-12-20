@@ -22,6 +22,9 @@ const APELIDOS: Record<string, string> = {
   "ENERGISA PB": "EPB", "ENERGISA MT": "EMT", "ENERGISA MS": "EMS", "ENERGISA TO": "ETO", "ENERGISA SE": "ESE",
   "ENERGISA RO": "ERO", "ENERGISA ACRE": "EAC", "ENERGISA AC": "EAC", "ELEKTRO SP": "ELEKTRO", AMBAR: "AME",
   "AMAZONAS ENERGIA": "AME", CEA: "EQUATORIAL AP",
+  // concessões já unificadas: a base de faturas ainda traz o nome antigo
+  JAGUARI: "CPFL SANTA CRUZ", "ENERGISA PR": "ESS", "ENERGISA CNEE": "ESS", BRAGANTINA: "ESS", "ENERGISA SUL SUDESTE": "ESS",
+  "ELEKTRO MS": "ELEKTRO",
 };
 
 /** Nome canônico da distribuidora (o mesmo das usinas); grafia desconhecida volta limpa (sem acento/hífen). */

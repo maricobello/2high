@@ -39,7 +39,7 @@ export async function gerarDossiePdf(opcoes: { competencia?: string; empresa?: s
   const [{ jsPDF }, { autoTable }, f] = await Promise.all([import("jspdf"), import("jspdf-autotable"), carregarFontes()]);
   const doc = montarDossie(
     { jsPDF, autoTable, fontes: f },
-    { res: r, alt, empresa: dados.empresa, origem: `base · foto ${compBR(dados.competenciaDados)}`, previsao: dados.previsao, emissao: new Date() },
+    { res: r, alt, empresa: dados.empresa, origem: `base · foto ${compBR(dados.competenciaDados)}`, previsao: dados.previsao, emissao: new Date(), avisos: dados.avisos },
   );
   return {
     nome: nomeArquivoDossie(dados.empresa, r.competencia),

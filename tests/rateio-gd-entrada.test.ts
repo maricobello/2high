@@ -171,6 +171,10 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(distribuidoraCanonica("ENEL-RIO")).toBe("ENEL RJ");
     expect(distribuidoraCanonica("EQUATORIAL-MAR")).toBe("EQUATORIAL MA");
     expect(distribuidoraCanonica("ENERGISA-PB")).toBe("EPB");
+    // concessões unificadas com o nome antigo na base de faturas
+    expect(distribuidoraCanonica("JAGUARI")).toBe("CPFL SANTA CRUZ");
+    expect(["ENERGISA-PR", "ENERGISA-CNEE", "BRAGANTINA"].map(distribuidoraCanonica)).toEqual(["ESS", "ESS", "ESS"]);
+    expect(distribuidoraCanonica("ELEKTRO-MS")).toBe("ELEKTRO");
     expect(distribuidoraCanonica("CPFL-PAULISTA")).toBe("CPFL PAULISTA");
     expect(distribuidoraCanonica("CEB")).toBe("NEOENERGIA BRASILIA");
     expect(distribuidoraCanonica("COOPERZEM")).toBe("COOPERZEM");

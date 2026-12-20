@@ -76,7 +76,8 @@ export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
       perda_evitavel_hoje_rs_mes: r0(c.total.perdaAtualRs),
       perda_evitavel_novo_rateio_rs_mes: r0(c.total.perdaNovoRs),
       economia_novo_rateio_rs_mes: r0(c.total.recuperavelRs),
-      economia_novo_rateio_rs_12_meses: r0(c.total.recuperavelRs * 12),
+      // média mensal da projeção; × horizonte = total projetado (não extrapolar para 12 meses: parte vem de saldo acumulado, que acaba)
+      economia_novo_rateio_rs_no_horizonte: r0(c.total.recuperavelRs * (r?.params?.horizonteMeses ?? 6)),
       consumo_sem_credito_hoje_rs_mes: r0(c.total.semCreditoAtualRs),
       consumo_sem_credito_novo_rs_mes: r0(c.total.semCreditoNovoRs),
       falta_de_geracao_kwh_mes: r0(c.total.faltaGeracaoAtualKwh),

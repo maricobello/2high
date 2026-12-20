@@ -398,7 +398,7 @@ function telaAgressoras(el) {
     <div class="kpis">
       ${kpi('Perda evitável hoje', `${brl.format(total.perdaAtualRs)} <small>/mês</small>`, 'consumo pago à distribuidora enquanto sobra crédito na mesma usina')}
       ${kpi('Com o novo rateio', `${brl.format(total.perdaNovoRs)} <small>/mês</small>`, `método: ${metodoTxt(r.params.metodo)}`, total.perdaNovoRs < total.perdaAtualRs ? { c: 'up', t: `− ${brl.format(total.perdaAtualRs - total.perdaNovoRs)}/mês` } : null)}
-      ${kpi('Economia do novo rateio', `${brl.format(total.recuperavelRs)} <small>/mês</small>`, `consumo sem crédito a menos na concessão, contando as UCs que saem · ${brl.format(total.recuperavelRs * 12)} em 12 meses`, total.recuperavelRs > 0 ? { c: 'up', t: 'caixa a menos pago à distribuidora' } : { c: 'down', t: 'sem economia neste método' })}
+      ${kpi('Economia do novo rateio', `${brl.format(total.recuperavelRs)} <small>/mês</small>`, `consumo sem crédito a menos na concessão, contando as UCs que saem · média dos ${r.params.horizonteMeses} meses projetados (parte é saldo acumulado sendo usado)`, total.recuperavelRs > 0 ? { c: 'up', t: 'caixa a menos pago à distribuidora' } : { c: 'down', t: 'sem economia neste método' })}
       ${kpi('Concentração', `${nA} <small>usina${nA === 1 ? '' : 's'}</small>`, `${pct(k.fracaoUsinas)} das usinas = ${pct(k.fracaoPerda)} da perda`)}
       ${kpi('Saldo ocioso (estoque)', brl.format(total.saldoOciosoRs), `${mwhm(total.saldoOciosoKwh)} MWh acima de ${r.params.saldoMesesMax ?? 12} meses de consumo`)}
     </div>
@@ -795,7 +795,7 @@ async function exportarDossie() {
     await new Promise((ok) => setTimeout(ok, 30)); // deixa a tela mostrar o "Gerando"
     const empresa = state.fonte === 'base' ? state.banco?.empresa || state.empresa : state.entrada.usinas[0]?.cliente || '';
     const origem = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Importado: ${state.fonte}`;
-    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: state.alt?.res || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date() });
+    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: state.alt?.res || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date(), avisos: state.fonte === 'base' ? state.banco?.avisos || [] : [] });
     doc.save(mod.nomeArquivoDossie(empresa, state.res.competencia));
     toast(`Dossiê em PDF pronto · ${doc.getNumberOfPages()} folhas`);
   } catch (e) {

@@ -109,7 +109,7 @@ const MOTIVO = {
 
 // ------------------------------------------------------------------ dados do dossiê
 /** Tudo que o PDF mostra, já calculado (também usado pelos testes). */
-export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', previsao = [], emissao = new Date() }) {
+export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', previsao = [], emissao = new Date(), avisos = [] }) {
   const p = res.params || {};
   const { emUso, cl, ot } = cenarios(res, alt);
   const ka = res.kpis;
@@ -153,6 +153,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', prev
   const projecao = (r) => r?.projecoes?.find((x) => x.escopo === 'TOTAL') || null;
   const pjA = projecao(res);
   return {
+    avisos: (avisos || []).map((a) => ({ usina: a.usina || '', texto: a.texto || String(a) })),
     res, p, emUso, cl, ot, ka, kc, ko, curva, curvaCl, curvaOt, itens, porTriagem, perfBaixa, performance,
     abaixoAtual: abaixo(res, 'cargaAtual'), abaixoCl: abaixo(cl, 'cargaNova'), abaixoOt: abaixo(ot, 'cargaNova'),
     errosCl: sev(cl, 'erro'), errosOt: sev(ot, 'erro'), alertasCl: sev(cl, 'alerta'), alertasOt: sev(ot, 'alerta'),
@@ -472,7 +473,7 @@ export function exames(d) {
   e(`Saldo em ${hz} meses, mesmo universo de UCs (MWh)`, ka.saldoFimUniversoAtualKwh, kc?.saldoFimUniversoNovoKwh, ko?.saldoFimUniversoNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e(`Saldo em ${hz} meses, UCs do rateio (MWh)`, ka.saldoFimAtualKwh, kc?.saldoFimNovoKwh, ko?.saldoFimNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e('Saldo que sai com as UCs retiradas (MWh)', null, kc?.saldoSaidaKwh, ko?.saldoSaidaKwh, 'consumido pela própria UC', mwh);
-  e(`Crédito parado convertido em desconto (${hz} meses)`, null, kc?.saldoConvertidoRs, ko?.saldoConvertidoRs, 'tarifa por UC; implausível = mediana', brl, () => '', 1);
+  e(`Crédito parado convertido em desconto (${hz} meses)`, null, kc?.saldoConvertidoRs, ko?.saldoConvertidoRs, 'já faz parte da economia: não somar', brl, () => '', 1);
   g('UCs');
   e('UCs no rateio', ka.ucsAtual, kc?.ucsNovo, ko?.ucsNovo, '—', f0);
   e('Incluir · Zerar · Transferidas', null, kc ? `${f0(kc.incluidas)} · ${f0(kc.zeradas)} · ${f0(kc.realocadas)}` : null, ko ? `${f0(ko.incluidas)} · ${f0(ko.zeradas)} · ${f0(ko.realocadas)}` : null, 'regras ALFA', (v) => v ?? '—');
@@ -664,7 +665,7 @@ export function resumoExecutivo(d) {
   if (kn) out.push(`Saldo em ${hz} meses no mesmo universo de UCs: ${mwh(ka.saldoFimUniversoAtualKwh)} MWh mantendo o rateio atual e ${mwh(kn.saldoFimUniversoNovoKwh)} MWh com o novo (${kn.saldoFimUniversoNovoKwh <= ka.saldoFimUniversoAtualKwh ? `${mwh(ka.saldoFimUniversoAtualKwh - kn.saldoFimUniversoNovoKwh)} MWh de crédito parado a menos` : `${mwh(kn.saldoFimUniversoNovoKwh - ka.saldoFimUniversoAtualKwh)} MWh a mais`}).`);
   if (kn) out.push(`Movimentação de UCs: incluir ${f0(kn.incluidas)}, zerar ${f0(kn.zeradas)} e transferir ${f0(kn.realocadas)}; ${f0(kn.ucsNovo)} UCs ficam no rateio.`);
   const { curvaCl, curvaOt } = d;
-  out.push(`Consumo pago à distribuidora sem crédito: ${brl(curva.total.semCreditoAtualRs)}/mês hoje${curvaCl ? `, ${brl(curvaCl.total.semCreditoNovoRs)} na fórmula clássica` : ''}${curvaOt ? ` e ${brl(curvaOt.total.semCreditoNovoRs)} no otimizado` : ''}; economia do novo rateio de ${brl(curvaCl?.total.recuperavelRs)}/mês (clássico) e ${brl(curvaOt?.total.recuperavelRs)}/mês (otimizado).`);
+  out.push(`Consumo pago à distribuidora sem crédito: ${brl(curva.total.semCreditoAtualRs)}/mês hoje${curvaCl ? `, ${brl(curvaCl.total.semCreditoNovoRs)} na fórmula clássica` : ''}${curvaOt ? ` e ${brl(curvaOt.total.semCreditoNovoRs)} no otimizado` : ''}; economia estimada do novo rateio de ${brl(curvaCl?.total.recuperavelRs)}/mês (clássico) e ${brl(curvaOt?.total.recuperavelRs)}/mês (otimizado), média dos ${hz} meses projetados; boa parte vem do saldo acumulado sendo usado, que diminui com o tempo.`);
   out.push(`Perda evitável (consumo pago enquanto sobra crédito na mesma usina): ${brl(curva.total.perdaAtualRs)}/mês hoje e ${brl(curva.total.perdaNovoRs)}/mês com o novo rateio; ${curva.concentracao.usinasA} usina(s) somam ${pct(curva.concentracao.fracaoPerda)} dela. Falta de geração de ${mwh(curva.total.faltaGeracaoAtualKwh)} MWh/mês não é resolvida pelo rateio.`);
   const erros = emUso === 'otimizado' ? d.errosOt : d.errosCl;
   out.push(erros ? `Validação: ${erros} erro(s) a corrigir antes do envio à distribuidora.` : 'Validação: nenhum erro; lote apto para envio à distribuidora (alertas explicados na seção de validação).');
@@ -900,6 +901,22 @@ function folhaDiagnostico(doc, autoTable, d) {
       }
     },
   });
+  // avisos dos dados (foto da base, base de faturas, correções do cálculo): todos, gerais primeiro
+  const av = [...d.avisos.filter((a) => !a.usina), ...d.avisos.filter((a) => a.usina)];
+  if (av.length) {
+    y = doc.lastAutoTable.finalY + 7;
+    if (y > BASE - 30) {
+      doc.addPage();
+      y = TOPO + 4;
+    }
+    y = titulo(doc, 14, 'Avisos dos dados', y, `${N0.format(av.length)} aviso(s): conferir na base; nada foi alterado lá`);
+    tabela(doc, autoTable, {
+      startY: y,
+      head: [['Usina', 'Aviso']],
+      body: av.map((a) => [a.usina ? limpa(a.usina) : 'Geral', limpa(a.texto)]),
+      columnStyles: { 0: { cellWidth: 48, fontStyle: 'bold' }, 1: { fontSize: 6.5 } },
+    });
+  }
 }
 
 function folhaEvolucao(doc, d) {
