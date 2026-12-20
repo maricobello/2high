@@ -232,7 +232,8 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
   it("faturas por UC: UC sem média com consumo no mês fica; sem fatura e sem consumo zera; tarifa cativo da fatura", () => {
     initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
     const semMedia = { ...uc(1, "0101", 30, 0, 0), consumo_compensavel_mes_kwh: 350, energia_total_consumida_kwh: 450 };
-    const semFatura = { ...uc(1, "0202", 20, 0, 200), energia_total_consumida_kwh: 0, consumo_compensavel_mes_kwh: 0 };
+    const semFatura = { ...uc(1, "0202", 15, 0, 0), energia_total_consumida_kwh: 0, consumo_compensavel_mes_kwh: 0 }; // sem histórico
+    const atrasada = { ...uc(1, "0505", 5, 0, 200), energia_total_consumida_kwh: 0, consumo_compensavel_mes_kwh: 0 }; // com histórico
     const foraDoRelatorioMasConsumiu = { ...uc(1, "0303", 10, 0, 200), energia_total_consumida_kwh: 300, consumo_compensavel_mes_kwh: 250 };
     const normal = { ...uc(1, "0404", 40, 0, 500), rs_kwh: 0.2 };
     const faturas = [
@@ -247,7 +248,7 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
       "2026-11",
       [{ id_usina: 1, nome: "ALFA X CEMIG UFV A", apelido: "A", distribuidora: "CEMIG" }],
       [{ id_usina: 1, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }],
-      [semMedia, semFatura, foraDoRelatorioMasConsumiu, normal],
+      [semMedia, semFatura, foraDoRelatorioMasConsumiu, normal, atrasada],
       [],
       new Map(),
       undefined,
@@ -256,11 +257,13 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     const porInst = new Map(entrada.ucs.map((u) => [u.instalacao, u]));
     expect(porInst.get("0101")).toMatchObject({ compensavelKwhMes: 350, temFatura: true, tarifaRsKwh: 0.91 });
     expect(porInst.get("0202")).toMatchObject({ temFatura: false });
+    expect(porInst.get("0505")).toMatchObject({ temFatura: true, compensavelKwhMes: 200 }); // fatura atrasada: fica
     expect(porInst.get("0303")).toMatchObject({ temFatura: true }); // fora do relatório, mas consumiu: sem prova de falta de fatura
     expect(porInst.get("0404")).toMatchObject({ compensavelKwhMes: 500, tarifaRsKwh: 0.88 }); // tarifa cativo da fatura no lugar da R$/kWh do rateio
     const txt = avisos.map((a) => a.texto).join(" | ");
     expect(txt).toMatch(/1 UC\(s\) sem média de consumo compensável na base/);
-    expect(txt).toMatch(/1 UC\(s\) com rateio que não aparecem nas faturas de 11\/2026/);
+    expect(txt).toMatch(/1 UC\(s\) com rateio sem fatura em 11\/2026/);
+    expect(txt).toMatch(/1 UC\(s\) com rateio fora das faturas de 11\/2026 e sem consumo no mês, mas com histórico \(0,2 MWh\/mês\): mantidas/);
     expect(txt).toMatch(/Faturas por UC de 11\/2026: 1 usina\(s\) e 2 UC\(s\) conferidas; 2 UC\(s\) com a tarifa cativo da fatura/);
     // no motor: a UC sem média não sai por "sem consumo"; a sem fatura sai por "sem fatura"
     const r = JSON.parse(calcularRateio(JSON.stringify(entrada)));
@@ -274,5 +277,39 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     const { entrada, avisos } = montarEntrada("2026-11", [{ id_usina: 1, nome: "ALFA A", apelido: null, distribuidora: "CEMIG" }], [], [{ ...uc(1, "1", 100), rs_kwh: 0.5, energia_total_consumida_kwh: 0 }]);
     expect(entrada.ucs[0]).toMatchObject({ temFatura: true, tarifaRsKwh: 0.5 });
     expect(avisos.some((a) => /Sem faturas por UC de 11\/2026/.test(a.texto))).toBe(true);
+  });
+
+  it("média implausível sem compensável do mês nem compensado usa o consumo do mês (não zera)", () => {
+    const ruim = { ...uc(5, "1", 50, 0, 50_000), consumo_compensavel_mes_kwh: 0, energia_total_consumida_kwh: 2000, consumo_compensado_medio_kwh: 0 };
+    expect(compensavelDaUc(ruim)).toEqual({ kwh: 2000, corrigido: true, motivo: "implausivel" });
+  });
+
+  it("mesma UC com grafias diferentes em duas usinas vira uma grafia só (o motor acha a duplicidade)", () => {
+    initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
+    const { entrada, avisos } = montarEntrada(
+      "2026-11",
+      [{ id_usina: 1, nome: "ALFA A", apelido: "A", distribuidora: "CEMIG" }, { id_usina: 2, nome: "ALFA B", apelido: "B", distribuidora: "CEMIG" }],
+      [{ id_usina: 1, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }, { id_usina: 2, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }],
+      [{ ...uc(1, "0001234567", 50), instalacao_formatada: "0001234567" }, uc(1, "9", 50), { ...uc(2, "1234567", 40), instalacao_formatada: "1.234.567" }, uc(2, "8", 60)],
+    );
+    const dup = entrada.ucs.filter((u) => u.instalacao !== "9" && u.instalacao !== "8");
+    expect(new Set(dup.map((u) => u.instalacao)).size).toBe(1);
+    expect(avisos.some((a) => /1 UC\(s\) com a instalação escrita de jeitos diferentes/.test(a.texto))).toBe(true);
+    const r = JSON.parse(calcularRateio(JSON.stringify(entrada)));
+    const comRateio = r.linhas.filter((l: { instalacao: string; pctNovo: number }) => l.instalacao === dup[0].instalacao && l.pctNovo > 0);
+    expect(comRateio).toHaveLength(1);
+  });
+
+  it("escolhe a foto: pula a nova ainda incompleta, ignora competência sem usinas e lista as que faltam", async () => {
+    const { escolherFoto } = await import("@/modules/rateio-gd/entrada");
+    const ids = (a: number, b: number) => new Set(Array.from({ length: b - a + 1 }, (_, i) => a + i));
+    const cob = new Map([["2026-10", ids(1, 100)], ["2026-11", ids(1, 99)], ["2026-12", ids(1, 30)]]);
+    expect(escolherFoto(cob, "2026-12")).toEqual({ base: "2026-11", pulada: { competencia: "2026-12", usinas: 30, esperadas: 100 }, faltando: [100] });
+    expect(escolherFoto(cob, "2026-11").base).toBe("2026-11");
+    expect(escolherFoto(cob, "2027-03").base).toBe("2026-11"); // futura: a foto completa mais recente
+    expect(escolherFoto(new Map([["2026-11", new Set<number>()]]), "2026-11")).toEqual({ base: null, pulada: null, faltando: [] });
+    // foto nova completa vale
+    cob.set("2026-12", ids(1, 95));
+    expect(escolherFoto(cob, "2026-12").base).toBe("2026-12");
   });
 });

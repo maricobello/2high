@@ -17,12 +17,6 @@ export async function rateioDoDia(competencia: string, empresaPedida: string = E
   if (!dados.entrada || !dados.entrada.ucs.length) return null;
   const m = await motor();
   const r = m.calcular({ ...dados.entrada, params: m.params() });
-  // um rateio automático por competência e dia: o mais novo substitui o anterior do mesmo dia
-  if (env.databaseUrl) {
-    const sql = getSql(env.databaseUrl);
-    // (por empresa: o rateio de outra empresa no mesmo dia não apaga o da ALFA)
-    await sql`delete from rateio_gd_ciclos where criado_por = 'rotina' and competencia = ${`${competencia}-01`} and criado_em::date = (now() at time zone 'America/Sao_Paulo')::date and coalesce(params->>'empresa', ${EMPRESA_PADRAO}) = ${empresa}`;
-  }
   const id = await salvarCiclo({
     competencia,
     metodo: r.params.metodo,
@@ -34,5 +28,11 @@ export async function rateioDoDia(competencia: string, empresaPedida: string = E
     ucs: r.linhas.length,
     criadoPor: "rotina",
   });
+  // um rateio automático por competência e dia: o novo substitui os anteriores do mesmo dia. Apaga só depois de
+  // gravar o novo (se a gravação falhar, o anterior fica). Por empresa: o de outra empresa não apaga o da ALFA.
+  if (env.databaseUrl) {
+    const sql = getSql(env.databaseUrl);
+    await sql`delete from rateio_gd_ciclos where criado_por = 'rotina' and id <> ${id} and competencia = ${`${competencia}-01`} and criado_em::date = (now() at time zone 'America/Sao_Paulo')::date and coalesce(params->>'empresa', ${EMPRESA_PADRAO}) = ${empresa}`;
+  }
   return { id, ucs: r.linhas.length, usinas: r.usinas.length, erros: r.validacoes.filter((v) => v.severidade === "erro").length, empresa };
 }

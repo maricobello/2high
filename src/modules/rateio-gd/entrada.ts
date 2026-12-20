@@ -15,7 +15,8 @@
  *    Candidata que já está no rateio da base (qualquer usina) fica de fora: nenhuma UC em 2 usinas.
  *  - Faturas por UC (base_faturas, linhas do Relatório Gerencial da foto): UC sem média na base
  *    (UC nova) usa o compensável do mês ou o compensado da fatura, em vez de sair como "sem consumo";
- *    UC com rateio que não aparece no relatório do mês e não consumiu no mês = sem fatura (zera);
+ *    UC com rateio fora do relatório do mês, sem consumo no mês e sem histórico = sem fatura (zera);
+ *    com histórico fica (fatura atrasada?), com aviso;
  *    tarifa da economia = tarifa cativo da fatura (a da lista do rateio não é tarifa cativo).
  *  - Usina sem o bloco Energia na Gestão de Usinas (ex.: locação): a contratada vem da energia
  *    estimada do Relatório Gerencial do mesmo base (MWh → kWh) e a gerada da energia compensada
@@ -110,7 +111,11 @@ export function compensavelDaUc(u: LinhaUc, fatura?: LinhaFatura | null): { kwh:
   const fatConsumo = Math.max(0, Number(fatura?.consumo_kwh) || 0);
   const fatCompensado = Math.max(0, Number(fatura?.compensado_kwh) || 0);
   const ref = Math.max(mes, total, compensado, fatConsumo);
-  if (media > COMPENSAVEL_MIN_CONFERIDO && ref > 0 && media > FATOR_COMPENSAVEL_IMPLAUSIVEL * ref) return { kwh: Math.max(mes, compensado, fatCompensado), corrigido: true, motivo: "implausivel" };
+  if (media > COMPENSAVEL_MIN_CONFERIDO && ref > 0 && media > FATOR_COMPENSAVEL_IMPLAUSIVEL * ref) {
+    // vale o compensável do mês ou o compensado; sem nenhum dos dois, o consumo do mês (a UC consome: não zera)
+    const usado = Math.max(mes, compensado, fatCompensado) || Math.max(total, fatConsumo);
+    return { kwh: usado, corrigido: true, motivo: "implausivel" };
+  }
   // sem média na base (UC nova, sem histórico), mas consumiu no mês: não é "sem consumo compensável"
   if (media <= 0) {
     const doMes = mes > 0 ? mes : fatCompensado;
@@ -210,6 +215,29 @@ export function mediaDoPeriodo(linhas: LinhaEnergia[], competencia: string) {
   const est = janela.filter((l) => l.estimada_kwh != null);
   const contratada = est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0;
   return { injetada, contratada, periodo: rotuloPeriodo(primeiro, ultimo), meses };
+}
+
+/** Foto com menos de 90% das usinas das fotos recentes da empresa = coleta ainda em andamento. */
+export const COBERTURA_MINIMA_FOTO = 0.9;
+
+/**
+ * Competência da foto do rateio: a mais recente até a pedida que tem as usinas da empresa. Uma foto nova
+ * ainda incompleta (coleta em andamento: menos de 90% das usinas das 3 fotos mais recentes) é pulada.
+ * Devolve também as usinas das fotos recentes que não estão na foto escolhida.
+ */
+export function escolherFoto(
+  cobertura: Map<string, Set<number>>,
+  pedida: string,
+): { base: string | null; pulada: { competencia: string; usinas: number; esperadas: number } | null; faltando: number[] } {
+  const candidatas = [...cobertura.keys()].filter((c) => c <= pedida && (cobertura.get(c)?.size ?? 0) > 0).sort().reverse();
+  if (!candidatas.length) return { base: null, pulada: null, faltando: [] };
+  const recentes = candidatas.slice(0, 3);
+  const esperadas = Math.max(...recentes.map((c) => cobertura.get(c)!.size));
+  const base = recentes.find((c) => cobertura.get(c)!.size >= COBERTURA_MINIMA_FOTO * esperadas) ?? candidatas[0];
+  const pulada = base !== candidatas[0] ? { competencia: candidatas[0], usinas: cobertura.get(candidatas[0])!.size, esperadas } : null;
+  const naBase = cobertura.get(base)!;
+  const vistas = new Set(recentes.flatMap((c) => [...cobertura.get(c)!]));
+  return { base, pulada, faltando: [...vistas].filter((id) => !naBase.has(id)).sort((a, b) => a - b) };
 }
 
 /** Percentual da base em p.p. (0–100): se a usina soma ≤ 1,5, veio em fração. */
@@ -318,6 +346,7 @@ export function montarEntrada(
   const corrigidas = conta();
   const semMedia = conta();
   const semFatura = conta();
+  const faturaAtrasada = conta();
   const somar = (m: Map<number, Conta>, id: number, base: number, usado: number) => {
     const k = m.get(id) ?? { n: 0, base: 0, usado: 0 };
     m.set(id, { n: k.n + 1, base: k.base + base, usado: k.usado + usado });
@@ -328,15 +357,13 @@ export function montarEntrada(
     const c = compensavelDaUc(u, f);
     if (c.motivo === "implausivel") somar(corrigidas, u.id_usina, n(u.consumo_compensavel_medio_kwh), c.kwh);
     if (c.motivo === "sem_media" && n(u.percentual) > 0) somar(semMedia, u.id_usina, 0, c.kwh);
-    // sem fatura: a usina tem o relatório do mês, a UC tem rateio e não aparece nele, e não consumiu no mês
-    const temFatura = !(
-      n(u.percentual) > 0 &&
-      usinasComFatura.has(u.id_usina) &&
-      !f &&
-      n(u.energia_total_consumida_kwh) <= 0 &&
-      n(u.consumo_compensavel_mes_kwh) <= 0
-    );
-    if (!temFatura) somar(semFatura, u.id_usina, n(u.consumo_compensavel_medio_kwh), 0);
+    // fora das faturas do mês: a usina tem o relatório do mês, a UC tem rateio, não aparece nele e não consumiu no mês.
+    // Sem histórico (sem média) = sem fatura (zera). Com histórico, a fatura pode estar só atrasada: fica, com aviso.
+    const foraDasFaturas =
+      n(u.percentual) > 0 && usinasComFatura.has(u.id_usina) && !f && n(u.energia_total_consumida_kwh) <= 0 && n(u.consumo_compensavel_mes_kwh) <= 0;
+    const temFatura = !(foraDasFaturas && c.kwh <= 0);
+    if (!temFatura) somar(semFatura, u.id_usina, 0, 0);
+    else if (foraDasFaturas) somar(faturaAtrasada, u.id_usina, c.kwh, 0);
     const tf = n(f?.tarifa_cativo);
     const tarifa = tf >= TARIFA_FATURA_MIN && tf <= TARIFA_FATURA_MAX ? tf : n(u.rs_kwh);
     if (tarifa === tf && tf > 0) tarifasDaFatura++;
@@ -357,7 +384,12 @@ export function montarEntrada(
   for (const [id, k] of semFatura)
     avisos.push({
       usina: nomeDe(id),
-      texto: `${k.n} UC(s) com rateio que não aparecem nas faturas de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)} (Relatório Gerencial) e não consumiram no mês: saem como "sem fatura"${k.base > 0 ? ` (média da base ${mwhTxt(k.base)} MWh/mês)` : ""}; conferir na base.`,
+      texto: `${k.n} UC(s) com rateio sem fatura em ${competencia.slice(5, 7)}/${competencia.slice(0, 4)} (fora do Relatório Gerencial, sem consumo no mês e sem histórico): saem como "sem fatura"; conferir na base.`,
+    });
+  for (const [id, k] of faturaAtrasada)
+    avisos.push({
+      usina: nomeDe(id),
+      texto: `${k.n} UC(s) com rateio fora das faturas de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)} e sem consumo no mês, mas com histórico (${mwhTxt(k.base)} MWh/mês): mantidas (fatura atrasada?); conferir na base.`,
     });
   if (faturas.length)
     avisos.push({
@@ -379,8 +411,20 @@ export function montarEntrada(
         texto: `consumo compensável das UCs (${mwhTxt(comp)} MWh/mês, média da base) ${comp > fat ? "acima" : "abaixo"} de ${FATOR_DIVERGENCIA_FATURAS}× o consumo das faturas de ${competencia.slice(5)}/${competencia.slice(0, 4)} (${mwhTxt(fat)} MWh): conferir as médias e as faturas na base.`,
       });
   }
+  // uma grafia por UC: a mesma instalação escrita de jeitos diferentes em usinas diferentes ("0001234567" e
+  // "1.234.567") vira a mesma string, para o motor achar a duplicidade (nenhuma UC em 2 usinas)
+  const grafiaDe = (u: LinhaUc) => u.instalacao_formatada?.trim() || u.instalacao;
+  const grafias = new Map<string, Set<string>>();
+  for (const u of ucs) {
+    const k = chaveUc(u.instalacao) || grafiaDe(u);
+    grafias.set(k, (grafias.get(k) ?? new Set()).add(grafiaDe(u)));
+  }
+  const grafiaUnica = new Map([...grafias].map(([k, g]) => [k, [...g].sort()[0]]));
+  const unificadas = [...grafias.values()].filter((g) => g.size > 1).length;
+  if (unificadas)
+    avisos.push({ texto: `${unificadas.toLocaleString("pt-BR")} UC(s) com a instalação escrita de jeitos diferentes entre usinas: tratadas como a mesma UC (nenhuma UC com rateio em 2 usinas).` });
   const saidaUcs: EntradaMotor["ucs"] = ucs.map((u, i) => ({
-    instalacao: u.instalacao_formatada?.trim() || u.instalacao,
+    instalacao: grafiaUnica.get(chaveUc(u.instalacao) || grafiaDe(u)) ?? grafiaDe(u),
     apelido: (u.apelido || "").trim(),
     usinaId: String(u.id_usina),
     pctAtual: Math.round(n(u.percentual) * (fator.get(u.id_usina) ?? 1) * 10000) / 10000,

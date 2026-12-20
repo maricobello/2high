@@ -7,7 +7,7 @@ import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
-import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
+import { escolherFoto, montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
 
@@ -49,12 +49,35 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   const empresa = empresaPedida(empresaPedidaNaTela);
   const sql = banco();
   if (!sql) throw new SemBanco();
-  const comps = await sql<{ competencia: Date }[]>`
-    select distinct competencia from base_rateio_uc order by competencia desc limit 36`;
-  const disponiveis = comps.map((c) => mes(c.competencia));
-  const base = disponiveis.find((c) => c <= competenciaPedida) ?? null;
+  // fotos guardadas por competência, só com as usinas da empresa (foto de outra empresa não conta)
+  const fotos = await sql<{ competencia: Date; id_usina: number; nome: string | null }[]>`
+    select f.competencia, f.id_usina, u.nome
+      from (select id_usina, competencia from base_rateio_uc group by id_usina, competencia) f
+      left join base_usinas u on u.id_usina = f.id_usina
+     where f.competencia >= now() - interval '36 months'`;
+  const cobertura = new Map<string, Set<number>>();
+  const nomeDoId = new Map<number, string>();
+  for (const f of fotos) {
+    if (!daEmpresa(f.nome, empresa)) continue;
+    const c = mes(f.competencia);
+    cobertura.set(c, (cobertura.get(c) ?? new Set()).add(Number(f.id_usina)));
+    nomeDoId.set(Number(f.id_usina), f.nome ?? `Usina ${f.id_usina}`);
+  }
+  const disponiveis = [...cobertura.keys()].sort().reverse();
+  const foto = escolherFoto(cobertura, competenciaPedida);
+  const base = foto.base;
   if (!base)
     return { entrada: null, competencia: competenciaPedida, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [], empresa, empresas: [] };
+  const avisosFoto: AvisoEntrada[] = [];
+  const mmaa = (c: string) => `${c.slice(5)}/${c.slice(0, 4)}`;
+  if (foto.pulada)
+    avisosFoto.push({
+      texto: `A foto de ${mmaa(foto.pulada.competencia)} ainda está incompleta (${foto.pulada.usinas} de ${foto.pulada.esperadas} usinas; coleta em andamento): o rateio usa a foto de ${mmaa(base)}.`,
+    });
+  if (foto.faltando.length)
+    avisosFoto.push({
+      texto: `${foto.faltando.length} usina(s) da empresa sem UCs na foto de ${mmaa(base)} (ficam fora do rateio): ${foto.faltando.slice(0, 6).map((id) => nomeDoId.get(id)).join("; ")}${foto.faltando.length > 6 ? "…" : ""}.`,
+    });
   // O rateio é sempre o da foto: competência pedida sem foto própria (ex.: mês futuro) usa a foto mais recente,
   // inclusive para a média de injeção (senão a média de um ano sem dados daria injetada 0).
   const competencia = base;
@@ -110,8 +133,9 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
       const cs = await sql<{ id_usina: number; contratada_kwh_mes: number }[]>`
         select id_usina, contratada_kwh_mes::float8 as contratada_kwh_mes from rateio_contratos where id_usina in ${sql(ids)}`;
       for (const c of cs) contratos.set(c.id_usina, c.contratada_kwh_mes);
-    } catch {
-      /* sem a tabela: contratada da base */
+    } catch (e) {
+      // sem a tabela (ou banco instável): contratada da base, com aviso (a regra ALFA é a tabela)
+      avisosFoto.push({ texto: `Tabela de contratos indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): contratada = energia estimada da base.` });
     }
   }
   // UCs novas: base de faturas da empresa, a mais recente até a competência (rateio_ucs_candidatas, migration 0010).
@@ -132,8 +156,8 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
         if (idade > 2)
           avisos0.push({ texto: `Base de faturas das UCs novas é de ${c.slice(5)}/${c.slice(0, 4)}, ${idade} meses antes da foto: importe a base do mês para não incluir UC que já tem saldo.` });
       }
-    } catch {
-      /* sem a tabela: sem UCs novas */
+    } catch (e) {
+      avisosFoto.push({ texto: `Base de faturas das UCs novas indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): rateio sem UCs novas.` });
     }
   }
   // faturas por UC da foto (base_faturas, migrations 0011/0012): tarifa, "sem fatura" e UC sem média
@@ -143,12 +167,12 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
       faturas = await sql<LinhaFatura[]>`
         select id_usina, instalacao, consumo_kwh::float8 as consumo_kwh, compensado_kwh::float8 as compensado_kwh, tarifa_cativo::float8 as tarifa_cativo
           from base_faturas where competencia = ${dia} and id_usina in ${sql(ids)}`;
-    } catch {
-      /* sem a tabela: sem a conferência UC a UC */
+    } catch (e) {
+      avisosFoto.push({ texto: `Faturas por UC indisponíveis (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): sem a conferência UC a UC.` });
     }
   }
   const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
-  avisos.unshift(...avisos0);
+  avisos.unshift(...avisosFoto, ...avisos0);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];
   for (const u of entrada?.usinas ?? []) {
