@@ -388,14 +388,44 @@ pub fn calcular(e: &Entrada) -> Resultado {
     }
     let multi: BTreeSet<String> = por_inst.iter().filter(|(_, v)| v.len() > 1).map(|(k, _)| k.clone()).collect();
     let mut perdedora: BTreeMap<usize, String> = BTreeMap::new(); // idx -> usina que fica
-    for idxs in por_inst.values().filter(|v| v.len() > 1) {
-        let vivas: Vec<usize> = idxs.iter().copied().filter(|&i| criterio[i].is_none()).collect();
-        let Some(fica) = vivas.iter().copied().max_by(|&a, &b| {
-            ucs[a].pct_atual.partial_cmp(&ucs[b].pct_atual).unwrap().then(ucs[b].usina_id.cmp(&ucs[a].usina_id))
-        }) else {
-            continue;
+    // fica a linha de maior rateio; no empate (mesmo % em várias usinas, ex.: carteira repetida na base),
+    // fica na usina com mais espaço até a carga-alvo (performance < mínimo: carga mínima; senão o maior entre
+    // a carga mínima e a injetada), e não pela ordem do id. A carga já ocupada conta as UCs não duplicadas.
+    let mut carga: BTreeMap<String, f64> = e.usinas.iter().map(|u| (u.id.clone(), 0.0)).collect();
+    for i in (0..ucs.len()).filter(|&i| candidata[i] && criterio[i].is_none() && !multi.contains(&ucs[i].instalacao)) {
+        *carga.get_mut(ucs[i].usina_id.as_ref().unwrap()).unwrap() += ucs[i].compensavel_kwh_mes;
+    }
+    let capacidade = |id: &str| -> f64 {
+        match ctx.usina(id) {
+            Some(u) if performance(u) + EPS < p.performance_minima => p.carga_minima * u.contratada_kwh_mes,
+            Some(u) => (p.carga_minima * u.contratada_kwh_mes).max(ctx.injetada(u)),
+            None => 0.0,
+        }
+    };
+    let mut grupos: Vec<Vec<usize>> = por_inst
+        .values()
+        .filter(|v| v.len() > 1)
+        .map(|v| v.iter().copied().filter(|&i| criterio[i].is_none()).collect::<Vec<usize>>())
+        .filter(|v| !v.is_empty())
+        .collect();
+    // maiores primeiro (encaixe decrescente); ordem estável pela instalação
+    grupos.sort_by(|a, b| {
+        ucs[b[0]].compensavel_kwh_mes.partial_cmp(&ucs[a[0]].compensavel_kwh_mes).unwrap().then(ucs[a[0]].instalacao.cmp(&ucs[b[0]].instalacao))
+    });
+    for vivas in grupos {
+        let max_pct = vivas.iter().map(|&i| ucs[i].pct_atual).fold(f64::MIN, f64::max);
+        let empatadas: Vec<usize> = vivas.iter().copied().filter(|&i| ucs[i].pct_atual + 0.005 >= max_pct).collect();
+        let espaco = |i: usize| {
+            let id = ucs[i].usina_id.as_deref().unwrap();
+            capacidade(id) - carga[id]
         };
+        let fica = empatadas
+            .iter()
+            .copied()
+            .max_by(|&a, &b| espaco(a).partial_cmp(&espaco(b)).unwrap().then(ucs[b].usina_id.cmp(&ucs[a].usina_id)))
+            .unwrap();
         let fica_id = ucs[fica].usina_id.clone().unwrap();
+        *carga.get_mut(&fica_id).unwrap() += ucs[fica].compensavel_kwh_mes;
         for &i in vivas.iter().filter(|&&i| i != fica) {
             perdedora.insert(i, fica_id.clone());
         }
@@ -512,10 +542,21 @@ pub fn calcular(e: &Entrada) -> Resultado {
             .map(|u| (u, soma_h(&membros[&u.id]) / u.contratada_kwh_mes))
             .filter(|(_, carga)| *carga + EPS < p.carga_minima)
             .collect();
-        abaixo.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        // prioridade: usina com crédito sobrando (injetada − compensável) antes da que já consome mais do que
+        // gera (lá a UC nova só divide o mesmo crédito); depois a mais longe da carga mínima
+        let sobra: BTreeMap<String, f64> = abaixo.iter().map(|(u, _)| (u.id.clone(), ctx.injetada(u) - soma_h(&membros[&u.id]))).collect();
+        abaixo.sort_by(|a, b| {
+            (sobra[&b.0.id] > EPS).cmp(&(sobra[&a.0.id] > EPS)).then(a.1.partial_cmp(&b.1).unwrap())
+        });
         let mut progresso = false;
+        // concessões em que uma usina com crédito sobrando recebeu UC nesta rodada: as sem sobra esperam
+        let mut servida_com_sobra: BTreeSet<String> = BTreeSet::new();
         for (usina, _) in abaixo {
             let key = concessao(usina);
+            let tem_sobra = sobra[&usina.id] > EPS;
+            if !tem_sobra && servida_com_sobra.contains(&key) {
+                continue;
+            }
             let Some(cands) = pool.get_mut(&key) else { continue };
             // mesma concessão (chave do pool), nunca volta à usina de origem e, no autoconsumo
             // remoto, mesmo titular (CNPJ raiz) quando os dois lados informam
@@ -576,6 +617,9 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 ja_alocadas.insert(cand.uc.instalacao.clone());
                 membros.get_mut(&usina.id).unwrap().push(Membro { uc: cand.uc, pct_atual: 0.0, origem });
                 progresso = true;
+                if tem_sobra {
+                    servida_com_sobra.insert(key.clone());
+                }
             }
         }
         if !progresso {

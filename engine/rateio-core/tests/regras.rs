@@ -371,3 +371,48 @@ fn tarifa_implausivel_nao_infla_o_credito_convertido() {
     e.ucs.iter_mut().filter(|u| u.instalacao == alvo).for_each(|u| u.tarifa_rs_kwh = 0.002);
     assert!((conv(&e) - c1).abs() < 1e-6 * c1.abs().max(1.0));
 }
+
+#[test]
+fn duplicidade_empatada_vai_para_a_usina_com_espaco_nao_para_o_menor_id() {
+    // carteira repetida: as mesmas 8 UCs com o mesmo % em 4 usinas (caso CELPE). Antes ficavam todas na
+    // usina de menor id e as outras 3 caíam a ~0% de carga; agora cada uma fica onde há espaço até a carga-alvo.
+    let usinas = vec![
+        usina("1", "D", 1000.0, 1000.0),
+        usina("2", "D", 1000.0, 1000.0),
+        usina("3", "D", 1000.0, 1000.0),
+        usina("4", "D", 1000.0, 1000.0),
+    ];
+    let mut ucs = vec![];
+    for k in 0..8 {
+        for u in ["1", "2", "3", "4"] {
+            ucs.push(uc(&format!("c{k}"), Some(u), 12.5, 0.0, 450.0, "D"));
+        }
+    }
+    let r = calcular(&entrada(usinas, ucs));
+    for u in &r.usinas {
+        assert!(u.carga_nova >= 0.89 && u.carga_nova <= 0.91, "usina {} carga {}", u.id, u.carga_nova);
+    }
+    // cada UC continua em uma só usina
+    for k in 0..8 {
+        let n = r.linhas.iter().filter(|l| l.instalacao == format!("c{k}") && l.pct_novo > 0.0).count();
+        assert_eq!(n, 1, "c{k} em {n} usinas");
+    }
+}
+
+#[test]
+fn uc_nova_vai_primeiro_para_a_usina_com_credito_sobrando() {
+    // U1: carga 56% e injeção acima do consumo (sobra crédito). U2: carga 82% mas já consome mais do que gera.
+    // Faltam UCs para as duas chegarem a 90%: a UC nova deve ir para U1, onde vira crédito compensado.
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 1000.0, 900.0), usina("2", "D", 1000.0, 500.0)],
+        vec![
+            uc("a", Some("1"), 100.0, 0.0, 560.0, "D"),
+            uc("b", Some("2"), 100.0, 0.0, 820.0, "D"),
+            uc("n1", None, 0.0, 0.0, 60.0, "D"),
+            uc("n2", None, 0.0, 0.0, 50.0, "D"),
+        ],
+    ));
+    assert!(linha(&r, "1", "n1").pct_novo > 0.0);
+    assert!(linha(&r, "1", "n2").pct_novo > 0.0);
+    assert!(!r.linhas.iter().any(|l| l.usina_id == "2" && l.instalacao.starts_with('n') && l.pct_novo > 0.0));
+}
