@@ -326,3 +326,23 @@ fn usina_sem_distribuidora_nao_troca_ucs_com_outras() {
     assert!(r.linhas.iter().all(|l| l.motivo != Motivo::TransferidaExcedente && l.motivo != Motivo::Realocada));
     assert!(r.linhas.iter().filter(|l| l.usina_id == "2").all(|l| l.instalacao.starts_with('B')));
 }
+
+
+#[test]
+fn liberacao_por_performance_chega_mais_perto_do_teto() {
+    // contrato 1000, performance 70% (< 80%) → teto 90% = 900 kWh; carga 1300 → folga 400.
+    // sem saldo: A 300, B 200, C 200. O guloso (maiores primeiro) libera só A (carga 100%);
+    // a soma de subconjuntos libera B + C = 400 e a carga fecha em 90%.
+    let ucs = vec![
+        uc("A", Some("1"), 23.0, 0.0, 300.0, "D"),
+        uc("B", Some("1"), 15.0, 0.0, 200.0, "D"),
+        uc("C", Some("1"), 15.0, 0.0, 200.0, "D"),
+        uc("S", Some("1"), 47.0, 3000.0, 600.0, "D"),
+    ];
+    let r = calcular(&entrada(vec![usina("1", "D", 1000.0, 700.0)], ucs));
+    let mut lib: Vec<&str> = r.linhas.iter().filter(|l| l.motivo == Motivo::LiberadaPerformance).map(|l| l.instalacao.as_str()).collect();
+    lib.sort();
+    assert_eq!(lib, vec!["B", "C"]);
+    let u = &r.usinas[0];
+    assert!((u.carga_nova - 0.9).abs() < 1e-6, "carga nova {}", u.carga_nova);
+}

@@ -15,6 +15,76 @@ fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_uppercase()).collect()
 }
 
+/// Índices (em `pesos`) a liberar: maior soma possível sem passar de `folga` (kWh).
+/// Programação dinâmica com bitset em unidades inteiras (pesos arredondados para cima, então a
+/// soma real nunca passa da folga); o que sobrar de folga é completado pelo guloso.
+/// Acima de 4.000 candidatas usa só o guloso (maiores primeiro).
+pub(crate) fn escolher_liberacao(pesos: &[f64], folga: f64) -> Vec<usize> {
+    let n = pesos.len();
+    if n == 0 || folga <= EPS {
+        return vec![];
+    }
+    let guloso = |livres: &mut f64, ja: &mut Vec<bool>| {
+        let mut idx: Vec<usize> = (0..n).filter(|&i| !ja[i]).collect();
+        idx.sort_by(|&a, &b| pesos[b].partial_cmp(&pesos[a]).unwrap().then(a.cmp(&b)));
+        for i in idx {
+            if pesos[i] > EPS && pesos[i] <= *livres + EPS {
+                *livres -= pesos[i];
+                ja[i] = true;
+            }
+        }
+    };
+    let mut ja = vec![false; n];
+    let mut livres = folga;
+    if n <= 4_000 {
+        const CAIXAS: f64 = 20_000.0;
+        let unid = (folga / CAIXAS).max(1.0);
+        let cap = (folga / unid).floor() as usize;
+        let w: Vec<usize> = pesos.iter().map(|&x| (x / unid - 1e-9).ceil().max(0.0) as usize).collect();
+        let palavras = cap / 64 + 1;
+        // alcancavel[i] = somas possíveis usando os i primeiros itens
+        let mut linhas: Vec<Vec<u64>> = Vec::with_capacity(n + 1);
+        let mut atual = vec![0u64; palavras];
+        atual[0] = 1;
+        linhas.push(atual.clone());
+        for &wi in &w {
+            let mut prox = atual.clone();
+            if wi > 0 && wi <= cap {
+                let (q, r) = (wi / 64, wi % 64);
+                for j in (0..palavras).rev() {
+                    let mut v = 0u64;
+                    if j >= q {
+                        v = atual[j - q] << r;
+                        if r > 0 && j > q {
+                            v |= atual[j - q - 1] >> (64 - r);
+                        }
+                    }
+                    prox[j] |= v;
+                }
+            }
+            let resto = cap % 64;
+            prox[palavras - 1] &= if resto == 63 { u64::MAX } else { (1u64 << (resto + 1)) - 1 };
+            linhas.push(prox.clone());
+            atual = prox;
+        }
+        let tem = |l: &Vec<u64>, s: usize| (l[s / 64] >> (s % 64)) & 1 == 1;
+        let mut soma = (0..=cap).rev().find(|&s| tem(&linhas[n], s)).unwrap_or(0);
+        for i in (0..n).rev() {
+            if soma == 0 {
+                break;
+            }
+            // o item i entrou se a soma não era alcançável sem ele
+            if !tem(&linhas[i], soma) && w[i] <= soma && tem(&linhas[i], soma - w[i]) {
+                ja[i] = true;
+                livres -= pesos[i];
+                soma -= w[i];
+            }
+        }
+    }
+    guloso(&mut livres, &mut ja);
+    (0..n).filter(|&i| ja[i]).collect()
+}
+
 /// Chave da área de concessão da usina. Sem distribuidora informada, a usina fica sozinha
 /// (não recebe nem cede UCs para outra usina: sem a concessão não dá para garantir a regra).
 fn concessao(u: &Usina) -> String {
@@ -370,18 +440,10 @@ pub fn calcular(e: &Entrada) -> Resultado {
         ordem.sort_by(|&a, &b| {
             lista[b].uc.compensavel_kwh_mes.partial_cmp(&lista[a].uc.compensavel_kwh_mes).unwrap()
         });
-        let mut total = soma_h(lista);
-        let mut sair: BTreeSet<usize> = BTreeSet::new();
-        for k in ordem {
-            let h = lista[k].uc.compensavel_kwh_mes;
-            if (total - h) / c + EPS >= teto {
-                total -= h;
-                sair.insert(k);
-            }
-            if total / c <= teto + 0.005 {
-                break;
-            }
-        }
+        // soma de subconjuntos: libera o conjunto que deixa a carga mais perto do teto, sem passar dele
+        let folga = soma_h(lista) - teto * c;
+        let pesos: Vec<f64> = ordem.iter().map(|&k| lista[k].uc.compensavel_kwh_mes).collect();
+        let sair: BTreeSet<usize> = escolher_liberacao(&pesos, folga).into_iter().map(|j| ordem[j]).collect();
         let mut fica = vec![];
         for (k, m) in lista.drain(..).enumerate() {
             if sair.contains(&k) {
@@ -931,5 +993,36 @@ fn kpis(ctx: &Ctx, usinas: &[UsinaResultado], linhas: &[Linha], proj: &[Projecao
             .filter(|u| u.contratada_kwh_mes > EPS && u.carga_nova + EPS < p.carga_minima)
             .count(),
         usinas_abaixo_performance: usinas.iter().filter(|u| u.abaixo_performance).count(),
+    }
+}
+
+#[cfg(test)]
+mod testes_liberacao {
+    use super::escolher_liberacao;
+
+    fn soma(p: &[f64], idx: &[usize]) -> f64 {
+        idx.iter().map(|&i| p[i]).sum()
+    }
+
+    #[test]
+    fn acha_a_melhor_combinacao_sem_passar_da_folga() {
+        let p = [300.0, 200.0, 200.0];
+        assert_eq!(escolher_liberacao(&p, 400.0), vec![1, 2]);
+        let p = [7.0, 5.0, 5.0, 3.0, 11.0];
+        let r = escolher_liberacao(&p, 13.0);
+        assert!((soma(&p, &r) - 13.0).abs() < 1e-9, "{r:?}");
+    }
+
+    #[test]
+    fn nunca_passa_da_folga_e_aceita_casos_vazios() {
+        assert!(escolher_liberacao(&[], 100.0).is_empty());
+        assert!(escolher_liberacao(&[50.0], 0.0).is_empty());
+        assert!(escolher_liberacao(&[500.0], 100.0).is_empty());
+        // pesos fracionários e folga grande (unidade > 1 kWh): continua dentro da folga
+        let p: Vec<f64> = (1..=600).map(|i| (i as f64) * 37.3 % 913.7 + 0.37).collect();
+        let folga = 98_765.4;
+        let r = escolher_liberacao(&p, folga);
+        let s = soma(&p, &r);
+        assert!(s <= folga + 1e-6 && s >= folga - 1_000.0, "soma {s}");
     }
 }

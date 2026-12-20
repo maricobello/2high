@@ -1011,6 +1011,7 @@ const STACK = [
   ['Otimização matemática', [
     ['Fórmula clássica (L/M/N)', 'Regra do rateio ALFA: L = 30% do saldo quando a carga excede a oferta, M = demanda de crédito novo, N = M ÷ ΣM.'],
     ['Water-filling (enchimento por níveis)', 'Método otimizado: distribui a injeção até cada UC atingir o seu consumo compensável, sem criar sobra enquanto há demanda. Usa o saldo antes de gerar crédito parado.'],
+    ['Soma de subconjuntos (programação dinâmica com bitset)', 'Usina com performance abaixo de 80%: escolhe a combinação exata de UCs sem saldo a liberar para a carga ficar o mais perto possível de 90%, sem ficar abaixo.'],
     ['Empacotamento best-fit decrescente', 'Completa a carga mínima de 90% com o menor número de UCs sem saldo, escolhendo a maior que ainda cabe.'],
     ['Carteira da concessão', 'Usina abaixo de 90% recebe UCs sem saldo do excedente de outra usina ALFA da mesma concessão e do mesmo CNPJ raiz, sem deixar a doadora abaixo do mínimo nem da injeção.'],
     ['Programação linear inteira (MILP, HiGHS)', 'No rateio por usina do robô da Aferi: escolhe UCs e percentuais com variáveis binárias, projeção de saldo e penalidade de troca. Uma trava compara com o proporcional e fica com o melhor.'],
