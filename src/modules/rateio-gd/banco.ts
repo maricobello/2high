@@ -95,7 +95,18 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
     estimada_kwh: g.estimada_mwh != null ? g.estimada_mwh * 1000 : null,
     compensado_kwh: g.compensado_kwh,
   }));
-  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger);
+  // contratada pela tabela de contratos da ALFA (regra ALFA); sem a tabela (migration 0009 ainda não aplicada), segue a base
+  const contratos = new Map<number, number>();
+  if (ids.length) {
+    try {
+      const cs = await sql<{ id_usina: number; contratada_kwh_mes: number }[]>`
+        select id_usina, contratada_kwh_mes::float8 as contratada_kwh_mes from rateio_contratos where id_usina in ${sql(ids)}`;
+      for (const c of cs) contratos.set(c.id_usina, c.contratada_kwh_mes);
+    } catch {
+      /* sem a tabela: contratada da base */
+    }
+  }
+  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];
   for (const u of entrada?.usinas ?? []) {

@@ -6,7 +6,9 @@
  *  - gerada/injetada = média mensal da injeção na base, de janeiro até a competência base,
  *    mostrando o período; mês zerado seguido de mês acumulado conta como fatura acumulada
  *    (entra no denominador). Sem injeção registrada: 0 (o motor sinaliza).
- *  - contratada = média da energia estimada/contratada no mesmo período.
+ *  - contratada = tabela de contratos da ALFA (rateio_contratos, "tabela do Analista"); sem
+ *    contrato na tabela, a média da energia estimada da base no mesmo período. Divergência
+ *    > 5% entre a tabela e a base vira aviso para conferir o cadastro na base.
  *  - saldo = foto da tela Unidade Rateio GD na competência; negativo conta como 0 (no motor).
  *  - UCs novas só da base de faturas: o robô não traz essa base, então aqui não há UC nova.
  *  - Usina sem o bloco Energia na Gestão de Usinas (ex.: locação): a contratada vem da energia
@@ -99,6 +101,7 @@ const n = (v: unknown) => {
   return typeof x === "number" && Number.isFinite(x) ? x : 0;
 };
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const mwhTxt = (kwh: number) => (kwh / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 /** "jan–nov/26" (ou "nov/26" com um mês só). */
 export function rotuloPeriodo(inicio: string, fim: string): string {
@@ -158,6 +161,8 @@ export function montarEntrada(
   energia: LinhaEnergia[],
   ucs: LinhaUc[],
   gerencial: LinhaGerencial[] = [],
+  /** Energia contratada (kWh/mês) pela tabela de contratos, por id da usina. */
+  contratos: Map<number, number> = new Map(),
 ): { entrada: EntradaMotor; avisos: AvisoEntrada[] } {
   const avisos: AvisoEntrada[] = [];
   const comUcs = new Set(ucs.map((u) => u.id_usina));
@@ -186,16 +191,20 @@ export function montarEntrada(
       const media = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
       const meses = ger.map((g) => g.competencia.slice(0, 7)).sort();
       const periodoGer = meses.length ? rotuloPeriodo(meses[0], meses[meses.length - 1]) : "";
-      let contratada = m.contratada;
       let gerada = m.injetada;
       let injetada = m.injetada;
       let periodo = m.periodo;
-      if (!contratada) {
-        const est = media(ger.filter((g) => n(g.estimada_kwh) > 0).map((g) => n(g.estimada_kwh)));
-        if (est > 0) {
-          contratada = est;
-          avisos.push({ usina: nome, texto: `sem o bloco Energia na Gestão de Usinas: contratada = energia estimada do Relatório Gerencial da base (${periodoGer}).` });
-        } else avisos.push({ usina: nome, texto: "sem energia estimada/contratada na base (nem no Relatório Gerencial): o motor aponta contrato zerado." });
+      const estGer = media(ger.filter((g) => n(g.estimada_kwh) > 0).map((g) => n(g.estimada_kwh)));
+      const contratadabase = m.contratada || estGer;
+      const contrato = n(contratos.get(u.id_usina));
+      let contratada = contratadabase;
+      if (contrato > 0) {
+        contratada = contrato;
+        if (contratadabase > 0 && Math.abs(contratadabase / contrato - 1) > 0.05)
+          avisos.push({ usina: nome, texto: `contratada = tabela de contratos (${mwhTxt(contrato)} MWh/mês); a base tem ${mwhTxt(contratadabase)} MWh/mês: conferir o cadastro na base.` });
+      } else if (!m.contratada) {
+        if (estGer > 0) avisos.push({ usina: nome, texto: `sem o bloco Energia na Gestão de Usinas: contratada = energia estimada do Relatório Gerencial da base (${periodoGer}).` });
+        else avisos.push({ usina: nome, texto: "sem energia contratada na tabela de contratos nem na base: o motor aponta contrato zerado." });
       }
       if (!m.meses) {
         const comp = media(ger.filter((g) => n(g.compensado_kwh) > 0).map((g) => n(g.compensado_kwh)));

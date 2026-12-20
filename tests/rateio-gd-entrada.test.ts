@@ -114,4 +114,29 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(avisos.some((a) => /contrato zerado/.test(a.texto))).toBe(true);
     expect(avisos.some((a) => /rode a coleta/.test(a.texto))).toBe(true);
   });
+
+  it("contratada pela tabela de contratos; base divergente vira aviso", () => {
+    const { entrada, avisos } = montarEntrada(
+      "2026-11",
+      [
+        { id_usina: 390, nome: "ALFA NORTE EQUATORIAL MA UFV PRAIA LONGA I", apelido: "PG1", distribuidora: "EQUATORIAL MA" },
+        { id_usina: 7, nome: "ALFA Z", apelido: "Z", distribuidora: "CEMIG" },
+        { id_usina: 8, nome: "ALFA W", apelido: "W", distribuidora: "CEMIG" },
+      ],
+      [
+        { id_usina: 390, competencia: "2026-11-01", injetada_kwh: 150000, estimada_kwh: 670430 },
+        { id_usina: 7, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1020 },
+        { id_usina: 8, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 900 },
+      ],
+      [uc(390, "1", 100), uc(7, "2", 100), uc(8, "3", 100)],
+      [],
+      new Map([[390, 223870], [7, 1000]]),
+    );
+    const por = (id: string) => entrada.usinas.find((u) => u.id === id)!;
+    expect(por("390").contratadaKwhMes).toBe(223870); // grupo de 3 usinas repetido na base: vale o contrato
+    expect(por("7").contratadaKwhMes).toBe(1000); // diferença de 2%: sem aviso
+    expect(por("8").contratadaKwhMes).toBe(900); // fora da tabela: segue a base
+    const txt = avisos.map((a) => `${a.usina}: ${a.texto}`);
+    expect(txt.filter((t) => /tabela de contratos/.test(t))).toEqual([expect.stringMatching(/^PG1: .*223,9 MWh.*670,4 MWh.*conferir o cadastro na base/)]);
+  });
 });
