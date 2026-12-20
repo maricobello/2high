@@ -121,7 +121,7 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
 
   it("consumo compensável médio implausível na base vale o do mês, com aviso; dado plausível fica igual", () => {
     const ruim = { ...uc(5, "12340042", 50, 0, 1_774_571), consumo_compensavel_mes_kwh: 8847, energia_total_consumida_kwh: 8947, consumo_compensado_medio_kwh: 4076 };
-    expect(compensavelDaUc(ruim)).toEqual({ kwh: 8847, corrigido: true });
+    expect(compensavelDaUc(ruim)).toEqual({ kwh: 8847, corrigido: true, motivo: "implausivel" });
     // sazonal (média 3× o mês) e UC sem referência ficam como a base mandou
     expect(compensavelDaUc({ ...uc(5, "1", 50, 0, 30_000), consumo_compensavel_mes_kwh: 10_000 })).toEqual({ kwh: 30_000, corrigido: false });
     expect(compensavelDaUc(uc(5, "2", 50, 0, 500_000))).toEqual({ kwh: 500_000, corrigido: false });
@@ -227,5 +227,52 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(nova.pctNovo).toBeGreaterThan(0);
     expect(r.linhas.some((l: { instalacao: string; pctNovo: number }) => l.instalacao === "3" && l.pctNovo > 0)).toBe(false);
     expect(r.novasNaoAlocadas.some((l: { instalacao: string; observacao?: string }) => l.instalacao === "3")).toBe(true);
+  });
+
+  it("faturas por UC: UC sem média com consumo no mês fica; sem fatura e sem consumo zera; tarifa cativo da fatura", () => {
+    initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
+    const semMedia = { ...uc(1, "0101", 30, 0, 0), consumo_compensavel_mes_kwh: 350, energia_total_consumida_kwh: 450 };
+    const semFatura = { ...uc(1, "0202", 20, 0, 200), energia_total_consumida_kwh: 0, consumo_compensavel_mes_kwh: 0 };
+    const foraDoRelatorioMasConsumiu = { ...uc(1, "0303", 10, 0, 200), energia_total_consumida_kwh: 300, consumo_compensavel_mes_kwh: 250 };
+    const normal = { ...uc(1, "0404", 40, 0, 500), rs_kwh: 0.2 };
+    const faturas = [
+      { id_usina: 1, instalacao: "101", consumo_kwh: 450, compensado_kwh: 300, tarifa_cativo: 0.91 }, // grafia sem zeros à esquerda
+      { id_usina: 1, instalacao: "0404", consumo_kwh: 600, compensado_kwh: 500, tarifa_cativo: 0.88 },
+    ];
+    // função: sem média → compensável do mês; sem média e sem mês → compensado da fatura; com média fica a média
+    expect(compensavelDaUc(semMedia)).toEqual({ kwh: 350, corrigido: true, motivo: "sem_media" });
+    expect(compensavelDaUc({ ...uc(1, "9", 5, 0, 0) }, { id_usina: 1, instalacao: "9", consumo_kwh: 90, compensado_kwh: 80, tarifa_cativo: 0.9 })).toMatchObject({ kwh: 80, motivo: "sem_media" });
+    expect(compensavelDaUc(uc(1, "8", 5, 0, 0))).toEqual({ kwh: 0, corrigido: false });
+    const { entrada, avisos } = montarEntrada(
+      "2026-11",
+      [{ id_usina: 1, nome: "ALFA X CEMIG UFV A", apelido: "A", distribuidora: "CEMIG" }],
+      [{ id_usina: 1, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }],
+      [semMedia, semFatura, foraDoRelatorioMasConsumiu, normal],
+      [],
+      new Map(),
+      undefined,
+      faturas,
+    );
+    const porInst = new Map(entrada.ucs.map((u) => [u.instalacao, u]));
+    expect(porInst.get("0101")).toMatchObject({ compensavelKwhMes: 350, temFatura: true, tarifaRsKwh: 0.91 });
+    expect(porInst.get("0202")).toMatchObject({ temFatura: false });
+    expect(porInst.get("0303")).toMatchObject({ temFatura: true }); // fora do relatório, mas consumiu: sem prova de falta de fatura
+    expect(porInst.get("0404")).toMatchObject({ compensavelKwhMes: 500, tarifaRsKwh: 0.88 }); // tarifa cativo da fatura no lugar da R$/kWh do rateio
+    const txt = avisos.map((a) => a.texto).join(" | ");
+    expect(txt).toMatch(/1 UC\(s\) sem média de consumo compensável na base/);
+    expect(txt).toMatch(/1 UC\(s\) com rateio que não aparecem nas faturas de 11\/2026/);
+    expect(txt).toMatch(/Faturas por UC de 11\/2026: 1 usina\(s\) e 2 UC\(s\) conferidas; 2 UC\(s\) com a tarifa cativo da fatura/);
+    // no motor: a UC sem média não sai por "sem consumo"; a sem fatura sai por "sem fatura"
+    const r = JSON.parse(calcularRateio(JSON.stringify(entrada)));
+    const linha = (i: string) => r.linhas.find((l: { instalacao: string }) => l.instalacao === i);
+    expect(linha("0101").pctNovo).toBeGreaterThan(0);
+    expect(linha("0202")).toMatchObject({ acao: "Zerar" });
+    expect(linha("0202").motivo).toBe("semFatura");
+  });
+
+  it("sem faturas por UC no banco: nada muda (temFatura e tarifa da lista do rateio) e um aviso geral", () => {
+    const { entrada, avisos } = montarEntrada("2026-11", [{ id_usina: 1, nome: "ALFA A", apelido: null, distribuidora: "CEMIG" }], [], [{ ...uc(1, "1", 100), rs_kwh: 0.5, energia_total_consumida_kwh: 0 }]);
+    expect(entrada.ucs[0]).toMatchObject({ temFatura: true, tarifaRsKwh: 0.5 });
+    expect(avisos.some((a) => /Sem faturas por UC de 11\/2026/.test(a.texto))).toBe(true);
   });
 });

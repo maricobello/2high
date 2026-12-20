@@ -13,6 +13,10 @@
  *  - UCs novas só da base de faturas do mês (rateio_ucs_candidatas, importada na Aferi): entram
  *    sem usina; o motor só aloca as sem saldo, na usina da mesma concessão que precisa de carga.
  *    Candidata que já está no rateio da base (qualquer usina) fica de fora: nenhuma UC em 2 usinas.
+ *  - Faturas por UC (base_faturas, linhas do Relatório Gerencial da foto): UC sem média na base
+ *    (UC nova) usa o compensável do mês ou o compensado da fatura, em vez de sair como "sem consumo";
+ *    UC com rateio que não aparece no relatório do mês e não consumiu no mês = sem fatura (zera);
+ *    tarifa da economia = tarifa cativo da fatura (a da lista do rateio não é tarifa cativo).
  *  - Usina sem o bloco Energia na Gestão de Usinas (ex.: locação): a contratada vem da energia
  *    estimada do Relatório Gerencial do mesmo base (MWh → kWh) e a gerada da energia compensada
  *    nele; a injetada fica 0 para o motor usar o proxy 100% da gerada e sinalizar (V12).
@@ -76,6 +80,19 @@ export interface LinhaUc {
   consumo_compensado_medio_kwh?: number | null;
 }
 
+/** Fatura da UC na competência da foto (base_faturas: linha do Relatório Gerencial da base). */
+export interface LinhaFatura {
+  id_usina: number;
+  instalacao: string;
+  consumo_kwh: number | null;
+  compensado_kwh: number | null;
+  tarifa_cativo: number | null;
+}
+
+/** Tarifa cativo da fatura plausível (R$/kWh): fora disso vale a da lista do rateio. */
+const TARIFA_FATURA_MIN = 0.3;
+const TARIFA_FATURA_MAX = 2.5;
+
 /** Média acima de 20× o maior consumo de referência da UC (e de 10 MWh/mês) é implausível: dado corrompido na base. */
 export const FATOR_COMPENSAVEL_IMPLAUSIVEL = 20;
 const COMPENSAVEL_MIN_CONFERIDO = 10_000;
@@ -85,13 +102,20 @@ const COMPENSAVEL_MIN_CONFERIDO = 10_000;
  * 8,9 MWh/mês com média de 1.774 MWh/mês); aí vale o maior entre o compensável do mês e o compensado médio.
  * Só no nosso cálculo: nada muda na base.
  */
-export function compensavelDaUc(u: LinhaUc): { kwh: number; corrigido: boolean } {
+export function compensavelDaUc(u: LinhaUc, fatura?: LinhaFatura | null): { kwh: number; corrigido: boolean; motivo?: "implausivel" | "sem_media" } {
   const media = Math.max(0, Number(u.consumo_compensavel_medio_kwh) || 0);
   const mes = Math.max(0, Number(u.consumo_compensavel_mes_kwh) || 0);
   const total = Math.max(0, Number(u.energia_total_consumida_kwh) || 0);
   const compensado = Math.max(0, Number(u.consumo_compensado_medio_kwh) || 0);
-  const ref = Math.max(mes, total, compensado);
-  if (media > COMPENSAVEL_MIN_CONFERIDO && ref > 0 && media > FATOR_COMPENSAVEL_IMPLAUSIVEL * ref) return { kwh: Math.max(mes, compensado), corrigido: true };
+  const fatConsumo = Math.max(0, Number(fatura?.consumo_kwh) || 0);
+  const fatCompensado = Math.max(0, Number(fatura?.compensado_kwh) || 0);
+  const ref = Math.max(mes, total, compensado, fatConsumo);
+  if (media > COMPENSAVEL_MIN_CONFERIDO && ref > 0 && media > FATOR_COMPENSAVEL_IMPLAUSIVEL * ref) return { kwh: Math.max(mes, compensado, fatCompensado), corrigido: true, motivo: "implausivel" };
+  // sem média na base (UC nova, sem histórico), mas consumiu no mês: não é "sem consumo compensável"
+  if (media <= 0) {
+    const doMes = mes > 0 ? mes : fatCompensado;
+    if (doMes > 0) return { kwh: doMes, corrigido: true, motivo: "sem_media" };
+  }
   return { kwh: media, corrigido: false };
 }
 
@@ -208,6 +232,8 @@ export function montarEntrada(
   contratos: Map<number, number> = new Map(),
   /** Base de UCs candidatas (faturas do mês) e o rótulo dela, para as UCs novas. */
   candidatas: { linhas: LinhaCandidata[]; rotulo: string } = { linhas: [], rotulo: "" },
+  /** Faturas por UC da competência da foto (base_faturas). */
+  faturas: LinhaFatura[] = [],
 ): { entrada: EntradaMotor; avisos: AvisoEntrada[] } {
   const avisos: AvisoEntrada[] = [];
   const comUcs = new Set(ucs.map((u) => u.id_usina));
@@ -278,21 +304,67 @@ export function montarEntrada(
     });
 
   const fator = emPontosPercentuais(ucs);
-  const corrigidas = new Map<number, { n: number; base: number; usado: number }>();
-  const compensavel = ucs.map((u) => {
-    const c = compensavelDaUc(u);
-    if (c.corrigido) {
-      const k = corrigidas.get(u.id_usina) ?? { n: 0, base: 0, usado: 0 };
-      corrigidas.set(u.id_usina, { n: k.n + 1, base: k.base + n(u.consumo_compensavel_medio_kwh), usado: k.usado + c.kwh });
-    }
-    return c.kwh;
-  });
   const nomeUsina = new Map(saida.map((x) => [Number(x.id), x.nome]));
+  // faturas da foto por usina e instalação (mesma UC em grafias diferentes: sem zeros à esquerda)
+  const fatPorUc = new Map<string, LinhaFatura>();
+  const usinasComFatura = new Set<number>();
+  for (const f of faturas) {
+    fatPorUc.set(`${f.id_usina}|${chaveUc(f.instalacao)}`, f);
+    usinasComFatura.add(f.id_usina);
+  }
+  const faturaDa = (u: LinhaUc) => fatPorUc.get(`${u.id_usina}|${chaveUc(u.instalacao)}`) ?? null;
+  type Conta = { n: number; base: number; usado: number };
+  const conta = () => new Map<number, Conta>();
+  const corrigidas = conta();
+  const semMedia = conta();
+  const semFatura = conta();
+  const somar = (m: Map<number, Conta>, id: number, base: number, usado: number) => {
+    const k = m.get(id) ?? { n: 0, base: 0, usado: 0 };
+    m.set(id, { n: k.n + 1, base: k.base + base, usado: k.usado + usado });
+  };
+  let tarifasDaFatura = 0;
+  const porUc = ucs.map((u) => {
+    const f = faturaDa(u);
+    const c = compensavelDaUc(u, f);
+    if (c.motivo === "implausivel") somar(corrigidas, u.id_usina, n(u.consumo_compensavel_medio_kwh), c.kwh);
+    if (c.motivo === "sem_media" && n(u.percentual) > 0) somar(semMedia, u.id_usina, 0, c.kwh);
+    // sem fatura: a usina tem o relatório do mês, a UC tem rateio e não aparece nele, e não consumiu no mês
+    const temFatura = !(
+      n(u.percentual) > 0 &&
+      usinasComFatura.has(u.id_usina) &&
+      !f &&
+      n(u.energia_total_consumida_kwh) <= 0 &&
+      n(u.consumo_compensavel_mes_kwh) <= 0
+    );
+    if (!temFatura) somar(semFatura, u.id_usina, n(u.consumo_compensavel_medio_kwh), 0);
+    const tf = n(f?.tarifa_cativo);
+    const tarifa = tf >= TARIFA_FATURA_MIN && tf <= TARIFA_FATURA_MAX ? tf : n(u.rs_kwh);
+    if (tarifa === tf && tf > 0) tarifasDaFatura++;
+    return { kwh: c.kwh, temFatura, tarifa };
+  });
+  const compensavel = porUc.map((x) => x.kwh);
+  const nomeDe = (id: number) => nomeUsina.get(id) ?? String(id);
   for (const [id, k] of corrigidas)
     avisos.push({
-      usina: nomeUsina.get(id) ?? String(id),
+      usina: nomeDe(id),
       texto: `${k.n} UC(s) com consumo compensável médio implausível na base (${mwhTxt(k.base)} MWh/mês, mais de ${FATOR_COMPENSAVEL_IMPLAUSIVEL}× o consumo da própria UC): no cálculo vale o compensável do mês ou o compensado médio (${mwhTxt(k.usado)} MWh/mês); conferir na base.`,
     });
+  for (const [id, k] of semMedia)
+    avisos.push({
+      usina: nomeDe(id),
+      texto: `${k.n} UC(s) sem média de consumo compensável na base (UC sem histórico), mas com consumo no mês: no cálculo vale o compensável do mês ou o compensado da fatura (${mwhTxt(k.usado)} MWh/mês), em vez de zerar por falta de consumo.`,
+    });
+  for (const [id, k] of semFatura)
+    avisos.push({
+      usina: nomeDe(id),
+      texto: `${k.n} UC(s) com rateio que não aparecem nas faturas de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)} (Relatório Gerencial) e não consumiram no mês: saem como "sem fatura"${k.base > 0 ? ` (média da base ${mwhTxt(k.base)} MWh/mês)` : ""}; conferir na base.`,
+    });
+  if (faturas.length)
+    avisos.push({
+      texto: `Faturas por UC de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)}: ${usinasComFatura.size} usina(s) e ${faturas.length.toLocaleString("pt-BR")} UC(s) conferidas; ${tarifasDaFatura.toLocaleString("pt-BR")} UC(s) com a tarifa cativo da fatura na economia.`,
+    });
+  else if (ucs.length)
+    avisos.push({ texto: `Sem faturas por UC de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)} no banco: sem a conferência UC a UC (tarifa cativo e "sem fatura"); a coleta diária as guarda.` });
   // validação pelas faturas: Σ compensável usado no cálculo (UCs com rateio) × consumo das faturas da competência
   const consumoFaturas = new Map(gerencial.filter((g) => g.competencia.slice(0, 7) === competencia && n(g.consumo_kwh) > 0).map((g) => [g.id_usina, n(g.consumo_kwh)]));
   const somaComp = new Map<number, number>();
@@ -316,9 +388,9 @@ export function montarEntrada(
     compensavelKwhMes: compensavel[i],
     distribuidora: distr.get(u.id_usina) ?? "",
     ativa: true,
-    temFatura: true,
+    temFatura: porUc[i].temFatura,
     subgrupo: (u.subgrupo || "").trim(),
-    tarifaRsKwh: n(u.rs_kwh),
+    tarifaRsKwh: porUc[i].tarifa,
     fixaZero: false,
     titularCnpjRaiz: "",
   }));

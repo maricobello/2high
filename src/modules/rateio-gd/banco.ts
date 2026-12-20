@@ -7,7 +7,7 @@ import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
-import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
+import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
 
@@ -136,7 +136,18 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
       /* sem a tabela: sem UCs novas */
     }
   }
-  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas);
+  // faturas por UC da foto (base_faturas, migrations 0011/0012): tarifa, "sem fatura" e UC sem média
+  let faturas: LinhaFatura[] = [];
+  if (ids.length) {
+    try {
+      faturas = await sql<LinhaFatura[]>`
+        select id_usina, instalacao, consumo_kwh::float8 as consumo_kwh, compensado_kwh::float8 as compensado_kwh, tarifa_cativo::float8 as tarifa_cativo
+          from base_faturas where competencia = ${dia} and id_usina in ${sql(ids)}`;
+    } catch {
+      /* sem a tabela: sem a conferência UC a UC */
+    }
+  }
+  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
   avisos.unshift(...avisos0);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];
