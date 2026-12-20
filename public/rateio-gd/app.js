@@ -159,8 +159,8 @@ function render() {
       <span class="method-tag" title="Método de cálculo do percentual">${r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'}</span>
       <div class="actions">
         <button class="btn" id="btnImportar">⇪ Importar export da base</button>
-        <div class="dropdown" id="ddExport"><button class="btn primary">⇩ Exportar ▾</button>
-          <div class="dropdown-menu">
+        <div class="dropdown" id="ddExport"><button class="btn primary" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
+          <div class="dropdown-menu" id="ddExportMenu">
             <button data-exp="planilha">Planilha do rateio (Excel)<small>Resumo · Análise do Rateio (com filtro) · Notas · Validação</small></button>
             <button data-exp="distribuidora">Lista para a distribuidora (Excel)<small>Uma aba por usina: instalação e percentual</small></button>
             <button data-exp="json">Resultado completo (JSON)<small>Para integração / auditoria</small></button>
@@ -173,10 +173,26 @@ function render() {
   ({ visao, usinas: telaUsinas, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
   const dd = $('#ddExport');
-  dd.firstElementChild.onclick = (e) => { e.stopPropagation(); dd.classList.toggle('open'); };
-  $$('[data-exp]', dd).forEach((b) => (b.onclick = () => { dd.classList.remove('open'); exportar(b.dataset.exp); }));
+  const botaoDd = dd.firstElementChild;
+  botaoDd.onclick = (e) => {
+    e.stopPropagation();
+    const aberto = dd.classList.toggle('open');
+    botaoDd.setAttribute('aria-expanded', String(aberto));
+    if (aberto) $('[data-exp]', dd)?.focus();
+  };
+  dd.onkeydown = (e) => {
+    const itens = $$('[data-exp]', dd);
+    const i = itens.indexOf(document.activeElement);
+    if (e.key === 'Escape') { fecharMenus(); botaoDd.focus(); }
+    else if (e.key === 'ArrowDown' && dd.classList.contains('open')) { e.preventDefault(); itens[(i + 1) % itens.length].focus(); }
+    else if (e.key === 'ArrowUp' && dd.classList.contains('open')) { e.preventDefault(); itens[(i - 1 + itens.length) % itens.length].focus(); }
+  };
+  $$('[data-exp]', dd).forEach((b) => (b.onclick = () => { fecharMenus(); exportar(b.dataset.exp); }));
 }
-document.addEventListener('click', () => $$('.dropdown.open').forEach((d) => d.classList.remove('open')));
+function fecharMenus() {
+  $$('.dropdown.open').forEach((d) => { d.classList.remove('open'); d.firstElementChild?.setAttribute('aria-expanded', 'false'); });
+}
+document.addEventListener('click', fecharMenus);
 
 const METODO_PREV = { perfil_estimado: 'Estimada × performance', mesmo_mes_ano_anterior: 'Mesmo mês do ano anterior', indice_sazonal: 'Índice sazonal', sem_dados: 'Sem histórico' };
 /** Previsão de injeção por usina (vem do servidor: histórico da base + sazonalidade). */
@@ -227,7 +243,11 @@ function cargaBar(atual, novo, min) {
 }
 const pill = (acao) => `<span class="pill ${acao.toLowerCase()}">${acao}</span>`;
 const sevPill = (s) => `<span class="pill ${s}">${{ ok: '✓ OK', alerta: '⚠ Alerta', erro: '✕ Erro', info: 'i Info' }[s]}</span>`;
-const nomeUsina = (id) => state.res.usinas.find((u) => u.id === id)?.nome || id;
+let nomesCache = { res: null, mapa: new Map() };
+const nomeUsina = (id) => {
+  if (nomesCache.res !== state.res) nomesCache = { res: state.res, mapa: new Map((state.res?.usinas || []).map((u) => [u.id, u.nome])) };
+  return nomesCache.mapa.get(id) || id;
+};
 
 // gráfico de barras agrupadas (atual × novo)
 function barras(el, labels, a, b, opts = {}) {
@@ -420,7 +440,7 @@ function analise(el) {
     <div class="pager" id="pager"></div>
   </div>`;
   const set = (k) => (e) => { f[k] = e.target.value; f.page = 0; desenharGrid(); };
-  $('#fUsina').onchange = set('usina'); $('#fAcao').onchange = set('acao'); $('#fMotivo').onchange = set('motivo'); $('#fQ').oninput = set('q');
+  $('#fUsina').onchange = set('usina'); $('#fAcao').onchange = set('acao'); $('#fMotivo').onchange = set('motivo'); let tBusca; $('#fQ').oninput = (e) => { clearTimeout(tBusca); tBusca = setTimeout(() => set('q')(e), 180); };
   $('#fLimpar').onclick = () => { Object.assign(f, { usina: '', acao: '', motivo: '', q: '', page: 0 }); analise(el); };
   desenharGrid();
 }
@@ -807,6 +827,10 @@ function abrirLog() {
       <ol class="log-lista" id="logLista" aria-live="polite"></ol>
       <div class="log-f"><button class="btn sm" id="logParar">Parar após esta rodada</button><button class="btn sm" id="logLimpar">Limpar log</button><button class="btn sm primary" id="logColetar">⟳ Coletar agora</button></div>`;
     document.body.appendChild(d);
+    const fundo = document.createElement('div');
+    fundo.className = 'log-fundo';
+    fundo.onclick = () => d.classList.remove('open');
+    document.body.appendChild(fundo);
     $('#logFechar', d).onclick = () => d.classList.remove('open');
     $('#logParar', d).onclick = () => { pararColeta = true; registrar('aviso', 'Pedido de parada: termina a rodada atual e calcula o rateio com o que já foi lido.'); };
     $('#logLimpar', d).onclick = () => { if (logColeta.ativo) return; Object.assign(logColeta, { linhas: [], pct: 0, fase: '', rodada: 0, inicio: 0, fimEm: 0 }); salvarLog(); pintarLog(); };

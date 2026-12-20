@@ -326,6 +326,7 @@ button.rotina:hover { color: var(--text); text-decoration: underline; }
 .lg.aviso::before { background: var(--warning); }
 .lg.erro::before { background: var(--danger); }
 .lg.erro span { color: var(--danger); }
+.lg > span:only-child { grid-column: 1 / -1; }
 .lg time { color: var(--muted); font-family: var(--font-mono); font-size: 11px; padding-top: 1px; }
 .log-f { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); justify-content: flex-end; flex-wrap: wrap; }
 
@@ -360,3 +361,5 @@ button.rotina:hover { color: var(--text); text-decoration: underline; }
 .log-f [hidden] { display: none !important; }
 body:has(.log-drawer.open) .toast { right: calc(min(440px, 100vw) + 18px); }
 @media (max-width: 760px) { body:has(.log-drawer.open) .toast { right: 18px; bottom: 76px; } }
+.log-fundo { display: none; }
+@media (max-width: 760px) { .log-drawer { width: calc(100vw - 40px); } body:has(.log-drawer.open) .log-fundo { display: block; position: fixed; inset: 0; background: rgba(17, 24, 39, .35); z-index: 54; } }
