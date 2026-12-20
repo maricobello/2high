@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "20"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "21"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -46,7 +46,7 @@ const HTML = `<!DOCTYPE html>
       <span class="data-badge" id="dataBadge">Carregando…</span>
     </div>
     <main class="content" id="content" tabindex="-1"></main>
-    <footer class="footer" id="rodape">Módulo Rateio Inteligente GD (Aferi) no visual do sistema de origem · v<span id="ver">1.0</span>. Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi. <a href="/admin/rateio">Voltar ao painel Aferi</a> · <button type="button" class="link-stack" id="btnStack">Stack e metodologia</button></footer>
+    <footer class="footer" id="rodape">Módulo Rateio Inteligente GD (Aferi) no visual do sistema de origem · v<span id="ver">1.0</span>. Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi. <a href="/admin/rateio">Voltar ao painel Aferi</a> · <button type="button" class="link-stack" id="btnStack">Stack e metodologia</button> · <button type="button" class="link-stack" id="btnClaude">Conectar o Claude</button></footer>
   </div>
 </div>
 

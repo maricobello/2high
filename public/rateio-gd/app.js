@@ -1082,6 +1082,7 @@ if (state.aferi) {
   $('#rotina').onclick = abrirLog;
 }
 $('#btnStack').onclick = abrirStack;
+if ($('#btnClaude')) $('#btnClaude').onclick = abrirClaude;
 $('#toggleSidebar').onclick = () => $('#app').classList.toggle('collapsed');
 // celular: menu fechado ao abrir e ao escolher uma tela
 const celular = matchMedia('(max-width: 760px)');
@@ -1128,7 +1129,9 @@ const STACK = [
   ]],
   ['Dados e automação', [
     ['Robô da base somente leitura', 'Rotas de escrita bloqueadas no cliente. Lê UCs, saldos, geração e o Relatório Gerencial.'],
-    ['Rotina diária', 'Vercel Cron duas vezes por dia, com rodadas encadeadas até ler todas as usinas, seguidas do rateio automático salvo por competência.'],
+    ['Rotina diária', 'Vercel Cron três vezes por dia, com rodadas encadeadas até ler todas as usinas da ALFA, seguidas do rateio automático salvo por competência.'],
+    ['Empresa (cadastro da base)', 'Rateio de uma empresa por vez, pela primeira palavra do nome da usina na base (padrão ALFA), com coleta sob demanda da empresa escolhida.'],
+    ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a coleta, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
     ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
     ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],
   ]],
@@ -1137,6 +1140,45 @@ const STACK = [
     ['Auditoria', 'Revisão de regras GD/ALFA e da interface antes de publicar. Build, lint e checagem de tipos sem erro.'],
   ]],
 ];
+// ---------------------------------------------------------------- conectar o Claude (servidor MCP)
+const FERRAMENTAS_MCP = [
+  ['situacao_coleta', 'última leitura da base e último rateio automático'],
+  ['rateio_da_competencia', 'rateio da competência pelas regras ALFA, atual × novo, nos dois métodos'],
+  ['usinas_agressoras', 'curva ABC da perda da ALFA e ações por usina'],
+  ['detalhe_usina', 'UCs da usina com ação, motivo e percentual atual → novo'],
+  ['rateios_salvos', 'histórico de rateios salvos'],
+  ['coletar_base', 'uma rodada da coleta na base (somente leitura)'],
+];
+async function abrirClaude() {
+  let d = $('#claudeModal');
+  if (!d) {
+    d = document.createElement('div');
+    d.id = 'claudeModal'; d.className = 'modal-fundo';
+    d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="claudeTitulo">
+      <div class="modal-h"><h2 id="claudeTitulo">Conectar o Claude</h2><span class="hint">servidor MCP · somente leitura na base</span><button class="btn sm" id="claudeFechar" aria-label="Fechar">✕</button></div>
+      <div class="modal-b" id="claudeCorpo"><p class="note">Carregando…</p></div></div>`;
+    document.body.appendChild(d);
+    const fechar = () => d.classList.toggle('open', false);
+    $('#claudeFechar', d).onclick = fechar;
+    d.addEventListener('click', (e) => { if (e.target === d) fechar(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
+  }
+  d.classList.add('open');
+  $('#claudeFechar', d).focus();
+  const corpo = $('#claudeCorpo', d);
+  let j;
+  try { j = await api('/api/admin/mcp'); } catch (e) { corpo.innerHTML = `<p class="note">Não foi possível ler a chave: ${esc(e.message)}</p>`; return; }
+  const cmd = `claude mcp add --transport http aferi-rateio ${j.url} --header "Authorization: Bearer ${j.chave}"`;
+  const bloco = (id, rotulo, valor) => `<div class="mcp-campo"><label for="${id}">${rotulo}</label><div class="mcp-linha"><input id="${id}" readonly value="${esc(valor)}" type="password" autocomplete="off" spellcheck="false"><button class="btn sm" data-ver="${id}">Mostrar</button><button class="btn sm" data-copiar="${id}">Copiar</button></div></div>`;
+  corpo.innerHTML = `
+    <p>Com o servidor MCP, o Claude consulta a ferramenta direto: situação da coleta, rateio da competência, curva de usinas agressoras e detalhe de cada usina. Também pode pedir uma nova leitura da base, sempre somente leitura.</p>
+    <section class="stk"><h3>Claude Code (terminal)</h3>${bloco('mcpCmd', 'Comando', cmd)}</section>
+    <section class="stk"><h3>Claude no navegador ou no app</h3><p class="note">Configurações → Conectores → Adicionar conector personalizado → cole a URL abaixo (a chave já vai nela).</p>${bloco('mcpUrl', 'URL do conector', j.urlComChave)}</section>
+    <section class="stk"><h3>Ferramentas</h3><dl>${FERRAMENTAS_MCP.map(([n, t]) => `<dt><code>${n}</code></dt><dd>${t}</dd>`).join('')}</dl></section>
+    <p class="note">A chave dá acesso aos dados do rateio: não compartilhe. Para trocar, defina MCP_TOKEN na Vercel.</p>`;
+  $$('[data-ver]', corpo).forEach((b) => (b.onclick = () => { const i = $('#' + b.dataset.ver); const ver = i.type === 'password'; i.type = ver ? 'text' : 'password'; b.textContent = ver ? 'Ocultar' : 'Mostrar'; }));
+  $$('[data-copiar]', corpo).forEach((b) => (b.onclick = async () => { const v = $('#' + b.dataset.copiar).value; try { await navigator.clipboard.writeText(v); toast('Copiado.'); } catch { toast('Não foi possível copiar: use Mostrar e copie à mão.'); } }));
+}
 function abrirStack() {
   let d = $('#stackModal');
   if (!d) {

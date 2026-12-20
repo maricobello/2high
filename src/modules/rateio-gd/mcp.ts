@@ -1,0 +1,190 @@
+import "server-only";
+/**
+ * Servidor MCP do Rateio GD: liga o Claude à ferramenta que lê a base (somente leitura) e
+ * guarda no banco da Aferi. As ferramentas leem o banco e rodam o mesmo motor da tela; a única
+ * que fala com a base é coletar_base, e só lê (guarda conferirSomenteLeitura no cliente).
+ */
+import { z } from "zod";
+import type { createMcpHandler } from "mcp-handler";
+import { coletar, competenciaAnterior, lerConfig, ultimaColeta } from "@/modules/base/coleta";
+import { rateioDoDia } from "./automatico";
+import { entradaDoBanco, listarCiclos } from "./banco";
+import { cicloDaEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
+import { motor } from "./motor";
+import { detalheUsina, resumoAgressoras, resumoRateio } from "./resumo-mcp";
+
+type Servidor = Parameters<Parameters<typeof createMcpHandler>[0]>[0];
+
+const COMP = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+  .optional()
+  .describe("Competência AAAA-MM (padrão: o mês fechado anterior).");
+const EMPRESA = z.string().max(40).optional().describe('Empresa pelo cadastro da base (primeira palavra do nome da usina). Padrão "ALFA"; "*" = todas.');
+const METODO = z.enum(["classico", "otimizado"]).optional().describe("Método do percentual: classico (fórmula da ALFA, padrão) ou otimizado.");
+
+const texto = (o: unknown) => ({ content: [{ type: "text" as const, text: typeof o === "string" ? o : JSON.stringify(o, null, 1) }] });
+const falha = (msg: string) => ({ ...texto(msg), isError: true });
+
+/** Roda o motor nos dois métodos com os dados guardados da competência e empresa. */
+async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado") {
+  const comp = competencia ?? competenciaAnterior();
+  const dados = await entradaDoBanco(comp, empresaPedida(empresa));
+  if (!dados.entrada || !dados.entrada.ucs.length) return { dados, r: null, alt: null };
+  const m = await motor();
+  const params = { ...m.params(), ...(metodo ? { metodo } : {}) } as Record<string, unknown>;
+  const r = m.calcular({ ...dados.entrada, params });
+  const outro = r.params.metodo === "otimizado" ? "classico" : "otimizado";
+  let alt = null;
+  try {
+    alt = m.calcular({ ...dados.entrada, params: { ...r.params, metodo: outro } });
+  } catch {
+    /* comparação é opcional */
+  }
+  return { dados, r, alt };
+}
+
+const semDados = (comp: string | undefined, empresa: string | undefined, disponiveis: string[]) =>
+  falha(`Sem UCs guardadas de ${empresaPedida(empresa)} até ${comp ?? competenciaAnterior()}. Competências guardadas: ${disponiveis.join(", ") || "nenhuma"}. Rode coletar_base para buscar na base.`);
+
+const cabecalho = (d: Awaited<ReturnType<typeof entradaDoBanco>>) => ({
+  empresa: d.empresa,
+  competencia_pedida: d.competencia,
+  foto_da_base: d.competenciaDados,
+  lida_em: d.atualizadoEm,
+  empresas_na_foto: d.empresas,
+  avisos_dos_dados: d.avisos.slice(0, 15).map((a) => (a.usina ? `${a.usina}: ${a.texto}` : a.texto)),
+  total_avisos: d.avisos.length,
+});
+
+export function registrarFerramentas(server: Servidor) {
+  const leitura = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+  server.registerTool(
+    "situacao_coleta",
+    {
+      title: "Situação da coleta da base",
+      description: "Última leitura da base feita pelo robô (competência, empresa, usinas, pendências, erros e etapas) e o último rateio automático salvo. Comece por aqui.",
+      inputSchema: z.object({ empresa: EMPRESA }),
+      annotations: leitura,
+    },
+    async ({ empresa }) => {
+      const emp = empresaPedida(empresa);
+      const [c, ciclos] = await Promise.all([ultimaColeta().catch(() => null), listarCiclos(40).catch(() => [])]);
+      const auto = ciclos.find((x) => x.criadoPor === "rotina" && cicloDaEmpresa(x.fonte, emp)) ?? null;
+      return texto({
+        coleta: c
+          ? {
+              competencia: c.competencia,
+              empresa: c.empresa ?? EMPRESA_PADRAO,
+              em: c.em,
+              usinas: c.usinas,
+              pendentes_relatorio: c.pendentes ?? 0,
+              pendentes_ucs: c.pendentesUcs ?? 0,
+              arquivos: c.arquivos.length,
+              erros: c.erros.slice(0, 10),
+              etapas: c.etapas,
+              fora_do_login: c.foraDoLogin?.length ?? 0,
+            }
+          : null,
+        ultimo_rateio_automatico: auto,
+        rotina: "Coleta diária às 6h15, 0h e 1h30 (horário de Brasília), sempre da ALFA; a base é só lido, nada é alterado.",
+      });
+    },
+  );
+
+  server.registerTool(
+    "rateio_da_competencia",
+    {
+      title: "Rateio da competência",
+      description:
+        "Calcula o rateio da competência com os dados guardados da base (regras ALFA: carga mínima 90%, performance < 80% limita a 90%, saldo > 12 meses zera, UC em 2 usinas fica em uma). Devolve indicadores atual × novo, validação, usinas, concessões e o outro método para comparar.",
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, max_usinas: z.number().int().min(1).max(300).optional() }),
+      annotations: leitura,
+    },
+    async ({ competencia, empresa, metodo, max_usinas }) => {
+      const { dados, r, alt } = await calcular(competencia, empresa, metodo);
+      if (!r) return semDados(competencia, empresa, dados.disponiveis);
+      return texto({ ...cabecalho(dados), ...resumoRateio(r, alt, { maxUsinas: max_usinas ?? 150 }) });
+    },
+  );
+
+  server.registerTool(
+    "usinas_agressoras",
+    {
+      title: "Curva de usinas agressoras",
+      description:
+        "Curva ABC das usinas que mais custam à ALFA (crédito que sobra parado + consumo sem crédito, em R$ pela tarifa das UCs), quanto o novo rateio recupera e as ações de cada usina pelas regras ALFA. Use para priorizar onde agir para maximizar o ganho da ALFA.",
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, top: z.number().int().min(1).max(200).optional().describe("Quantas usinas listar (padrão 20).") }),
+      annotations: leitura,
+    },
+    async ({ competencia, empresa, metodo, top }) => {
+      const { dados, r, alt } = await calcular(competencia, empresa, metodo);
+      if (!r) return semDados(competencia, empresa, dados.disponiveis);
+      return texto({ ...cabecalho(dados), ...resumoAgressoras(r, alt, top ?? 20) });
+    },
+  );
+
+  server.registerTool(
+    "detalhe_usina",
+    {
+      title: "Detalhe de uma usina",
+      description: "Uma usina no rateio da competência: geração × contrato, carga, UCs com ação (Incluir/Manter/Zerar), motivo e percentual atual → novo, e a posição na curva de agressoras. Ache o id em rateio_da_competencia ou usinas_agressoras.",
+      inputSchema: z.object({ id_usina: z.union([z.string(), z.number()]).describe("Id da usina na base."), competencia: COMP, empresa: EMPRESA, metodo: METODO, max_ucs: z.number().int().min(1).max(2000).optional() }),
+      annotations: leitura,
+    },
+    async ({ id_usina, competencia, empresa, metodo, max_ucs }) => {
+      const { dados, r, alt } = await calcular(competencia, empresa, metodo);
+      if (!r) return semDados(competencia, empresa, dados.disponiveis);
+      const d = detalheUsina(r, alt, String(id_usina), max_ucs ?? 300);
+      if (!d) return falha(`Usina ${id_usina} não está no rateio de ${dados.competenciaDados}.`);
+      const prev = dados.previsao.find((p) => String(p.idUsina) === String(id_usina));
+      return texto({ foto_da_base: dados.competenciaDados, ...d, previsao_injecao: prev ?? null });
+    },
+  );
+
+  server.registerTool(
+    "rateios_salvos",
+    {
+      title: "Rateios salvos",
+      description: "Rateios salvos no banco da Aferi (pela tela ou pela rotina diária), do mais novo para o mais velho, com indicadores.",
+      inputSchema: z.object({ limite: z.number().int().min(1).max(100).optional() }),
+      annotations: leitura,
+    },
+    async ({ limite }) => texto(await listarCiclos(limite ?? 20)),
+  );
+
+  server.registerTool(
+    "coletar_base",
+    {
+      title: "Coletar na base (somente leitura)",
+      description:
+        "Roda uma rodada da coleta na base para a empresa (padrão ALFA): UCs e saldos, geração e Relatório Gerencial. Só lê a base e guarda no banco da Aferi. Cada rodada dura até ~50 s; chame de novo enquanto houver pendentes (continua de onde parou). Ao terminar, salva o rateio automático da competência.",
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, recomecar: z.boolean().optional().describe("Baixar tudo de novo (primeira rodada do dia).") }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ competencia, empresa, recomecar }) => {
+      const comp = competencia ?? competenciaAnterior();
+      const emp = empresaPedida(empresa);
+      try {
+        const ind = await coletar(await lerConfig(), comp, { empresa: emp, refazerUcs: !!recomecar });
+        const pendentes = (ind.pendentes ?? 0) + (ind.pendentesUcs ?? 0);
+        const rateio = pendentes === 0 ? await rateioDoDia(comp, emp).catch((e: unknown) => ({ erro: e instanceof Error ? e.message.slice(0, 200) : "falha" })) : null;
+        return texto({
+          competencia: comp,
+          empresa: emp,
+          usinas: ind.usinas,
+          pendentes,
+          concluida: pendentes === 0,
+          proximo_passo: pendentes === 0 ? "Coleta concluída: use rateio_da_competencia e usinas_agressoras." : "Ainda há pendentes: chame coletar_base de novo (sem recomecar).",
+          etapas: ind.etapas,
+          erros: ind.erros.slice(0, 10),
+          descobertas: ind.descobertas ?? [],
+          rateio_automatico: rateio,
+        });
+      } catch (e) {
+        return falha(`Coleta não concluída: ${e instanceof Error ? e.message : "falha"}`);
+      }
+    },
+  );
+}

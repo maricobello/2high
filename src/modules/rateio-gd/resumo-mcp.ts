@@ -1,0 +1,143 @@
+/**
+ * Resumos do rateio para o servidor MCP (Claude): respostas compactas e com números
+ * arredondados, para caberem no contexto sem perder o que importa para decidir.
+ * Funções puras sobre o resultado do motor (Rust/wasm) e a curva de usinas agressoras.
+ */
+import { curvaAgressoras } from "../../../public/rateio-gd/agressoras.js";
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- o resultado do motor vem em JSON */
+type Res = any;
+
+const r0 = (x: unknown) => Math.round(Number(x) || 0);
+const r1 = (x: unknown) => Math.round((Number(x) || 0) * 10) / 10;
+const pct = (x: unknown) => Math.round((Number(x) || 0) * 1000) / 10; // fração → % com 1 casa
+
+export function resumoKpis(k: Record<string, number> | undefined) {
+  const o: Record<string, number> = {};
+  for (const [n, v] of Object.entries(k ?? {})) if (typeof v === "number") o[n] = /carga|eficiencia|performance|pct/i.test(n) && Math.abs(v) <= 5 ? pct(v) : r1(v);
+  return o;
+}
+
+/** Visão da competência: indicadores, validação, usinas e comparação entre os dois métodos. */
+export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: number } = {}) {
+  const validacoes = (r?.validacoes ?? []) as { severidade: string; codigo: string; descricao: string }[];
+  const usinas = ((r?.usinas ?? []) as Res[]).map((u) => ({
+    id: u.id,
+    nome: u.nome,
+    distribuidora: u.distribuidora || "(sem distribuidora)",
+    performance_pct: pct(u.performance),
+    carga_atual_pct: pct(u.cargaAtual),
+    carga_nova_pct: pct(u.cargaNova),
+    contratada_kwh_mes: r0(u.contratadaKwhMes),
+    injetada_media_kwh: r0(u.injetadaMediaKwh),
+    injetada_estimada: !!u.injetadaProxy,
+    ucs_atual: u.ucsAtual,
+    ucs_novo: u.ucsNovo,
+    incluidas: u.incluidas,
+    zeradas: u.zeradas,
+    liberadas: u.liberadas,
+    soma_pct_novo: r1(u.somaPctNovo),
+    alertas: (u.alertas ?? []).slice(0, 5),
+  }));
+  const max = opcoes.maxUsinas ?? 200;
+  return {
+    competencia: r?.competencia,
+    metodo: r?.params?.metodo,
+    indicadores: resumoKpis(r?.kpis),
+    outro_metodo: alt ? { metodo: alt.params?.metodo, indicadores: resumoKpis(alt.kpis) } : null,
+    validacao: {
+      erros: validacoes.filter((v) => v.severidade === "erro").length,
+      alertas: validacoes.filter((v) => v.severidade !== "erro").length,
+      itens: validacoes.slice(0, 30),
+    },
+    total_usinas: usinas.length,
+    usinas: usinas.slice(0, max),
+    usinas_omitidas: Math.max(0, usinas.length - max),
+    concessoes: ((r?.concessoes ?? []) as Res[]).map((c) => ({
+      distribuidora: c.distribuidora,
+      usinas: c.usinas,
+      carga_atual_pct: pct(c.cargaAtual),
+      carga_nova_pct: pct(c.cargaNova),
+      saldo_atual_kwh: r0(c.saldoAtualKwh),
+      saldo_abertura_novo_kwh: r0(c.saldoAberturaNovoKwh),
+      liberadas_sem_destino: c.liberadasSemDestino,
+    })),
+  };
+}
+
+/** Curva ABC das usinas que mais custam à ALFA (crédito parado + consumo sem crédito) e ações pelas regras. */
+export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
+  const c = curvaAgressoras(r, alt);
+  return {
+    competencia: r?.competencia,
+    metodo: r?.params?.metodo,
+    total: {
+      perda_hoje_rs_mes: r0(c.total.perdaAtualRs),
+      perda_com_novo_rateio_rs_mes: r0(c.total.perdaNovoRs),
+      recuperavel_rs_mes: r0(c.total.recuperavelRs),
+      recuperavel_rs_12_meses: r0(c.total.recuperavelRs * 12),
+      saldo_ocioso_kwh: r0(c.total.saldoOciosoKwh),
+      saldo_ocioso_rs: r0(c.total.saldoOciosoRs),
+      nao_entregue_pela_geradora_kwh_mes: r0(c.total.naoEntregueKwh),
+    },
+    concentracao: { usinas_classe_a: c.concentracao.usinasA, fracao_usinas_pct: pct(c.concentracao.fracaoUsinas), fracao_perda_pct: pct(c.concentracao.fracaoPerda) },
+    metodo_que_perde_menos: c.metodoMelhor,
+    tarifa_referencia_rs_kwh: Math.round(c.tarifaReferencia * 1000) / 1000,
+    usinas: c.itens.slice(0, top).map((it: Res) => ({
+      id: it.id,
+      nome: it.nome,
+      distribuidora: it.distribuidora || "(sem distribuidora)",
+      classe: it.classe,
+      participacao_pct: pct(it.participacao),
+      acumulado_pct: pct(it.acumulado),
+      performance_pct: pct(it.performance),
+      carga_atual_pct: pct(it.cargaAtual),
+      carga_nova_pct: pct(it.cargaNova),
+      perda_hoje_rs_mes: r0(it.perdaAtualRs),
+      perda_nova_rs_mes: r0(it.perdaNovoRs),
+      recupera_rs_mes: r0(it.recuperavelRs),
+      credito_parado_kwh_mes: r0(it.sobraAtualKwh),
+      sem_credito_kwh_mes: r0(it.descobertoAtualKwh),
+      saldo_ocioso_kwh: r0(it.saldoOciosoKwh),
+      tarifa_rs_kwh: Math.round(it.tarifa * 1000) / 1000,
+      tarifa_estimada: it.tarifaEstimada,
+      acoes: it.acoes.map((a: Res) => a.texto),
+    })),
+    total_usinas: c.itens.length,
+    metodologia:
+      "Perda = (crédito que sobra na usina + consumo das UCs sem crédito) × tarifa média das UCs, média mensal da projeção de 6 meses. Classe A = usinas que somam até 80% da perda; B até 95%; C o resto. Ações pelas regras ALFA: performance < 80% limita a carga a 90%; carga < 90% recebe UCs sem saldo da mesma concessão; saldo > 12 meses zera a UC; UC em 2 usinas fica em uma só.",
+  };
+}
+
+/** Uma usina: números, UCs (ação e motivo) e a posição na curva de agressoras. */
+export function detalheUsina(r: Res, alt: Res | null, id: string, maxUcs = 300) {
+  const u = ((r?.usinas ?? []) as Res[]).find((x) => String(x.id) === String(id));
+  if (!u) return null;
+  const linhas = ((r?.linhas ?? []) as Res[]).filter((l) => String(l.usinaId) === String(id));
+  const curva = curvaAgressoras(r, alt);
+  const it = curva.itens.find((x: Res) => String(x.id) === String(id));
+  const ucs = linhas
+    .sort((a, b) => (b.pctNovo || 0) - (a.pctNovo || 0) || (b.pctAtual || 0) - (a.pctAtual || 0))
+    .map((l) => ({
+      instalacao: l.instalacao,
+      apelido: l.apelido,
+      acao: l.acao,
+      motivo: l.motivoTexto || l.motivo,
+      pct_atual: Math.round((l.pctAtual || 0) * 100) / 100,
+      pct_novo: Math.round((l.pctNovo || 0) * 100) / 100,
+      saldo_kwh: r0(l.saldoKwh),
+      compensavel_kwh_mes: r0(l.compensavelKwhMes),
+      meses_de_saldo: r1(l.mesesSaldo),
+    }));
+  const conta = (a: string) => ucs.filter((x) => x.acao === a).length;
+  return {
+    usina: resumoRateio({ ...r, usinas: [u], validacoes: [], concessoes: [] }, null).usinas[0],
+    periodo_media: u.periodoMedia,
+    acoes: { incluir: conta("Incluir"), manter: conta("Manter"), zerar: conta("Zerar") },
+    agressora: it ? { classe: it.classe, perda_hoje_rs_mes: r0(it.perdaAtualRs), perda_nova_rs_mes: r0(it.perdaNovoRs), recupera_rs_mes: r0(it.recuperavelRs), acoes: it.acoes.map((a: Res) => a.texto) } : null,
+    validacoes: ((r?.validacoes ?? []) as Res[]).filter((v) => String(v.usinaId ?? "") === String(id) || (v.descricao ?? "").includes(u.nome)).slice(0, 20),
+    total_ucs: ucs.length,
+    ucs: ucs.slice(0, maxUcs),
+    ucs_omitidas: Math.max(0, ucs.length - maxUcs),
+  };
+}
