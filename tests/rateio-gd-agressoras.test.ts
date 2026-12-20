@@ -27,6 +27,9 @@ describe("curva de usinas agressoras (motor real, base de demonstração)", () =
     const t = c.total as unknown as { recuperavelRs: number; semCreditoAtualRs: number; semCreditoNovoRs: number; perdaAtualRs: number };
     expect(t.recuperavelRs).toBeCloseTo(t.semCreditoAtualRs - t.semCreditoNovoRs, 6);
     expect(t.perdaAtualRs).toBeLessThanOrEqual(t.semCreditoAtualRs + 1e-6);
+    // totais de caixa pela projeção da concessão (todas as UCs, dentro ou fora do rateio)
+    expect((c.total as unknown as { concessoesComProjecao: number }).concessoesComProjecao).toBeGreaterThan(0);
+    for (const it of c.itens) expect(it.recuperavelRs).toBeCloseTo(it.perdaAtualRs - it.perdaNovoRs, 6);
     expect(c.concentracao.fracaoPerda).toBeGreaterThan(0);
   });
 
@@ -74,14 +77,34 @@ describe("conta conferível à mão", () => {
     expect(u2.perdaNovoRs).toBeCloseTo(36.25, 6);
     expect(u2.recuperavelRs).toBeCloseTo(36.25, 6);
     const u1 = c.itens.find((x) => x.id === "1")!;
-    // U1 não tem sobra: os 100 kWh sem crédito são falta de geração (perda evitável 0), mas o novo rateio economiza 50 × 1,0
+    // U1 não tem sobra: os 100 kWh sem crédito são falta de geração (perda evitável 0, redução 0);
+    // sem projeção da concessão, o total de caixa soma as usinas: economia 50 × 1,0 + 36,25
     expect(u1.perdaAtualRs).toBeCloseTo(0, 6);
     expect((u1 as unknown as { faltaGeracaoAtualKwh: number }).faltaGeracaoAtualKwh).toBeCloseTo(100, 6);
-    expect(u1.recuperavelRs).toBeCloseTo(50, 6);
+    expect(u1.recuperavelRs).toBeCloseTo(0, 6);
     expect(c.total.recuperavelRs).toBeCloseTo(86.25, 6);
     expect(c.itens.map((x) => x.id)).toEqual(["2", "1"]);
     expect(c.itens[0].classe).toBe("A");
     expect(c.itens[1].classe).toBe("C");
+  });
+
+  it("UC zerada continua consumindo: a economia de caixa vem da concessão, não da soma das usinas", () => {
+    // na usina 1 o sem crédito cai de 100 para 0 só porque a UC saiu do rateio; na concessão CEMIG
+    // ela segue consumindo 100 sem crédito nos dois cenários: economia de caixa 0
+    const r = {
+      ...base,
+      usinas: [base.usinas[0]],
+      linhas: [base.linhas[0]],
+      projecoes: [
+        { escopo: "CEMIG", pontos: [{ sobraAtualKwh: 0, sobraNovoKwh: 0, descobertoAtualKwh: 100, descobertoNovoKwh: 100 }] },
+        { escopo: "1", pontos: [{ sobraAtualKwh: 0, sobraNovoKwh: 0, descobertoAtualKwh: 100, descobertoNovoKwh: 0 }] },
+      ],
+    };
+    const t = curvaAgressoras(r).total as unknown as { recuperavelRs: number; semCreditoNovoRs: number; faltaGeracaoAtualKwh: number; concessoesComProjecao: number };
+    expect(t.concessoesComProjecao).toBe(1);
+    expect(t.recuperavelRs).toBeCloseTo(0, 6);
+    expect(t.semCreditoNovoRs).toBeCloseTo(100, 6);
+    expect(t.faltaGeracaoAtualKwh).toBeCloseTo(100, 6);
   });
 
   it("ações pelas regras ALFA", () => {

@@ -476,7 +476,7 @@ export function exames(d) {
   e('Incluir · Zerar · Transferidas', null, kc ? `${f0(kc.incluidas)} · ${f0(kc.zeradas)} · ${f0(kc.realocadas)}` : null, ko ? `${f0(ko.incluidas)} · ${f0(ko.zeradas)} · ${f0(ko.realocadas)}` : null, 'regras ALFA', (v) => v ?? '—');
   g('Estimativa financeira (R$/mês, tarifa das UCs)');
   e('Consumo pago sem crédito (custo na fatura)', curva.total.semCreditoAtualRs, curvaCl?.total.semCreditoNovoRs, curvaOt?.total.semCreditoNovoRs, 'quanto menor, melhor', brl, () => '', -1);
-  e('Economia do novo rateio (sem crédito a menos)', null, curvaCl?.total.recuperavelRs, curvaOt?.total.recuperavelRs, 'quanto maior, melhor', brl, () => '', 1);
+  e('Economia do novo rateio (sem crédito a menos na concessão)', null, curvaCl?.total.recuperavelRs, curvaOt?.total.recuperavelRs, 'quanto maior, melhor', brl, () => '', 1);
   e('Perda evitável (pago com crédito sobrando na usina)', curva.total.perdaAtualRs, curvaCl?.total.perdaNovoRs, curvaOt?.total.perdaNovoRs, 'o que o rateio resolve', brl, () => '', -1);
   e('Falta de geração (MWh/mês, sem crédito acima da sobra)', curva.total.faltaGeracaoAtualKwh, curvaCl?.total.faltaGeracaoNovoKwh, curvaOt?.total.faltaGeracaoNovoKwh, 'cobrar a geradora / mais GD', mwh);
   e('Crédito parado (vira saldo da ALFA)', curva.total.creditoParadoAtualRs, curvaCl?.total.creditoParadoNovoRs, curvaOt?.total.creditoParadoNovoRs, 'quanto menor, melhor', brl, () => '', -1);

@@ -8,6 +8,9 @@
 // enquanto sobrava crédito na mesma usina, o que só existe por causa do rateio. O consumo sem crédito
 // acima disso é falta de geração (nenhum rateio resolve: ação é cobrar a geradora ou buscar mais GD).
 // Economia do novo rateio (R$/mês) = (consumo sem crédito atual − novo) × tarifa: caixa a menos pago.
+// Os totais de caixa (sem crédito, economia, falta de geração, crédito parado) saem da projeção da
+// concessão, onde a UC que sai do rateio continua consumindo; somar as usinas faria sumir o consumo
+// das UCs zeradas e inflaria a economia. Por usina, a coluna "redução" é a perda evitável a menos.
 //
 // Tarifa: o R$/kWh da base vem da fatura (valor ÷ consumo) e às vezes sai absurdo (R$ 16/kWh,
 // R$ 0,002/kWh) em fatura parcial, acumulada ou com ajuste. Só no nosso cálculo, a UC com tarifa
@@ -92,6 +95,47 @@ function mediasDaProjecao(p) {
 }
 
 /**
+ * Totais de caixa pela projeção de cada concessão (base = todas as UCs da concessão, dentro ou fora
+ * do rateio). Concessão sem projeção própria cai na soma das suas usinas.
+ */
+function caixaPorConcessao(itens, linhas, refs, proj, projAlt) {
+  const usinasDe = new Map();
+  for (const it of itens) {
+    if (!usinasDe.has(it.distribuidora)) usinasDe.set(it.distribuidora, []);
+    usinasDe.get(it.distribuidora).push(it);
+  }
+  const t = { semCreditoAtualRs: 0, semCreditoNovoRs: 0, semCreditoAltRs: projAlt ? 0 : null, creditoParadoAtualRs: 0, creditoParadoNovoRs: 0, faltaGeracaoAtualKwh: 0, faltaGeracaoNovoKwh: 0, concessoesComProjecao: 0 };
+  for (const [d, its] of usinasDe) {
+    const pc = proj.get(d);
+    if (!pc?.pontos?.length) {
+      t.semCreditoAtualRs += soma(its, (x) => x.semCreditoAtualRs);
+      t.semCreditoNovoRs += soma(its, (x) => x.semCreditoNovoRs);
+      if (projAlt) t.semCreditoAltRs += soma(its, (x) => x.semCreditoAltRs);
+      t.creditoParadoAtualRs += soma(its, (x) => x.creditoParadoAtualRs);
+      t.creditoParadoNovoRs += soma(its, (x) => x.creditoParadoNovoRs);
+      t.faltaGeracaoAtualKwh += soma(its, (x) => x.faltaGeracaoAtualKwh);
+      t.faltaGeracaoNovoKwh += soma(its, (x) => x.faltaGeracaoNovoKwh);
+      continue;
+    }
+    t.concessoesComProjecao += 1;
+    const ids = new Set(its.map((x) => x.id));
+    const tarifa = tarifaDaUsina(linhas.filter((l) => ids.has(l.usinaId)), refs.de(d)).valor;
+    const m = mediasDaProjecao(pc);
+    t.semCreditoAtualRs += m.descobertoAtual * tarifa;
+    t.semCreditoNovoRs += m.descobertoNovo * tarifa;
+    if (projAlt) {
+      const pa = projAlt.get(d);
+      t.semCreditoAltRs += pa?.pontos?.length ? mediasDaProjecao(pa).descobertoNovo * tarifa : soma(its, (x) => x.semCreditoAltRs);
+    }
+    t.creditoParadoAtualRs += m.sobraAtual * tarifa;
+    t.creditoParadoNovoRs += m.sobraNovo * tarifa;
+    t.faltaGeracaoAtualKwh += m.descobertoAtual - m.evitavelAtual;
+    t.faltaGeracaoNovoKwh += m.descobertoNovo - m.evitavelNovo;
+  }
+  return t;
+}
+
+/**
  * Curva das usinas agressoras.
  * @param r resultado do motor
  * @param alt resultado do motor com o outro método (opcional), para comparar a perda
@@ -159,9 +203,10 @@ export function curvaAgressoras(r, alt = null) {
       acumulado: 0,
       participacao: 0,
     };
-    // economia de caixa: consumo sem crédito a menos com o novo rateio
-    item.recuperavelRs = item.semCreditoAtualRs - item.semCreditoNovoRs;
-    item.recuperavelAltRs = ma ? item.semCreditoAtualRs - item.semCreditoAltRs : null;
+    // por usina: perda evitável a menos (a UC que sai da usina continua consumindo em outro lugar,
+    // então o sem crédito da usina sozinho não mede caixa; a economia de caixa fica no total)
+    item.recuperavelRs = item.perdaAtualRs - item.perdaNovoRs;
+    item.recuperavelAltRs = ma ? item.perdaAtualRs - item.perdaAltRs : null;
     item.acoes = acoesDaUsina(u, item, { cargaMin, perfMin, mesesSaldo });
     return item;
   });
@@ -176,13 +221,7 @@ export function curvaAgressoras(r, alt = null) {
     saldoOciosoKwh: soma(itens, (x) => x.saldoOciosoKwh),
     naoEntregueKwh: soma(itens, (x) => x.naoEntregueKwh),
     ucsTarifaCorrigida: soma(itens, (x) => x.ucsTarifaCorrigida),
-    semCreditoAtualRs: soma(itens, (x) => x.semCreditoAtualRs),
-    semCreditoNovoRs: soma(itens, (x) => x.semCreditoNovoRs),
-    semCreditoAltRs: alt ? soma(itens, (x) => x.semCreditoAltRs) : null,
-    creditoParadoAtualRs: soma(itens, (x) => x.creditoParadoAtualRs),
-    creditoParadoNovoRs: soma(itens, (x) => x.creditoParadoNovoRs),
-    faltaGeracaoAtualKwh: soma(itens, (x) => x.faltaGeracaoAtualKwh),
-    faltaGeracaoNovoKwh: soma(itens, (x) => x.faltaGeracaoNovoKwh),
+    ...caixaPorConcessao(itens, linhas, refs, proj, alt ? projAlt : null),
   };
   total.recuperavelRs = total.semCreditoAtualRs - total.semCreditoNovoRs;
   total.recuperavelAltRs = alt ? total.semCreditoAtualRs - total.semCreditoAltRs : null;

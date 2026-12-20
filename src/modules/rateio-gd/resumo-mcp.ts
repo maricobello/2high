@@ -100,7 +100,7 @@ export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
       carga_nova_pct: pct(it.cargaNova),
       perda_evitavel_hoje_rs_mes: r0(it.perdaAtualRs),
       perda_evitavel_nova_rs_mes: r0(it.perdaNovoRs),
-      economia_rs_mes: r0(it.recuperavelRs),
+      reducao_perda_evitavel_rs_mes: r0(it.recuperavelRs),
       falta_de_geracao_kwh_mes: r0(it.faltaGeracaoAtualKwh),
       credito_parado_kwh_mes: r0(it.sobraAtualKwh),
       sem_credito_kwh_mes: r0(it.descobertoAtualKwh),
@@ -112,7 +112,7 @@ export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
     })),
     total_usinas: c.itens.length,
     metodologia:
-      "Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de 6 meses: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa. Consumo sem crédito acima da sobra é falta de geração (cobrar a geradora/buscar mais GD) e o crédito que sobra vira saldo da ALFA; nenhum dos dois entra na perda. Classe A = usinas que somam até 80% da perda; B até 95%; C o resto. Ações pelas regras ALFA: performance < 80% limita a carga a 90%; carga < 90% recebe UCs sem saldo da mesma concessão; saldo > 12 meses zera a UC; UC em 2 usinas fica em uma só. Tarifa: UC com R$/kWh fora de R$ 0,10–2,50 ou a mais de 3× da mediana da distribuidora usa a mediana da distribuidora (só no cálculo; a base não é alterado).",
+      "Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de 6 meses: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa, medido na concessão inteira (a UC zerada ou liberada continua consumindo, então não conta como economia); por usina, a redução é a perda evitável a menos. Consumo sem crédito acima da sobra é falta de geração (cobrar a geradora/buscar mais GD) e o crédito que sobra vira saldo da ALFA; nenhum dos dois entra na perda. Classe A = usinas que somam até 80% da perda; B até 95%; C o resto. Ações pelas regras ALFA: performance < 80% limita a carga a 90%; carga < 90% recebe UCs sem saldo da mesma concessão; saldo > 12 meses zera a UC; UC em 2 usinas fica em uma só. Tarifa: UC com R$/kWh fora de R$ 0,10–2,50 ou a mais de 3× da mediana da distribuidora usa a mediana da distribuidora (só no cálculo; a base não é alterado).",
   };
 }
 
@@ -141,7 +141,7 @@ export function detalheUsina(r: Res, alt: Res | null, id: string, maxUcs = 300) 
     usina: resumoRateio({ ...r, usinas: [u], validacoes: [], concessoes: [] }, null).usinas[0],
     periodo_media: u.periodoMedia,
     acoes: { incluir: conta("Incluir"), manter: conta("Manter"), zerar: conta("Zerar") },
-    agressora: it ? { classe: it.classe, perda_evitavel_hoje_rs_mes: r0(it.perdaAtualRs), perda_evitavel_nova_rs_mes: r0(it.perdaNovoRs), economia_rs_mes: r0(it.recuperavelRs), acoes: it.acoes.map((a: Res) => a.texto) } : null,
+    agressora: it ? { classe: it.classe, perda_evitavel_hoje_rs_mes: r0(it.perdaAtualRs), perda_evitavel_nova_rs_mes: r0(it.perdaNovoRs), reducao_perda_evitavel_rs_mes: r0(it.recuperavelRs), acoes: it.acoes.map((a: Res) => a.texto) } : null,
     validacoes: ((r?.validacoes ?? []) as Res[]).filter((v) => String(v.usinaId ?? "") === String(id) || (v.descricao ?? "").includes(u.nome)).slice(0, 20),
     total_ucs: ucs.length,
     ucs: ucs.slice(0, maxUcs),
