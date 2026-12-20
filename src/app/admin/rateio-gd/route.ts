@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "19"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "20"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -34,6 +34,9 @@ const HTML = `<!DOCTYPE html>
         <button class="arrow" id="compPrev" aria-label="Competência anterior">‹</button>
         <input id="competencia" value="" size="7" aria-label="Competência">
         <button class="arrow" id="compNext" aria-label="Próxima competência">›</button>
+      </label>
+      <label class="top-select" id="empresaBox" title="Empresa do rateio (cadastro da base)"><span>Empresa</span>
+        <select id="empresa" aria-label="Empresa do rateio"><option value="ALFA">ALFA</option></select>
       </label>
       <button type="button" class="rotina" id="rotina" title="Ver o log da coleta">Rotina diária</button>
       <div class="top-spacer"></div>

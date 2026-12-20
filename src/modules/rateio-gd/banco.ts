@@ -6,6 +6,7 @@ import "server-only";
 import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
+import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
 import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
@@ -28,6 +29,10 @@ export interface EntradaDoBanco {
   atualizadoEm: string | null;
   /** Previsão de injeção dos próximos meses por usina (sazonalidade + performance). */
   previsao: (PrevisaoUsina & { nome: string })[];
+  /** Empresa do rateio (cadastro da base; "*" = todas). */
+  empresa: string;
+  /** Empresas com UCs guardadas na foto, com o nº de usinas (para o seletor da tela). */
+  empresas: { nome: string; usinas: number }[];
 }
 
 /** Meses de previsão enviados ao motor (horizonte da projeção de saldo). */
@@ -40,7 +45,8 @@ const somaMeses = (c: string, k: number) => {
 
 const mes = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 7) : String(d).slice(0, 7));
 
-export async function entradaDoBanco(competencia: string): Promise<EntradaDoBanco> {
+export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: string = EMPRESA_PADRAO): Promise<EntradaDoBanco> {
+  const empresa = empresaPedida(empresaPedidaNaTela);
   const sql = banco();
   if (!sql) throw new SemBanco();
   const dia = `${competencia}-01`;
@@ -48,17 +54,23 @@ export async function entradaDoBanco(competencia: string): Promise<EntradaDoBanc
     select distinct competencia from base_rateio_uc order by competencia desc limit 36`;
   const disponiveis = comps.map((c) => mes(c.competencia));
   const base = disponiveis.find((c) => c <= competencia) ?? null;
-  if (!base) return { entrada: null, competencia, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [] };
+  if (!base) return { entrada: null, competencia, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [], empresa, empresas: [] };
 
-  const ucs = await sql<(LinhaUc & { atualizado_em: Date })[]>`
-    select id_usina, instalacao, instalacao_formatada, apelido, subgrupo,
-           percentual::float8 as percentual, saldo_kwh::float8 as saldo_kwh,
-           consumo_compensavel_medio_kwh::float8 as consumo_compensavel_medio_kwh, rs_kwh::float8 as rs_kwh,
-           atualizado_em
-      from base_rateio_uc where competencia = ${`${base}-01`}`;
-  const ids = [...new Set(ucs.map((u) => u.id_usina))];
-  const usinas = ids.length
-    ? await sql<LinhaUsina[]>`select id_usina, nome, apelido, distribuidora from base_usinas where id_usina in ${sql(ids)}`
+  // usinas com UCs na foto; o rateio é de uma empresa por vez (cadastro da base, padrão ALFA)
+  const todas = await sql<LinhaUsina[]>`
+    select u.id_usina, u.nome, u.apelido, u.distribuidora
+      from base_usinas u
+     where u.id_usina in (select distinct id_usina from base_rateio_uc where competencia = ${`${base}-01`})`;
+  const empresas = contarEmpresas(todas.map((u) => u.nome));
+  const usinas = todas.filter((u) => daEmpresa(u.nome, empresa));
+  const ids = usinas.map((u) => u.id_usina);
+  const ucs = ids.length
+    ? await sql<(LinhaUc & { atualizado_em: Date })[]>`
+        select id_usina, instalacao, instalacao_formatada, apelido, subgrupo,
+               percentual::float8 as percentual, saldo_kwh::float8 as saldo_kwh,
+               consumo_compensavel_medio_kwh::float8 as consumo_compensavel_medio_kwh, rs_kwh::float8 as rs_kwh,
+               atualizado_em
+          from base_rateio_uc where competencia = ${`${base}-01`} and id_usina in ${sql(ids)}`
     : [];
   const energia = ids.length
     ? await sql<(Omit<LinhaEnergia, "competencia"> & { competencia: Date })[]>`
@@ -81,7 +93,7 @@ export async function entradaDoBanco(competencia: string): Promise<EntradaDoBanc
   }
   if (base !== competencia) avisos.unshift({ texto: `Sem UCs guardadas para ${competencia.slice(5)}/${competencia.slice(0, 4)}: usando a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
   const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
-  return { entrada, competencia, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao };
+  return { entrada, competencia, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas };
 }
 
 export interface CicloSalvo {

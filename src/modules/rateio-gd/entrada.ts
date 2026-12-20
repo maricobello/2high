@@ -11,6 +11,7 @@
  *  - UCs novas só da base de faturas: o robô não traz essa base, então aqui não há UC nova.
  */
 import { distribuidoraDoNome } from "./distribuidora";
+import { empresaDoNome } from "./empresa";
 
 export interface LinhaUsina {
   id_usina: number;
@@ -167,7 +168,7 @@ export function montarEntrada(
         id: String(u.id_usina),
         nome,
         distribuidora: d,
-        cliente: /\bTIM\b/i.test(`${u.nome} ${u.apelido}`) ? "ALFA" : "",
+        cliente: /\bTIM\b/i.test(`${u.nome} ${u.apelido}`) ? "ALFA" : empresaDoNome(u.nome),
         contratadaKwhMes: r2(m.contratada),
         geradaMediaKwh: r2(m.injetada),
         injetadaMediaKwh: r2(m.injetada),

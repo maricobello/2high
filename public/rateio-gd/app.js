@@ -38,7 +38,10 @@ const state = {
   /** resposta de /api/admin/rateio-gd/entrada (competência dos dados, avisos, disponíveis) */
   banco: null,
   ciclos: null,
+  /** empresa do rateio (cadastro da base: primeira palavra do nome da usina); padrão ALFA */
+  empresa: (() => { try { return localStorage.getItem('rgd-empresa') || 'ALFA'; } catch { return 'ALFA'; } })(),
 };
+const nomeEmpresa = (e) => (e === '*' ? 'todas as empresas' : e);
 
 function recalcular(msg) {
   const t0 = performance.now();
@@ -157,7 +160,7 @@ function render() {
   c.innerHTML = `
     <div class="page-head">
       <h1>${MODULO_NOVO}</h1>
-      <span class="sub">${esc(state.entrada.usinas[0]?.cliente || '')} · competência ${compBR(r.competencia)} · ${r.usinas.length} usinas · projeção ${r.params.horizonteMeses} meses</span>
+      <span class="sub">${esc(state.fonte === 'base' && state.banco?.empresa === '*' ? 'Todas as empresas' : state.entrada.usinas[0]?.cliente || '')} · competência ${compBR(r.competencia)} · ${r.usinas.length} usinas · projeção ${r.params.horizonteMeses} meses</span>
       <span class="method-tag" title="Método de cálculo do percentual">${r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'}</span>
       <div class="actions">
         <button class="btn" id="btnImportar">⇪ Importar export da base</button>
@@ -830,8 +833,9 @@ function competenciaAnterior() {
 /** Carrega a entrada montada no servidor; false = sem dados guardados (fica no que estava). */
 async function carregarAferi(comp, params, valido = () => true) {
   try {
-    const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}`);
+    const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}&empresa=${encodeURIComponent(state.empresa)}`);
     if (!valido()) return false;
+    pintarEmpresas(j.empresas);
     // sem foto até esta competência: mantém a foto que já estava na tela (só atualiza a lista)
     if (!j.entrada || !j.entrada.ucs.length) { state.banco = state.fonte === 'base' && state.banco ? { ...state.banco, disponiveis: j.disponiveis } : j; return false; }
     state.banco = j;
@@ -845,6 +849,25 @@ async function carregarAferi(comp, params, valido = () => true) {
     return false;
   }
 }
+/** Seletor de empresa: as empresas com UCs guardadas na foto (a escolhida fica mesmo sem dados). */
+function pintarEmpresas(lista) {
+  const sel = $('#empresa');
+  if (!sel || !Array.isArray(lista)) return;
+  const opts = lista.map((e) => [e.nome, `${e.nome} (${nf0.format(e.usinas)})`]);
+  if (!opts.some(([v]) => v === state.empresa) && state.empresa !== '*') opts.unshift([state.empresa, `${state.empresa} (0)`]);
+  if (lista.length > 1) opts.push(['*', `Todas (${nf0.format(lista.reduce((a, e) => a + e.usinas, 0))})`]);
+  sel.innerHTML = opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.empresa ? 'selected' : ''}>${esc(n)}</option>`).join('');
+}
+async function trocarEmpresa(e) {
+  if (coletando) { toast('Aguarde a coleta terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
+  state.empresa = e;
+  try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
+  const ok = await carregarAferi(state.entrada.competencia, state.entrada.params);
+  await carregarRotina();
+  if (ok) return recalcular(`Empresa ${nomeEmpresa(e)} · ${nf0.format(state.entrada.usinas.length)} usinas`);
+  toast(`Sem UCs guardadas de ${nomeEmpresa(e)} nesta competência. Clique em "Coletar agora" para buscar na base.`, 7000);
+  render();
+}
 async function carregarCiclos() {
   try { state.ciclos = (await api('/api/admin/rateio-gd/ciclos')).ciclos; } catch (e) { state.ciclos = { erro: e.message }; }
 }
@@ -856,7 +879,7 @@ function cardAferi() {
   return `<div class="card"><div class="card-h"><h2>Dados da base (banco da Aferi)</h2><span class="hint">o robô lê a base em modo somente leitura e guarda aqui</span></div><div class="card-b stack">
     ${b.erro ? `<p class="note"><b>Não foi possível ler o banco:</b> ${esc(b.erro)}</p>` : ''}
     <p>${state.fonte === 'base'
-      ? `Usando a foto de <b>${compBR(b.competenciaDados)}</b> (${nf0.format(state.entrada.usinas.length)} usinas, ${nf0.format(state.entrada.ucs.length)} UCs)${b.atualizadoEm ? `, lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''}.`
+      ? `Usando a foto de <b>${compBR(b.competenciaDados)}</b> da <b>${esc(nomeEmpresa(b.empresa || state.empresa))}</b> (${nf0.format(state.entrada.usinas.length)} usinas, ${nf0.format(state.entrada.ucs.length)} UCs)${b.atualizadoEm ? `, lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''}.`
       : 'Ainda não há UCs da base guardadas para esta competência: a tela mostra dados <b>fictícios</b>. Clique em <b>Coletar agora</b> ou rode um rateio em "Buscar na base" no Rateio GD da Aferi.'}</p>
     ${(b.disponiveis || []).length ? `<p class="note">Competências guardadas: ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' · ')}</p>` : ''}
     ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s) dos dados</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
@@ -945,7 +968,8 @@ async function coletarAgora() {
   botoes().forEach((b) => (b.disabled = true));
   abrirLog();
   relogio = setInterval(pintarLog, 1000);
-  registrar('info', `Coleta de ${compBR(comp)} iniciada. O robô só lê a base: nada é alterado lá.`);
+  const empresa = state.empresa;
+  registrar('info', `Coleta de ${compBR(comp)} (${nomeEmpresa(empresa)}) iniciada. O robô só lê a base: nada é alterado lá.`);
   let anterior = null, ultimo = null, paradas = 0, falhas = 0;
   try {
     for (let rodada = 1; rodada <= MAX_RODADAS; rodada++) {
@@ -953,7 +977,7 @@ async function coletarAgora() {
       registrar('info', rodada === 1 ? 'Entrando na base e listando as usinas…' : `Rodada ${rodada}: continuando de onde parou…`);
       let j;
       try {
-        j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp, refazerUcs: rodada === 1 }) });
+        j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp, refazerUcs: rodada === 1, empresa }) });
       } catch (e) {
         if (/sessão expirada/.test(e.message)) throw e;
         falhas++;
@@ -980,7 +1004,7 @@ async function coletarAgora() {
     logColeta.fase = 'rateio';
     botoes().forEach((b) => (b.textContent = '⟳ Calculando o rateio…'));
     registrar('info', 'Montando o rateio com os dados guardados (regras ALFA, previsão e projeção de saldo)…');
-    const auto = await api('/api/admin/rateio-gd/automatico', { method: 'POST', body: JSON.stringify({ competencia: comp }) }).catch((e) => ({ erro: e.message }));
+    const auto = await api('/api/admin/rateio-gd/automatico', { method: 'POST', body: JSON.stringify({ competencia: comp, empresa }) }).catch((e) => ({ erro: e.message }));
     if (auto.id) registrar('ok', `Rateio automático nº ${auto.id} salvo: ${auto.usinas} usina(s), ${auto.ucs} UC(s), ${auto.erros} erro(s) de validação.`);
     else registrar('aviso', `Rateio não calculado: ${auto.erro || 'sem UCs guardadas para a competência'}.`);
     const mesmaComp = comp === state.entrada.competencia && !compAlvo;
@@ -1004,7 +1028,7 @@ async function coletarAgora() {
   }
 }
 async function carregarRotina() {
-  try { state.rotina = await api('/api/admin/rateio-gd/automatico'); } catch (e) { state.rotina = { erro: e.message }; }
+  try { state.rotina = await api(`/api/admin/rateio-gd/automatico?empresa=${encodeURIComponent(state.empresa)}`); } catch (e) { state.rotina = { erro: e.message }; }
   pintarRotina();
 }
 function pintarRotina() {
@@ -1028,7 +1052,7 @@ async function salvarRateio() {
   salvando = true;
   $$('#btnSalvar, #btnSalvar2').forEach((b) => (b.disabled = true));
   try {
-    const fonte = state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : state.fonte === 'demo' ? 'Dados fictícios' : `Importado: ${state.fonte}`;
+    const fonte = state.fonte === 'base' ? `base · ${state.banco.empresa === '*' ? 'todas as empresas' : state.banco.empresa || state.empresa} · foto ${compBR(state.banco.competenciaDados)}` : state.fonte === 'demo' ? 'Dados fictícios' : `Importado: ${state.fonte}`;
     const j = await api('/api/admin/rateio-gd/ciclos', { method: 'POST', body: JSON.stringify({ competencia: r.competencia, fonte, resultado: r }) });
     toast(`Rateio ${compBR(r.competencia)} salvo (nº ${j.id}).`);
     await carregarCiclos();
@@ -1045,12 +1069,14 @@ async function salvarRateio() {
 await init({ module_or_path: new URL(`./pkg/rateio_core_bg.wasm${new URL(import.meta.url).search}`, import.meta.url) });
 $('#ver').textContent = versao();
 carregarDemo();
+if (!state.aferi) $('#empresaBox')?.remove();
 if (state.aferi) {
   const ok = await carregarAferi(competenciaAnterior(), state.entrada.params);
   if (!ok) state.entrada.competencia = competenciaAnterior();
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
   carregarRotina();
   $('#btnColetar').onclick = coletarAgora;
+  $('#empresa').onchange = (e) => trocarEmpresa(e.target.value);
   $('#btnSalvar').onclick = salvarRateio;
   $('#btnLog').onclick = abrirLog;
   $('#rotina').onclick = abrirLog;
