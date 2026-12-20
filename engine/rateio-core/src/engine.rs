@@ -395,11 +395,18 @@ pub fn calcular(e: &Entrada) -> Resultado {
     for i in (0..ucs.len()).filter(|&i| candidata[i] && criterio[i].is_none() && !multi.contains(&ucs[i].instalacao)) {
         *carga.get_mut(ucs[i].usina_id.as_ref().unwrap()).unwrap() += ucs[i].compensavel_kwh_mes;
     }
-    let capacidade = |id: &str| -> f64 {
+    // (crédito real, meta da regra): primeiro até a injetada (vira crédito compensado), depois até a carga-alvo
+    let capacidade = |id: &str| -> (f64, f64) {
         match ctx.usina(id) {
-            Some(u) if performance(u) + EPS < p.performance_minima => p.carga_minima * u.contratada_kwh_mes,
-            Some(u) => (p.carga_minima * u.contratada_kwh_mes).max(ctx.injetada(u)),
-            None => 0.0,
+            Some(u) => {
+                let meta = if performance(u) + EPS < p.performance_minima {
+                    p.carga_minima * u.contratada_kwh_mes
+                } else {
+                    (p.carga_minima * u.contratada_kwh_mes).max(ctx.injetada(u))
+                };
+                (ctx.injetada(u).min(meta), meta)
+            }
+            None => (0.0, 0.0),
         }
     };
     let mut grupos: Vec<Vec<usize>> = por_inst
@@ -415,9 +422,12 @@ pub fn calcular(e: &Entrada) -> Resultado {
     for vivas in grupos {
         let max_pct = vivas.iter().map(|&i| ucs[i].pct_atual).fold(f64::MIN, f64::max);
         let empatadas: Vec<usize> = vivas.iter().copied().filter(|&i| ucs[i].pct_atual + 0.005 >= max_pct).collect();
-        let espaco = |i: usize| {
+        // espaço: quem ainda tem crédito sem consumo vem antes; senão, quem está mais longe da carga-alvo
+        let espaco = |i: usize| -> f64 {
             let id = ucs[i].usina_id.as_deref().unwrap();
-            capacidade(id) - carga[id]
+            let (credito, meta) = capacidade(id);
+            let livre = credito - carga[id];
+            if livre > EPS { 1e15 + livre } else { meta - carga[id] }
         };
         let fica = empatadas
             .iter()

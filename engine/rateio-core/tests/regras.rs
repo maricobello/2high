@@ -416,3 +416,26 @@ fn uc_nova_vai_primeiro_para_a_usina_com_credito_sobrando() {
     assert!(linha(&r, "1", "n2").pct_novo > 0.0);
     assert!(!r.linhas.iter().any(|l| l.usina_id == "2" && l.instalacao.starts_with('n') && l.pct_novo > 0.0));
 }
+
+#[test]
+fn carteira_repetida_enche_primeiro_ate_a_injetada_de_cada_usina() {
+    // números da CELPE (11/2026): 390 UCs iguais em 4 usinas, ~946 MWh/mês; injetadas 166, 240, 381 e 170 MWh
+    let usinas = vec![
+        usina("322", "CELPE", 157_000.0, 166_000.0),
+        usina("323", "CELPE", 470_120.0, 239_819.0),
+        usina("324", "CELPE", 356_240.0, 381_370.0),
+        usina("325", "CELPE", 415_400.0, 170_000.0),
+    ];
+    let mut ucs = vec![];
+    for k in 0..390 {
+        for u in ["322", "323", "324", "325"] {
+            ucs.push(uc(&format!("c{k}"), Some(u), 0.25, 0.0, 2_426.0, "CELPE"));
+        }
+    }
+    let r = calcular(&entrada(usinas, ucs));
+    for u in &r.usinas {
+        let alocado = u.carga_nova * u.contratada_kwh_mes;
+        // cada usina fica perto da própria injeção: sem crédito encalhado numa e consumo sem crédito na outra
+        assert!((alocado / u.injetada_media_kwh - 1.0).abs() < 0.06, "usina {} alocado {} injetada {}", u.id, alocado, u.injetada_media_kwh);
+    }
+}
