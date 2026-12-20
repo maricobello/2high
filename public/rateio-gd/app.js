@@ -747,7 +747,7 @@ function pintarRotina() {
   const hoje = new Date(c.em).toDateString() === new Date().toDateString();
   el.textContent = `Rotina diária · base lido ${quando}${c.pendentes ? ` · ${c.pendentes} pendente(s)` : ''}`;
   el.className = `rotina ${hoje && !c.pendentes ? 'ok' : 'atencao'}`;
-  el.title = 'Todo dia às 6h15 o robô lê a base (somente leitura), guarda no banco e recalcula o rateio.' + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
+  el.title = 'Todo dia, perto de 0h e de 6h, o robô lê a base (somente leitura), guarda no banco e recalcula o rateio.' + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
 }
 async function salvarRateio() {
   const r = state.res;
