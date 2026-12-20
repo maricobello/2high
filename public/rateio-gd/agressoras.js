@@ -7,6 +7,11 @@
 // Os dois vêm da projeção mês a mês do motor, nos cenários do rateio atual e do novo.
 // Energia contratada e não entregue (performance) não entra na soma: ela já aparece como consumo
 // descoberto; fica como regra e ação (cobrar a geradora).
+//
+// Tarifa: o R$/kWh da base vem da fatura (valor ÷ consumo) e às vezes sai absurdo (R$ 16/kWh,
+// R$ 0,002/kWh) em fatura parcial, acumulada ou com ajuste. Só no nosso cálculo, a UC com tarifa
+// fora da faixa plausível usa a mediana da distribuidora; nada muda na base e a usina recebe
+// um aviso para conferir o cadastro.
 
 const LIMITE_A = 0.8;
 const LIMITE_B = 0.95;
@@ -20,12 +25,54 @@ function mediana(v) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-/** Tarifa média (R$/kWh) das UCs da usina, ponderada pelo consumo compensável. */
-function tarifaDaUsina(linhas, fallback) {
+/** Faixa plausível de tarifa (R$/kWh) e quanto a UC pode se afastar da mediana da distribuidora. */
+export const TARIFA_MIN = 0.1;
+export const TARIFA_MAX = 2.5;
+export const TARIFA_FATOR = 3;
+const AMOSTRA_MIN = 5;
+
+const dentroDaFaixa = (t) => t >= TARIFA_MIN && t <= TARIFA_MAX;
+const chaveDist = (d) => String(d || '').trim().toUpperCase();
+
+/** Mediana das tarifas plausíveis por distribuidora (e a geral, para quem tem poucas UCs). */
+export function referenciasDeTarifa(linhas, distribuidoraDaUsina = new Map()) {
+  const porDist = new Map();
+  const todas = [];
+  for (const l of linhas) {
+    const t = l.tarifaRsKwh;
+    if (!(t > 0) || !dentroDaFaixa(t)) continue;
+    todas.push(t);
+    const d = chaveDist(l.distribuidora || distribuidoraDaUsina.get(l.usinaId));
+    if (!d) continue;
+    if (!porDist.has(d)) porDist.set(d, []);
+    porDist.get(d).push(t);
+  }
+  const geral = mediana(todas);
+  const dist = new Map();
+  for (const [d, v] of porDist) if (v.length >= AMOSTRA_MIN) dist.set(d, mediana(v));
+  return { geral, dist, de: (d) => dist.get(chaveDist(d)) || geral };
+}
+
+/** Tarifa que o nosso cálculo usa para a UC: a da base, ou a referência se ela for implausível. */
+export function tarifaDaUc(t, referencia) {
+  if (!(t > 0)) return { valor: 0, corrigida: false };
+  const ok = dentroDaFaixa(t) && (!(referencia > 0) || (t <= referencia * TARIFA_FATOR && t >= referencia / TARIFA_FATOR));
+  return ok || !(referencia > 0) ? { valor: t, corrigida: false } : { valor: referencia, corrigida: true };
+}
+
+/** Tarifa média (R$/kWh) das UCs da usina, ponderada pelo consumo compensável, já sem as tarifas implausíveis. */
+function tarifaDaUsina(linhas, referencia) {
   const com = linhas.filter((l) => l.tarifaRsKwh > 0 && l.compensavelKwhMes > 0);
-  const peso = soma(com, (l) => l.compensavelKwhMes);
-  if (peso > 0) return { valor: soma(com, (l) => l.tarifaRsKwh * l.compensavelKwhMes) / peso, estimada: false };
-  return { valor: fallback, estimada: true };
+  const usadas = com.map((l) => ({ l, t: tarifaDaUc(l.tarifaRsKwh, referencia) }));
+  const corrigidas = usadas.filter((x) => x.t.corrigida);
+  const peso = soma(usadas, (x) => x.l.compensavelKwhMes);
+  const base = {
+    ucsCorrigidas: corrigidas.length,
+    kwhCorrigido: soma(corrigidas, (x) => x.l.compensavelKwhMes),
+    tarifabase: peso > 0 ? soma(usadas, (x) => x.l.tarifaRsKwh * x.l.compensavelKwhMes) / peso : 0,
+  };
+  if (peso > 0) return { valor: soma(usadas, (x) => x.t.valor * x.l.compensavelKwhMes) / peso, estimada: false, ...base };
+  return { valor: referencia, estimada: true, ...base };
 }
 
 /** Média mensal de sobra e descoberto (kWh) da projeção da usina, nos dois cenários. */
@@ -58,14 +105,15 @@ export function curvaAgressoras(r, alt = null) {
     if (!porUsina.has(l.usinaId)) porUsina.set(l.usinaId, []);
     porUsina.get(l.usinaId).push(l);
   }
-  const tarifaReferencia = mediana(linhas.map((l) => l.tarifaRsKwh));
+  const refs = referenciasDeTarifa(linhas, new Map((r?.usinas || []).map((u) => [u.id, u.distribuidora])));
+  const tarifaReferencia = refs.geral;
   const proj = new Map((r?.projecoes || []).map((x) => [x.escopo, x]));
   const projAlt = new Map((alt?.projecoes || []).map((x) => [x.escopo, x]));
 
   const itens = (r?.usinas || []).map((u) => {
     const ls = porUsina.get(u.id) || [];
     const atuais = ls.filter((l) => l.pctAtual > 0);
-    const tarifa = tarifaDaUsina(atuais.length ? atuais : ls, tarifaReferencia);
+    const tarifa = tarifaDaUsina(atuais.length ? atuais : ls, refs.de(u.distribuidora));
     const m = mediasDaProjecao(proj.get(u.id));
     const perdaKwhAtual = m.sobraAtual + m.descobertoAtual;
     const perdaKwhNovo = m.sobraNovo + m.descobertoNovo;
@@ -89,6 +137,9 @@ export function curvaAgressoras(r, alt = null) {
       naoEntregueKwh,
       tarifa: tarifa.valor,
       tarifaEstimada: tarifa.estimada,
+      tarifabase: tarifa.tarifabase,
+      ucsTarifaCorrigida: tarifa.ucsCorrigidas,
+      kwhTarifaCorrigida: tarifa.kwhCorrigido,
       perdaAtualRs: perdaKwhAtual * tarifa.valor,
       perdaNovoRs: perdaKwhNovo * tarifa.valor,
       perdaAltRs: ma ? (ma.sobraNovo + ma.descobertoNovo) * tarifa.valor : null,
@@ -112,6 +163,7 @@ export function curvaAgressoras(r, alt = null) {
     saldoOciosoRs: soma(itens, (x) => x.saldoOciosoRs),
     saldoOciosoKwh: soma(itens, (x) => x.saldoOciosoKwh),
     naoEntregueKwh: soma(itens, (x) => x.naoEntregueKwh),
+    ucsTarifaCorrigida: soma(itens, (x) => x.ucsTarifaCorrigida),
   };
   total.recuperavelRs = total.perdaAtualRs - total.perdaNovoRs;
   let acc = 0;
@@ -135,6 +187,7 @@ export function curvaAgressoras(r, alt = null) {
 }
 
 const fmtPct = (x) => `${Math.round(x * 100)}%`;
+const fmtTarifa = (t) => `R$ ${(t || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtMwh = (k) => `${(k / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MWh`;
 
 /** Ações da usina pelas regras ALFA (lista fechada), da mais importante para a menos. */
@@ -152,6 +205,8 @@ export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo 
     out.push({ regra: 'descoberto', texto: `${fmtMwh(it.descobertoNovoKwh)}/mês de consumo sem crédito: aumentar o rateio das UCs descobertas (método otimizado).` });
   if (!it.distribuidora)
     out.push({ regra: 'cadastro', texto: 'Sem distribuidora na base: a usina fica fora de transferências; corrigir o cadastro.' });
+  if (it.ucsTarifaCorrigida > 0)
+    out.push({ regra: 'dados', texto: `${it.ucsTarifaCorrigida} UC${it.ucsTarifaCorrigida > 1 ? 's' : ''} com tarifa implausível na base (média da base ${fmtTarifa(it.tarifabase)}/kWh): no cálculo usamos a mediana da distribuidora; conferir as faturas.` });
   if (u.injetadaProxy)
     out.push({ regra: 'dados', texto: 'Injetada estimada pela gerada (sem fatura da usina): conferir na base.' });
   return out;

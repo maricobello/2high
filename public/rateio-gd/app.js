@@ -3,7 +3,7 @@
 // Na Aferi (body[data-aferi]) os dados vêm do Supabase (o robô lê a base, só leitura) e o rateio é salvo por competência.
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
 import { deveParar, linhasDaRodada, progressoColeta } from './progresso.js';
-import { curvaAgressoras } from './agressoras.js';
+import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -416,10 +416,10 @@ function telaAgressoras(el) {
       <td class="num ${it.performance < r.params.performanceMinima ? 'down' : ''}">${pct(it.performance)}</td>
       <td>${cargaBar(it.cargaAtual, it.cargaNova, r.params.cargaMinima)}<span class="note">${pct(it.cargaAtual)} → <b>${pct(it.cargaNova)}</b></span></td>
       <td class="num">${mwhm(it.sobraAtualKwh)} → ${mwhm(it.sobraNovoKwh)}</td><td class="num">${mwhm(it.descobertoAtualKwh)} → ${mwhm(it.descobertoNovoKwh)}</td>
-      <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: mediana das demais">*</span>' : ''}</td>
+      <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: mediana das demais">*</span>' : it.ucsTarifaCorrigida ? ` <span title="${it.ucsTarifaCorrigida} UC(s) com tarifa implausível na base (média da base ${nf2.format(it.tarifabase)}): usamos a mediana da distribuidora">†</span>` : ''}</td>
       <td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${brl.format(it.perdaNovoRs)}</td><td class="num ${it.recuperavelRs > 0 ? 'up' : it.recuperavelRs < 0 ? 'down' : ''}">${brl.format(it.recuperavelRs)}</td><td class="num">${pct(it.acumulado)}</td></tr>
       <tr class="agr-sub"><td></td><td colspan="11">${it.acoes.length ? `<ul class="agr-acoes">${it.acoes.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul>` : '<span class="pill ok">✓ dentro das regras</span>'}</td></tr>`).join('')}</tbody></table></div></div>
-    <p class="note">Perda = (crédito que sobra e vira saldo parado + consumo compensável pago à distribuidora por falta de crédito) × tarifa média das UCs da usina, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor. Energia contratada e não entregue aparece como consumo sem crédito e como ação de cobrança, sem somar duas vezes. É estimativa, não garantia. * tarifa estimada.</p>`;
+    <p class="note">Perda = (crédito que sobra e vira saldo parado + consumo compensável pago à distribuidora por falta de crédito) × tarifa média das UCs da usina, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor. Energia contratada e não entregue aparece como consumo sem crédito e como ação de cobrança, sem somar duas vezes. É estimativa, não garantia. * tarifa estimada. † UC com tarifa fora da faixa plausível na base (R$ ${nf2.format(TARIFA_MIN)}–${nf2.format(TARIFA_MAX)}/kWh ou mais de ${TARIFA_FATOR}× a mediana da distribuidora): no cálculo vale a mediana da distribuidora${total.ucsTarifaCorrigida ? ` (${nf0.format(total.ucsTarifaCorrigida)} UCs nesta competência)` : ''}; nada muda na base.</p>`;
   const tip = $('#tooltip');
   $$('#chAbc .hit', el).forEach((h) => {
     h.onmousemove = (e) => {

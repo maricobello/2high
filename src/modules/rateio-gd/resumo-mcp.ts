@@ -79,6 +79,7 @@ export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
       saldo_ocioso_kwh: r0(c.total.saldoOciosoKwh),
       saldo_ocioso_rs: r0(c.total.saldoOciosoRs),
       nao_entregue_pela_geradora_kwh_mes: r0(c.total.naoEntregueKwh),
+      ucs_com_tarifa_corrigida: c.total.ucsTarifaCorrigida,
     },
     concentracao: { usinas_classe_a: c.concentracao.usinasA, fracao_usinas_pct: pct(c.concentracao.fracaoUsinas), fracao_perda_pct: pct(c.concentracao.fracaoPerda) },
     metodo_que_perde_menos: c.metodoMelhor,
@@ -101,11 +102,12 @@ export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
       saldo_ocioso_kwh: r0(it.saldoOciosoKwh),
       tarifa_rs_kwh: Math.round(it.tarifa * 1000) / 1000,
       tarifa_estimada: it.tarifaEstimada,
+      ...(it.ucsTarifaCorrigida ? { ucs_tarifa_corrigida: it.ucsTarifaCorrigida, tarifa_media_base_rs_kwh: Math.round(it.tarifabase * 1000) / 1000 } : {}),
       acoes: it.acoes.map((a: Res) => a.texto),
     })),
     total_usinas: c.itens.length,
     metodologia:
-      "Perda = (crédito que sobra na usina + consumo das UCs sem crédito) × tarifa média das UCs, média mensal da projeção de 6 meses. Classe A = usinas que somam até 80% da perda; B até 95%; C o resto. Ações pelas regras ALFA: performance < 80% limita a carga a 90%; carga < 90% recebe UCs sem saldo da mesma concessão; saldo > 12 meses zera a UC; UC em 2 usinas fica em uma só.",
+      "Perda = (crédito que sobra na usina + consumo das UCs sem crédito) × tarifa média das UCs, média mensal da projeção de 6 meses. Classe A = usinas que somam até 80% da perda; B até 95%; C o resto. Ações pelas regras ALFA: performance < 80% limita a carga a 90%; carga < 90% recebe UCs sem saldo da mesma concessão; saldo > 12 meses zera a UC; UC em 2 usinas fica em uma só. Tarifa: UC com R$/kWh fora de R$ 0,10–2,50 ou a mais de 3× da mediana da distribuidora usa a mediana da distribuidora (só no cálculo; a base não é alterado).",
   };
 }
 
