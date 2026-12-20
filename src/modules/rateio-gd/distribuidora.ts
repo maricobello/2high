@@ -16,6 +16,23 @@ const DISTRIBUIDORAS: [string, string][] = [
 
 const limpo = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 
+/** Grafias de outras bases (ex.: base de faturas) para o nome canônico usado nas usinas. */
+const APELIDOS: Record<string, string> = {
+  "ENEL RIO": "ENEL RJ", "RGE SUL": "RGE", CEB: "NEOENERGIA BRASILIA", "EQUATORIAL MAR": "EQUATORIAL MA",
+  "ENERGISA PB": "EPB", "ENERGISA MT": "EMT", "ENERGISA MS": "EMS", "ENERGISA TO": "ETO", "ENERGISA SE": "ESE",
+  "ENERGISA RO": "ERO", "ENERGISA ACRE": "EAC", "ENERGISA AC": "EAC", "ELEKTRO SP": "ELEKTRO", AMBAR: "AME",
+  "AMAZONAS ENERGIA": "AME", CEA: "EQUATORIAL AP",
+};
+
+/** Nome canônico da distribuidora (o mesmo das usinas); grafia desconhecida volta limpa (sem acento/hífen). */
+export function distribuidoraCanonica(nome: string): string {
+  const s = limpo(nome || "");
+  if (!s) return "";
+  if (APELIDOS[s]) return APELIDOS[s];
+  const canon = DISTRIBUIDORAS.find(([chave]) => chave === s);
+  return canon ? canon[1] : s;
+}
+
 export function distribuidoraDoNome(nome: string): string {
   const t = limpo(nome).split(" ");
   if (t[0] !== "ALFA") return "";

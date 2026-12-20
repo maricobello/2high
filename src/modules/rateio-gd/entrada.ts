@@ -10,12 +10,14 @@
  *    contrato na tabela, a média da energia estimada da base no mesmo período. Divergência
  *    > 5% entre a tabela e a base vira aviso para conferir o cadastro na base.
  *  - saldo = foto da tela Unidade Rateio GD na competência; negativo conta como 0 (no motor).
- *  - UCs novas só da base de faturas: o robô não traz essa base, então aqui não há UC nova.
+ *  - UCs novas só da base de faturas do mês (rateio_ucs_candidatas, importada na Aferi): entram
+ *    sem usina; o motor só aloca as sem saldo, na usina da mesma concessão que precisa de carga.
+ *    Candidata que já está no rateio da base (qualquer usina) fica de fora: nenhuma UC em 2 usinas.
  *  - Usina sem o bloco Energia na Gestão de Usinas (ex.: locação): a contratada vem da energia
  *    estimada do Relatório Gerencial do mesmo base (MWh → kWh) e a gerada da energia compensada
  *    nele; a injetada fica 0 para o motor usar o proxy 100% da gerada e sinalizar (V12).
  */
-import { distribuidoraDoNome } from "./distribuidora";
+import { distribuidoraCanonica, distribuidoraDoNome } from "./distribuidora";
 import { empresaDoNome } from "./empresa";
 
 export interface LinhaUsina {
@@ -41,6 +43,16 @@ export interface LinhaGerencial {
   /** NrGeracaoEstimada do relatório, em kWh (o base dá em MWh). */
   estimada_kwh: number | null;
   compensado_kwh: number | null;
+}
+
+/** UC candidata da base de faturas (rateio_ucs_candidatas). */
+export interface LinhaCandidata {
+  instalacao: string;
+  apelido: string | null;
+  distribuidora: string;
+  classe: string | null;
+  compensavel_kwh_mes: number | null;
+  saldo_kwh: number | null;
 }
 
 export interface LinhaUc {
@@ -75,7 +87,8 @@ export interface EntradaMotor {
   ucs: {
     instalacao: string;
     apelido: string;
-    usinaId: string;
+    /** null = UC nova da base de faturas. */
+    usinaId: string | null;
     pctAtual: number;
     saldoKwh: number;
     compensavelKwhMes: number;
@@ -101,6 +114,8 @@ const n = (v: unknown) => {
   return typeof x === "number" && Number.isFinite(x) ? x : 0;
 };
 const r2 = (v: number) => Math.round(v * 100) / 100;
+/** Instalação só com dígitos e sem zeros à esquerda (mesma UC em grafias diferentes). */
+export const chaveUc = (s: string) => String(s || "").replace(/\D/g, "").replace(/^0+/, "");
 const mwhTxt = (kwh: number) => (kwh / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 /** "jan–nov/26" (ou "nov/26" com um mês só). */
@@ -163,6 +178,8 @@ export function montarEntrada(
   gerencial: LinhaGerencial[] = [],
   /** Energia contratada (kWh/mês) pela tabela de contratos, por id da usina. */
   contratos: Map<number, number> = new Map(),
+  /** Base de UCs candidatas (faturas do mês) e o rótulo dela, para as UCs novas. */
+  candidatas: { linhas: LinhaCandidata[]; rotulo: string } = { linhas: [], rotulo: "" },
 ): { entrada: EntradaMotor; avisos: AvisoEntrada[] } {
   const avisos: AvisoEntrada[] = [];
   const comUcs = new Set(ucs.map((u) => u.id_usina));
@@ -248,6 +265,49 @@ export function montarEntrada(
     fixaZero: false,
     titularCnpjRaiz: "",
   }));
+
+  // UCs novas: candidatas da base de faturas nas concessões que têm usina; fora as que já estão no rateio
+  if (candidatas.linhas.length) {
+    const noRateio = new Set(ucs.map((u) => chaveUc(u.instalacao)));
+    // canônica → grafia usada nas usinas (o motor casa a UC nova com a usina pela distribuidora)
+    const concessoes = new Map(saida.filter((u) => u.distribuidora).map((u) => [distribuidoraCanonica(u.distribuidora), u.distribuidora]));
+    let foraConcessao = 0;
+    let jaNoRateio = 0;
+    const vistas = new Set<string>();
+    for (const c of candidatas.linhas) {
+      const chave = chaveUc(c.instalacao);
+      const d = distribuidoraCanonica(c.distribuidora);
+      if (!chave || vistas.has(chave)) continue;
+      vistas.add(chave);
+      if (noRateio.has(chave)) {
+        jaNoRateio++;
+        continue;
+      }
+      if (!concessoes.has(d)) {
+        foraConcessao++;
+        continue;
+      }
+      saidaUcs.push({
+        instalacao: c.instalacao.trim(),
+        apelido: (c.apelido || "").trim(),
+        usinaId: null,
+        pctAtual: 0,
+        saldoKwh: n(c.saldo_kwh),
+        compensavelKwhMes: n(c.compensavel_kwh_mes),
+        distribuidora: concessoes.get(d)!,
+        ativa: true,
+        temFatura: true,
+        subgrupo: (c.classe || "").trim(),
+        tarifaRsKwh: 0,
+        fixaZero: false,
+        titularCnpjRaiz: "",
+      });
+    }
+    const entram = saidaUcs.filter((u) => u.usinaId === null).length;
+    avisos.push({
+      texto: `UCs novas: ${entram.toLocaleString("pt-BR")} candidatas da base de faturas (${candidatas.rotulo}) nas concessões das usinas; ${jaNoRateio.toLocaleString("pt-BR")} já estão no rateio da base e ${foraConcessao.toLocaleString("pt-BR")} são de concessões sem usina desta empresa. O motor só inclui as sem saldo, na usina da concessão que precisa de carga.`,
+    });
+  }
 
   return { entrada: { competencia: competencia.slice(0, 7), usinas: saida, ucs: saidaUcs }, avisos };
 }

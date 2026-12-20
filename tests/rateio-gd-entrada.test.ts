@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { emPontosPercentuais, mediaDoPeriodo, montarEntrada, rotuloPeriodo, type LinhaUc } from "@/modules/rateio-gd/entrada";
+import { chaveUc, emPontosPercentuais, mediaDoPeriodo, montarEntrada, rotuloPeriodo, type LinhaUc } from "@/modules/rateio-gd/entrada";
+import { distribuidoraCanonica } from "@/modules/rateio-gd/distribuidora";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { calcularRateio, initSync } from "../public/rateio-gd/pkg/rateio_core.js";
 
 const uc = (id_usina: number, instalacao: string, percentual: number, saldo = 0, comp = 100): LinhaUc => ({
   id_usina,
@@ -138,5 +142,63 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(por("8").contratadaKwhMes).toBe(900); // fora da tabela: segue a base
     const txt = avisos.map((a) => `${a.usina}: ${a.texto}`);
     expect(txt.filter((t) => /tabela de contratos/.test(t))).toEqual([expect.stringMatching(/^PG1: .*223,9 MWh.*670,4 MWh.*conferir o cadastro na base/)]);
+  });
+
+  it("grafias da base de faturas viram o nome das usinas", () => {
+    expect(distribuidoraCanonica("ENEL-RIO")).toBe("ENEL RJ");
+    expect(distribuidoraCanonica("EQUATORIAL-MAR")).toBe("EQUATORIAL MA");
+    expect(distribuidoraCanonica("ENERGISA-PB")).toBe("EPB");
+    expect(distribuidoraCanonica("CPFL-PAULISTA")).toBe("CPFL PAULISTA");
+    expect(distribuidoraCanonica("CEB")).toBe("NEOENERGIA BRASILIA");
+    expect(distribuidoraCanonica("COOPERZEM")).toBe("COOPERZEM");
+    expect(chaveUc("0001506491002-22")).toBe("150649100222");
+  });
+
+  it("UCs novas: candidatas da concessão entram sem usina; já no rateio ou fora da concessão ficam de fora", () => {
+    const { entrada, avisos } = montarEntrada(
+      "2026-11",
+      [{ id_usina: 1, nome: "ALFA X ENEL RJ UFV A", apelido: "A", distribuidora: null }],
+      [{ id_usina: 1, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }],
+      [{ ...uc(1, "0001506491002-22", 100), instalacao_formatada: "0001506491002-22" }],
+      [],
+      new Map(),
+      {
+        rotulo: "faturas 10/2026",
+        linhas: [
+          { instalacao: "150649100222", apelido: null, distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 50, saldo_kwh: 0 }, // já no rateio
+          { instalacao: "777", apelido: "RJBBB_0001", distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 300, saldo_kwh: 0 },
+          { instalacao: "0777", apelido: null, distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 300, saldo_kwh: 0 }, // repetida
+          { instalacao: "888", apelido: null, distribuidora: "COOPERZEM", classe: "B3", compensavel_kwh_mes: 10, saldo_kwh: 0 }, // sem usina
+        ],
+      },
+    );
+    const novas = entrada.ucs.filter((u) => u.usinaId === null);
+    expect(novas).toEqual([expect.objectContaining({ instalacao: "777", apelido: "RJBBB_0001", distribuidora: "ENEL RJ", compensavelKwhMes: 300, saldoKwh: 0 })]);
+    expect(avisos.at(-1)!.texto).toMatch(/UCs novas: 1 candidatas da base de faturas \(faturas 10\/2026\).*1 já estão no rateio.*1 são de concessões sem usina/);
+  });
+
+  it("no motor, a UC nova sem saldo completa a carga da usina abaixo do mínimo; com saldo não entra", () => {
+    initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
+    const { entrada } = montarEntrada(
+      "2026-11",
+      [{ id_usina: 1, nome: "ALFA X CEMIG UFV A", apelido: "A", distribuidora: "CEMIG" }],
+      [{ id_usina: 1, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }],
+      [uc(1, "1", 100, 0, 500)],
+      [],
+      new Map(),
+      {
+        rotulo: "faturas 10/2026",
+        linhas: [
+          { instalacao: "2", apelido: null, distribuidora: "CEMIG", classe: "B3", compensavel_kwh_mes: 400, saldo_kwh: 0 },
+          { instalacao: "3", apelido: null, distribuidora: "CEMIG", classe: "B3", compensavel_kwh_mes: 300, saldo_kwh: 50 },
+        ],
+      },
+    );
+    const r = JSON.parse(calcularRateio(JSON.stringify(entrada)));
+    const nova = r.linhas.find((l: { instalacao: string }) => l.instalacao === "2");
+    expect(nova).toMatchObject({ usinaId: "1", acao: "Incluir" });
+    expect(nova.pctNovo).toBeGreaterThan(0);
+    expect(r.linhas.some((l: { instalacao: string; pctNovo: number }) => l.instalacao === "3" && l.pctNovo > 0)).toBe(false);
+    expect(r.novasNaoAlocadas.some((l: { instalacao: string; observacao?: string }) => l.instalacao === "3")).toBe(true);
   });
 });

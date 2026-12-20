@@ -6,8 +6,8 @@ import "server-only";
 import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
-import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
-import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
+import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
+import { montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
 
@@ -106,7 +106,25 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
       /* sem a tabela: contratada da base */
     }
   }
-  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos);
+  // UCs novas: base de faturas da empresa, a mais recente até a competência (rateio_ucs_candidatas, migration 0010).
+  // A base é de uma empresa (as UCs são dela): com "todas as empresas" não entra.
+  const candidatas: { linhas: LinhaCandidata[]; rotulo: string } = { linhas: [], rotulo: "" };
+  if (ids.length && empresa !== TODAS_EMPRESAS) {
+    try {
+      const [b] = await sql<{ competencia: Date | null; fonte: string | null }[]>`
+        select max(competencia) as competencia, max(fonte) as fonte from rateio_ucs_candidatas where empresa = ${empresa} and competencia <= ${dia}`;
+      if (b?.competencia) {
+        const c = mes(b.competencia);
+        candidatas.linhas = await sql<LinhaCandidata[]>`
+          select instalacao, apelido, distribuidora, classe, compensavel_kwh_mes::float8 as compensavel_kwh_mes, saldo_kwh::float8 as saldo_kwh
+            from rateio_ucs_candidatas where empresa = ${empresa} and competencia = ${`${c}-01`}`;
+        candidatas.rotulo = `faturas ${c.slice(5)}/${c.slice(0, 4)}`;
+      }
+    } catch {
+      /* sem a tabela: sem UCs novas */
+    }
+  }
+  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];
   for (const u of entrada?.usinas ?? []) {
@@ -177,4 +195,67 @@ export async function lerCiclo(id: number): Promise<{ resultado: unknown; params
   if (!sql) throw new SemBanco();
   const [r] = await sql<{ resultado: unknown; params: unknown }[]>`select resultado, params from rateio_gd_ciclos where id = ${id}`;
   return r ?? null;
+}
+
+export interface CandidataImportada {
+  instalacao: string;
+  apelido?: string | null;
+  distribuidora: string;
+  uf?: string | null;
+  classe?: string | null;
+  compensavel_kwh_mes: number;
+  consumo_kwh_mes?: number | null;
+  saldo_kwh: number;
+}
+
+/**
+ * Troca a base de UCs candidatas da competência (base de faturas do mês) pela enviada.
+ * Só grava no banco da Aferi (rateio_ucs_candidatas); a base não é tocado.
+ */
+export async function importarCandidatas(
+  competencia: string,
+  fonte: string,
+  ucs: CandidataImportada[],
+  empresaDaBase: string = EMPRESA_PADRAO,
+): Promise<{ gravadas: number; empresa: string }> {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const empresa = empresaPedida(empresaDaBase);
+  if (empresa === TODAS_EMPRESAS) throw new Error("a base de UCs candidatas é de uma empresa");
+  const dia = `${competencia}-01`;
+  const porInst = new Map<string, Record<string, string | number | null>>();
+  for (const u of ucs) {
+    const inst = u.instalacao.trim();
+    if (!inst) continue;
+    porInst.set(inst, {
+      empresa,
+      competencia: dia,
+      instalacao: inst,
+      apelido: u.apelido?.trim() || null,
+      distribuidora: u.distribuidora.trim(),
+      uf: u.uf?.trim() || null,
+      classe: u.classe?.trim() || null,
+      compensavel_kwh_mes: Math.max(0, u.compensavel_kwh_mes || 0),
+      consumo_kwh_mes: u.consumo_kwh_mes ?? null,
+      saldo_kwh: u.saldo_kwh || 0,
+      fonte,
+    });
+  }
+  const linhas = [...porInst.values()];
+  await sql.begin(async (tx) => {
+    await tx`delete from rateio_ucs_candidatas where empresa = ${empresa} and competencia = ${dia}`;
+    for (let i = 0; i < linhas.length; i += 500) await tx`insert into rateio_ucs_candidatas ${tx(linhas.slice(i, i + 500))}`;
+  });
+  return { gravadas: linhas.length, empresa };
+}
+
+/** Bases de UCs candidatas guardadas: competência, fonte e quantas UCs por distribuidora. */
+export async function resumoCandidatas() {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const rows = await sql<{ empresa: string; competencia: Date; fonte: string; distribuidora: string; ucs: number; sem_saldo: number; compensavel_kwh_mes: number }[]>`
+    select empresa, competencia, max(fonte) as fonte, distribuidora, count(*)::int as ucs, count(*) filter (where saldo_kwh <= 0)::int as sem_saldo,
+           sum(compensavel_kwh_mes)::float8 as compensavel_kwh_mes
+      from rateio_ucs_candidatas group by empresa, competencia, distribuidora order by empresa, competencia desc, ucs desc`;
+  return rows.map((r) => ({ ...r, competencia: mes(r.competencia) }));
 }
