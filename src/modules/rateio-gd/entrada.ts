@@ -43,7 +43,12 @@ export interface LinhaGerencial {
   /** NrGeracaoEstimada do relatório, em kWh (o base dá em MWh). */
   estimada_kwh: number | null;
   compensado_kwh: number | null;
+  /** consumo das faturas das UCs da usina no mês (kWh): referência para conferir o compensável */
+  consumo_kwh?: number | null;
 }
+
+/** Σ compensável das UCs da usina mais de 3× acima (ou abaixo) do consumo das faturas do mês: conferir na base. */
+export const FATOR_DIVERGENCIA_FATURAS = 3;
 
 /** UC candidata da base de faturas (rateio_ucs_candidatas). */
 export interface LinhaCandidata {
@@ -65,6 +70,29 @@ export interface LinhaUc {
   saldo_kwh: number | null;
   consumo_compensavel_medio_kwh: number | null;
   rs_kwh: number | null;
+  /** referências para conferir a média (opcionais): compensável do mês, energia consumida, compensado médio */
+  consumo_compensavel_mes_kwh?: number | null;
+  energia_total_consumida_kwh?: number | null;
+  consumo_compensado_medio_kwh?: number | null;
+}
+
+/** Média acima de 20× o maior consumo de referência da UC (e de 10 MWh/mês) é implausível: dado corrompido na base. */
+export const FATOR_COMPENSAVEL_IMPLAUSIVEL = 20;
+const COMPENSAVEL_MIN_CONFERIDO = 10_000;
+
+/**
+ * Consumo compensável médio da UC para o cálculo. A base às vezes traz a média corrompida (ex.: UC B3 de
+ * 8,9 MWh/mês com média de 1.774 MWh/mês); aí vale o maior entre o compensável do mês e o compensado médio.
+ * Só no nosso cálculo: nada muda na base.
+ */
+export function compensavelDaUc(u: LinhaUc): { kwh: number; corrigido: boolean } {
+  const media = Math.max(0, Number(u.consumo_compensavel_medio_kwh) || 0);
+  const mes = Math.max(0, Number(u.consumo_compensavel_mes_kwh) || 0);
+  const total = Math.max(0, Number(u.energia_total_consumida_kwh) || 0);
+  const compensado = Math.max(0, Number(u.consumo_compensado_medio_kwh) || 0);
+  const ref = Math.max(mes, total, compensado);
+  if (media > COMPENSAVEL_MIN_CONFERIDO && ref > 0 && media > FATOR_COMPENSAVEL_IMPLAUSIVEL * ref) return { kwh: Math.max(mes, compensado), corrigido: true };
+  return { kwh: media, corrigido: false };
 }
 
 export interface EntradaMotor {
@@ -250,13 +278,42 @@ export function montarEntrada(
     });
 
   const fator = emPontosPercentuais(ucs);
-  const saidaUcs: EntradaMotor["ucs"] = ucs.map((u) => ({
+  const corrigidas = new Map<number, { n: number; base: number; usado: number }>();
+  const compensavel = ucs.map((u) => {
+    const c = compensavelDaUc(u);
+    if (c.corrigido) {
+      const k = corrigidas.get(u.id_usina) ?? { n: 0, base: 0, usado: 0 };
+      corrigidas.set(u.id_usina, { n: k.n + 1, base: k.base + n(u.consumo_compensavel_medio_kwh), usado: k.usado + c.kwh });
+    }
+    return c.kwh;
+  });
+  const nomeUsina = new Map(saida.map((x) => [Number(x.id), x.nome]));
+  for (const [id, k] of corrigidas)
+    avisos.push({
+      usina: nomeUsina.get(id) ?? String(id),
+      texto: `${k.n} UC(s) com consumo compensável médio implausível na base (${mwhTxt(k.base)} MWh/mês, mais de ${FATOR_COMPENSAVEL_IMPLAUSIVEL}× o consumo da própria UC): no cálculo vale o compensável do mês ou o compensado médio (${mwhTxt(k.usado)} MWh/mês); conferir na base.`,
+    });
+  // validação pelas faturas: Σ compensável usado no cálculo (UCs com rateio) × consumo das faturas da competência
+  const consumoFaturas = new Map(gerencial.filter((g) => g.competencia.slice(0, 7) === competencia && n(g.consumo_kwh) > 0).map((g) => [g.id_usina, n(g.consumo_kwh)]));
+  const somaComp = new Map<number, number>();
+  ucs.forEach((u, i) => {
+    if (n(u.percentual) > 0) somaComp.set(u.id_usina, (somaComp.get(u.id_usina) ?? 0) + compensavel[i]);
+  });
+  for (const [id, fat] of consumoFaturas) {
+    const comp = somaComp.get(id) ?? 0;
+    if (comp > 0 && (comp > FATOR_DIVERGENCIA_FATURAS * fat || fat > FATOR_DIVERGENCIA_FATURAS * comp))
+      avisos.push({
+        usina: nomeUsina.get(id) ?? String(id),
+        texto: `consumo compensável das UCs (${mwhTxt(comp)} MWh/mês, média da base) ${comp > fat ? "acima" : "abaixo"} de ${FATOR_DIVERGENCIA_FATURAS}× o consumo das faturas de ${competencia.slice(5)}/${competencia.slice(0, 4)} (${mwhTxt(fat)} MWh): conferir as médias e as faturas na base.`,
+      });
+  }
+  const saidaUcs: EntradaMotor["ucs"] = ucs.map((u, i) => ({
     instalacao: u.instalacao_formatada?.trim() || u.instalacao,
     apelido: (u.apelido || "").trim(),
     usinaId: String(u.id_usina),
     pctAtual: Math.round(n(u.percentual) * (fator.get(u.id_usina) ?? 1) * 10000) / 10000,
     saldoKwh: n(u.saldo_kwh),
-    compensavelKwhMes: n(u.consumo_compensavel_medio_kwh),
+    compensavelKwhMes: compensavel[i],
     distribuidora: distr.get(u.id_usina) ?? "",
     ativa: true,
     temFatura: true,

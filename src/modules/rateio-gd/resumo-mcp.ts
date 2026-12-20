@@ -47,7 +47,8 @@ export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: numb
     outro_metodo: alt ? { metodo: alt.params?.metodo, indicadores: resumoKpis(alt.kpis) } : null,
     validacao: {
       erros: validacoes.filter((v) => v.severidade === "erro").length,
-      alertas: validacoes.filter((v) => v.severidade !== "erro").length,
+      alertas: validacoes.filter((v) => v.severidade === "alerta").length,
+      ok: validacoes.filter((v) => v.severidade === "ok").length,
       itens: validacoes.slice(0, 30),
     },
     total_usinas: usinas.length,

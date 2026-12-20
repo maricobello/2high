@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chaveUc, emPontosPercentuais, mediaDoPeriodo, montarEntrada, rotuloPeriodo, type LinhaUc } from "@/modules/rateio-gd/entrada";
+import { chaveUc, compensavelDaUc, emPontosPercentuais, mediaDoPeriodo, montarEntrada, rotuloPeriodo, type LinhaUc } from "@/modules/rateio-gd/entrada";
 import { distribuidoraCanonica } from "@/modules/rateio-gd/distribuidora";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -117,6 +117,29 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(entrada.usinas[0]).toMatchObject({ contratadaKwhMes: 0, geradaMediaKwh: 0, injetadaMediaKwh: 0 });
     expect(avisos.some((a) => /contrato zerado/.test(a.texto))).toBe(true);
     expect(avisos.some((a) => /rode a coleta/.test(a.texto))).toBe(true);
+  });
+
+  it("consumo compensável médio implausível na base vale o do mês, com aviso; dado plausível fica igual", () => {
+    const ruim = { ...uc(5, "12340042", 50, 0, 1_774_571), consumo_compensavel_mes_kwh: 8847, energia_total_consumida_kwh: 8947, consumo_compensado_medio_kwh: 4076 };
+    expect(compensavelDaUc(ruim)).toEqual({ kwh: 8847, corrigido: true });
+    // sazonal (média 3× o mês) e UC sem referência ficam como a base mandou
+    expect(compensavelDaUc({ ...uc(5, "1", 50, 0, 30_000), consumo_compensavel_mes_kwh: 10_000 })).toEqual({ kwh: 30_000, corrigido: false });
+    expect(compensavelDaUc(uc(5, "2", 50, 0, 500_000))).toEqual({ kwh: 500_000, corrigido: false });
+    const { entrada, avisos } = montarEntrada("2026-11", [{ id_usina: 5, nome: "ALFA Y", apelido: null, distribuidora: "EDP SP" }], [], [ruim, uc(5, "3", 50)]);
+    expect(entrada.ucs.map((u) => u.compensavelKwhMes)).toEqual([8847, 100]);
+    expect(avisos.some((a) => a.usina === "ALFA Y" && /1 UC\(s\) com consumo compensável médio implausível na base \(1\.774,6 MWh\/mês/.test(a.texto))).toBe(true);
+  });
+
+  it("faturas como validação: compensável muito acima do consumo das faturas do mês vira aviso", () => {
+    const usinas = [{ id_usina: 5, nome: "ALFA Y", apelido: null, distribuidora: "CEMIG" }, { id_usina: 6, nome: "ALFA Z", apelido: null, distribuidora: "CEMIG" }];
+    const ger = [
+      { id_usina: 5, competencia: "2026-11-01", estimada_kwh: null, compensado_kwh: 900, consumo_kwh: 1000 },
+      { id_usina: 6, competencia: "2026-11-01", estimada_kwh: null, compensado_kwh: 900, consumo_kwh: 1000 },
+    ];
+    const { avisos } = montarEntrada("2026-11", usinas, [], [uc(5, "1", 100, 0, 5000), uc(6, "2", 100, 0, 1200)], ger);
+    const fat = avisos.filter((a) => /consumo das faturas de 11\/2026/.test(a.texto));
+    expect(fat.map((a) => a.usina)).toEqual(["ALFA Y"]);
+    expect(fat[0].texto).toMatch(/\(5 MWh\/mês, média da base\) acima de 3× o consumo das faturas de 11\/2026 \(1 MWh\)/);
   });
 
   it("contratada pela tabela de contratos; base divergente vira aviso", () => {

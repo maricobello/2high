@@ -54,7 +54,8 @@ const cabecalho = (d: Awaited<ReturnType<typeof entradaDoBanco>>) => ({
   foto_da_base: d.competenciaDados,
   lida_em: d.atualizadoEm,
   empresas_na_foto: d.empresas,
-  avisos_dos_dados: d.avisos.slice(0, 15).map((a) => (a.usina ? `${a.usina}: ${a.texto}` : a.texto)),
+  // avisos gerais (UCs novas, foto usada) primeiro; depois os de cada usina
+  avisos_dos_dados: [...d.avisos.filter((a) => !a.usina), ...d.avisos.filter((a) => a.usina)].slice(0, 15).map((a) => (a.usina ? `${a.usina}: ${a.texto}` : a.texto)),
   total_avisos: d.avisos.length,
 });
 

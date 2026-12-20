@@ -859,13 +859,13 @@ fn resumir_usinas(ctx: &Ctx, linhas: &[Linha]) -> Vec<UsinaResultado> {
             }
             if r.abaixo_performance {
                 r.alertas.push(format!(
-                    "Performance {:.0}% < {:.0}%: carga limitada a {:.0}% do contrato",
-                    perf * 100.0,
+                    "Performance {}% < {:.0}%: carga limitada a {:.0}% do contrato",
+                    br(perf * 100.0, 1),
                     p.performance_minima * 100.0,
                     p.carga_minima * 100.0
                 ));
             }
-            if r.carga_nova + EPS < p.carga_minima && u.contratada_kwh_mes > EPS {
+            if r.carga_nova + TOL_CARGA < p.carga_minima && u.contratada_kwh_mes > EPS {
                 r.alertas.push(format!(
                     "Carga {}% abaixo do mínimo de {}%: faltam {} kWh/mês de UCs sem saldo na concessão",
                     br(r.carga_nova * 100.0, 1),
@@ -990,7 +990,7 @@ fn kpis(ctx: &Ctx, usinas: &[UsinaResultado], linhas: &[Linha], proj: &[Projecao
         saldo_saida_kwh: total.map(|t| t.abertura_atual_kwh - t.abertura_novo_kwh).unwrap_or(0.0).max(0.0),
         usinas_abaixo_carga: usinas
             .iter()
-            .filter(|u| u.contratada_kwh_mes > EPS && u.carga_nova + EPS < p.carga_minima)
+            .filter(|u| u.contratada_kwh_mes > EPS && u.carga_nova + TOL_CARGA < p.carga_minima)
             .count(),
         usinas_abaixo_performance: usinas.iter().filter(|u| u.abaixo_performance).count(),
     }

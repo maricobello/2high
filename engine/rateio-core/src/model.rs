@@ -359,3 +359,7 @@ pub struct Resultado {
     /// Linhas com rateio > 0 apontando para usina não cadastrada.
     pub orfas: Vec<String>,
 }
+
+/// Tolerância da carga mínima (fração): o rateio tem 2 casas, então uma usina ajustada para 90% pode ficar em
+/// 89,95–89,99%. Abaixo de (mínimo − 0,05 p.p.) conta como abaixo do mínimo, igual na tela, no PDF e na validação.
+pub const TOL_CARGA: f64 = 0.0005;

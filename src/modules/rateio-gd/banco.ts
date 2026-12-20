@@ -45,16 +45,20 @@ const somaMeses = (c: string, k: number) => {
 
 const mes = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 7) : String(d).slice(0, 7));
 
-export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: string = EMPRESA_PADRAO): Promise<EntradaDoBanco> {
+export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaTela: string = EMPRESA_PADRAO): Promise<EntradaDoBanco> {
   const empresa = empresaPedida(empresaPedidaNaTela);
   const sql = banco();
   if (!sql) throw new SemBanco();
-  const dia = `${competencia}-01`;
   const comps = await sql<{ competencia: Date }[]>`
     select distinct competencia from base_rateio_uc order by competencia desc limit 36`;
   const disponiveis = comps.map((c) => mes(c.competencia));
-  const base = disponiveis.find((c) => c <= competencia) ?? null;
-  if (!base) return { entrada: null, competencia, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [], empresa, empresas: [] };
+  const base = disponiveis.find((c) => c <= competenciaPedida) ?? null;
+  if (!base)
+    return { entrada: null, competencia: competenciaPedida, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [], empresa, empresas: [] };
+  // O rateio é sempre o da foto: competência pedida sem foto própria (ex.: mês futuro) usa a foto mais recente,
+  // inclusive para a média de injeção (senão a média de um ano sem dados daria injetada 0).
+  const competencia = base;
+  const dia = `${competencia}-01`;
 
   // usinas com UCs na foto; o rateio é de uma empresa por vez (cadastro da base, padrão ALFA)
   const todas = await sql<LinhaUsina[]>`
@@ -69,6 +73,8 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
         select id_usina, instalacao, instalacao_formatada, apelido, subgrupo,
                percentual::float8 as percentual, saldo_kwh::float8 as saldo_kwh,
                consumo_compensavel_medio_kwh::float8 as consumo_compensavel_medio_kwh, rs_kwh::float8 as rs_kwh,
+               consumo_compensavel_mes_kwh::float8 as consumo_compensavel_mes_kwh, energia_total_consumida_kwh::float8 as energia_total_consumida_kwh,
+               consumo_compensado_medio_kwh::float8 as consumo_compensado_medio_kwh,
                atualizado_em
           from base_rateio_uc where competencia = ${`${base}-01`} and id_usina in ${sql(ids)}`
     : [];
@@ -84,8 +90,9 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
   const doAno = linhas.filter((l) => l.competencia >= `${competencia.slice(0, 4)}-01-01` && l.competencia <= dia);
   // Relatório Gerencial: contratada e compensada das usinas sem o bloco Energia (locação)
   const gerencial = ids.length
-    ? await sql<{ id_usina: number; competencia: Date; estimada_mwh: number | null; compensado_kwh: number | null }[]>`
-        select id_usina, competencia, case when jsonb_typeof(somas->'NrGeracaoEstimada') = 'number' then (somas->>'NrGeracaoEstimada')::float8 end as estimada_mwh, compensado_kwh::float8 as compensado_kwh
+    ? await sql<{ id_usina: number; competencia: Date; estimada_mwh: number | null; compensado_kwh: number | null; consumo_kwh: number | null }[]>`
+        select id_usina, competencia, case when jsonb_typeof(somas->'NrGeracaoEstimada') = 'number' then (somas->>'NrGeracaoEstimada')::float8 end as estimada_mwh, compensado_kwh::float8 as compensado_kwh,
+               consumo_kwh::float8 as consumo_kwh
           from base_relatorio_gerencial
          where id_usina in ${sql(ids)} and competencia between ${`${competencia.slice(0, 4)}-01-01`} and ${dia}`
     : [];
@@ -94,6 +101,7 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
     competencia: `${mes(g.competencia)}-01`,
     estimada_kwh: g.estimada_mwh != null ? g.estimada_mwh * 1000 : null,
     compensado_kwh: g.compensado_kwh,
+    consumo_kwh: g.consumo_kwh,
   }));
   // contratada pela tabela de contratos da ALFA (regra ALFA); sem a tabela (migration 0009 ainda não aplicada), segue a base
   const contratos = new Map<number, number>();
@@ -133,9 +141,10 @@ export async function entradaDoBanco(competencia: string, empresaPedidaNaTela: s
     previsao.push({ ...p, nome: u.nome });
     if (p.meses.length) u.injetadaPrevistaKwh = p.meses.map((m) => Math.round(m.previstaKwh));
   }
-  if (base !== competencia) avisos.unshift({ texto: `Sem UCs guardadas para ${competencia.slice(5)}/${competencia.slice(0, 4)}: usando a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
+  if (base !== competenciaPedida)
+    avisos.unshift({ texto: `Sem UCs guardadas para ${competenciaPedida.slice(5)}/${competenciaPedida.slice(0, 4)}: rateio, média de injeção e previsão calculados com a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
   const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
-  return { entrada, competencia, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas };
+  return { entrada, competencia: competenciaPedida, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas };
 }
 
 export interface CicloSalvo {

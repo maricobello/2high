@@ -155,7 +155,7 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
     let baixas: Vec<String> = r
         .usinas
         .iter()
-        .filter(|u| u.contratada_kwh_mes > EPS && u.carga_nova + EPS < p.carga_minima)
+        .filter(|u| u.contratada_kwh_mes > EPS && u.carga_nova + TOL_CARGA < p.carga_minima)
         .map(|u| format!("{} ({}%)", u.nome, br(u.carga_nova * 100.0, 1)))
         .collect();
     out.push(v(

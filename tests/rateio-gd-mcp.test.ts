@@ -28,7 +28,10 @@ describe("resumos do MCP (motor real, base de demonstração)", () => {
     expect(o.usinas).toHaveLength(3);
     expect(o.usinas_omitidas).toBe(r.usinas.length - 3);
     expect(o.usinas[0].carga_nova_pct).toBeGreaterThan(1); // em %, não fração
-    expect(o.validacao.erros + o.validacao.alertas).toBe(r.validacoes.length);
+    const sev = (s: string) => r.validacoes.filter((v: { severidade: string }) => v.severidade === s).length;
+    expect(o.validacao.erros).toBe(sev("erro"));
+    expect(o.validacao.alertas).toBe(sev("alerta"));
+    expect(o.validacao.ok).toBe(sev("ok"));
     expect(o.concessoes.length).toBeGreaterThan(0);
     expect(JSON.stringify(o).length).toBeLessThan(60_000);
   });

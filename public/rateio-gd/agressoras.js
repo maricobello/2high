@@ -255,7 +255,7 @@ export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo 
   const out = [];
   if (u.contratadaKwhMes > 0 && u.performance < perfMin)
     out.push({ regra: 'performance', texto: `Performance ${fmtPct(u.performance)} < ${fmtPct(perfMin)}: carga limitada a ${fmtPct(cargaMin)} e UCs sem saldo liberadas; cobrar da geradora ${fmtMwh(it.naoEntregueKwh)}/mês não entregues.` });
-  if (u.contratadaKwhMes > 0 && u.cargaNova < cargaMin - 0.005)
+  if (u.contratadaKwhMes > 0 && u.cargaNova < cargaMin - 0.0005) // tolerância do motor (TOL_CARGA)
     out.push({ regra: 'carga', texto: `Carga ${fmtPct(u.cargaNova)} < ${fmtPct(cargaMin)}: receber UCs sem saldo de outras usinas ALFA da mesma concessão ou da base de faturas.` });
   if (it.saldoOciosoKwh > 1)
     out.push({ regra: 'saldo', texto: `${fmtMwh(it.saldoOciosoKwh)} de saldo acima de ${mesesSaldo} meses de consumo: zerar essas UCs para consumirem o próprio saldo.` });

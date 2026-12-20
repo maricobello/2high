@@ -11,6 +11,8 @@ const H = 297;
 const M = 12;
 const CW = W - 2 * M;
 const TOPO = 22; // abaixo do cabeçalho das folhas internas
+// carga mínima: mesma tolerância do motor (TOL_CARGA, 0,05 p.p.; o rateio tem 2 casas)
+const TOL_CARGA = 0.0005;
 const BASE = H - 14; // acima do rodapé
 
 const hex = (h) => [0, 2, 4].map((i) => parseInt(h.replace('#', '').slice(i, i + 2), 16));
@@ -81,7 +83,7 @@ export function cenarios(res, alt) {
 /** Classificação de risco da usina (cores de triagem) a partir da curva de agressoras e das regras ALFA. */
 export function triagemDaUsina(it, p) {
   const perf = it.contratadaKwh > 0 && it.performance < (p.performanceMinima ?? 0.8);
-  const carga = it.contratadaKwh > 0 && it.cargaNova < (p.cargaMinima ?? 0.9) - 0.005;
+  const carga = it.contratadaKwh > 0 && it.cargaNova < (p.cargaMinima ?? 0.9) - TOL_CARGA;
   if (it.classe === 'A' && (perf || carga)) return 'vermelho';
   if (it.classe === 'A' || perf) return 'laranja';
   if (it.classe === 'B' || carga || it.saldoOciosoKwh > 1) return 'amarelo';
@@ -120,7 +122,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', prev
   const usinaOt = new Map((ot?.usinas || []).map((u) => [u.id, u]));
   const itens = curva.itens.map((it) => ({ ...it, triagem: triagemDaUsina(it, p), cargaCl: usinaCl.get(it.id)?.cargaNova, cargaOt: usinaOt.get(it.id)?.cargaNova }));
   const porTriagem = Object.fromEntries(TRIAGEM.map((t) => [t.k, itens.filter((x) => x.triagem === t.k).length]));
-  const abaixo = (r, campo) => (r ? r.usinas.filter((u) => u.contratadaKwhMes > 0 && u[campo] < (p.cargaMinima ?? 0.9) - 0.005).length : null);
+  const abaixo = (r, campo) => (r ? r.usinas.filter((u) => u.contratadaKwhMes > 0 && u[campo] < (p.cargaMinima ?? 0.9) - TOL_CARGA).length : null);
   const perfBaixa = res.usinas.filter((u) => u.contratadaKwhMes > 0 && u.performance < (p.performanceMinima ?? 0.8)).length;
   const performance = ka.contratadaKwhMes > 0 ? ka.injetadaKwhMes / ka.contratadaKwhMes : null;
   const sev = (r, s) => (r ? r.validacoes.filter((v) => v.severidade === s).length : null);
@@ -724,7 +726,7 @@ function folhaConcessoes(doc, autoTable, d, y0) {
       if (h.section !== 'body' || h.column.index < 4 || h.column.index > 6) return;
       const c = base[h.row.index];
       const v = h.column.index === 4 ? c.cargaAtual : h.column.index === 5 ? cl.get(c.distribuidora)?.cargaNova : ot.get(c.distribuidora)?.cargaNova;
-      if (ok(v) && v < (d.p.cargaMinima ?? 0.9) - 0.005) h.cell.styles.textColor = C.alto;
+      if (ok(v) && v < (d.p.cargaMinima ?? 0.9) - TOL_CARGA) h.cell.styles.textColor = C.alto;
     },
   });
   texto(doc, 'MWh e MWh/mês. Carga em vermelho: abaixo do mínimo.', M, doc.lastAutoTable.finalY + 4, { t: 6.2, cor: C.mudo });
@@ -775,7 +777,7 @@ function folhaImagens2(doc, d) {
   y += 75;
   // distribuição (tabela de leitura do gráfico)
   const min = p.cargaMinima ?? 0.9;
-  const faixas = [['abaixo de ' + pct(min), (v) => v < min - 0.005], [`${pct(min)} a 100%`, (v) => v >= min - 0.005 && v <= 1.005], ['acima de 100%', (v) => v > 1.005]];
+  const faixas = [['abaixo de ' + pct(min), (v) => v < min - TOL_CARGA], [`${pct(min)} a 100%`, (v) => v >= min - TOL_CARGA && v <= 1.005], ['acima de 100%', (v) => v > 1.005]];
   const dist = ks.map((k) => [NOME_SERIE[k], ...faixas.map(([, f]) => f0(valores[k].filter((v) => ok(v) && f(v)).length))]);
   texto(doc, `Usinas por faixa de carga · ▲ no topo = carga acima de ${N0.format(teto * 100)}%`, M, y + 2, { t: 6.6, cor: C.mudo });
   y += 4;
@@ -954,7 +956,7 @@ function folhaAnexo(doc, autoTable, d) {
       if (h.column.index === 4 && it.contratadaKwh > 0 && it.performance < (d.p.performanceMinima ?? 0.8)) h.cell.styles.textColor = C.alto;
       if (h.column.index >= 5 && h.column.index <= 7) {
         const v = [it.cargaAtual, it.cargaCl, it.cargaOt][h.column.index - 5];
-        if (ok(v) && it.contratadaKwh > 0 && v < (d.p.cargaMinima ?? 0.9) - 0.005) h.cell.styles.textColor = C.alto;
+        if (ok(v) && it.contratadaKwh > 0 && v < (d.p.cargaMinima ?? 0.9) - TOL_CARGA) h.cell.styles.textColor = C.alto;
       }
     },
   });
