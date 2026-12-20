@@ -15,6 +15,13 @@ fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_uppercase()).collect()
 }
 
+/// Chave da área de concessão da usina. Sem distribuidora informada, a usina fica sozinha
+/// (não recebe nem cede UCs para outra usina: sem a concessão não dá para garantir a regra).
+fn concessao(u: &Usina) -> String {
+    let d = norm(&u.distribuidora);
+    if d.is_empty() { format!("?{}", u.id) } else { d }
+}
+
 /// Mesma distribuidora? UC sem distribuidora informada é aceita.
 fn mesma_distribuidora(uc: &str, usina: &str) -> bool {
     let a = norm(uc);
@@ -269,7 +276,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 && !uc.fixa_zero
                 && mesma_distribuidora(&uc.distribuidora, &usina.distribuidora)
             {
-                pool.entry(norm(&usina.distribuidora))
+                pool.entry(concessao(usina))
                     .or_default()
                     .push(Candidato { uc: uc.clone(), origem: None, reativada: true });
             }
@@ -379,7 +386,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
         for (k, m) in lista.drain(..).enumerate() {
             if sair.contains(&k) {
                 ja_alocadas.remove(&m.uc.instalacao);
-                pool.entry(norm(&usina.distribuidora))
+                pool.entry(concessao(usina))
                     .or_default()
                     .push(Candidato { uc: m.uc.clone(), origem: Some(usina.id.clone()), reativada: false });
                 zeradas.push(Zerada {
@@ -446,7 +453,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
         abaixo.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         let mut progresso = false;
         for (usina, _) in abaixo {
-            let key = norm(&usina.distribuidora);
+            let key = concessao(usina);
             let Some(cands) = pool.get_mut(&key) else { continue };
             // mesma concessão (chave do pool), nunca volta à usina de origem e, no autoconsumo
             // remoto, mesmo titular (CNPJ raiz) quando os dois lados informam
@@ -539,7 +546,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
             // melhor candidata entre todas as doadoras: a maior que caiba na falta; senão a menor que caiba no teto
             let mut melhor: Option<(usize, usize, f64)> = None; // (doadora, índice, h)
             for (id_, doa) in e.usinas.iter().enumerate() {
-                if id_ == ir || norm(&doa.distribuidora) != norm(&rec.distribuidora) {
+                if id_ == ir || concessao(doa) != concessao(rec) {
                     continue;
                 }
                 let dt = doa.titular_cnpj_raiz.trim();

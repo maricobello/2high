@@ -316,3 +316,13 @@ fn carteira_transfere_excedente_para_usina_abaixo_do_minimo() {
     let mut vistos = std::collections::BTreeSet::new();
     assert!(r.linhas.iter().filter(|l| l.pct_novo > 0.0).all(|l| vistos.insert(l.instalacao.clone())));
 }
+
+#[test]
+fn usina_sem_distribuidora_nao_troca_ucs_com_outras() {
+    // mesmo cenário da carteira, mas sem distribuidora nas usinas: nada é transferido
+    let mut ucs: Vec<Uc> = (0..13).map(|i| uc(&format!("A{i}"), Some("1"), 100.0 / 13.0, 0.0, 100.0, "")).collect();
+    ucs.extend((0..7).map(|i| uc(&format!("B{i}"), Some("2"), 100.0 / 7.0, 0.0, 100.0, "")));
+    let r = calcular(&entrada(vec![usina("1", "", 1000.0, 1000.0), usina("2", "", 1000.0, 1000.0)], ucs));
+    assert!(r.linhas.iter().all(|l| l.motivo != Motivo::TransferidaExcedente && l.motivo != Motivo::Realocada));
+    assert!(r.linhas.iter().filter(|l| l.usina_id == "2").all(|l| l.instalacao.starts_with('B')));
+}
