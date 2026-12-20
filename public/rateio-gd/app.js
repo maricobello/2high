@@ -455,18 +455,22 @@ function desenharGrid() {
   f.page = Math.min(f.page, pages - 1);
   const pg = ls.slice(f.page * f.size, (f.page + 1) * f.size);
   const sum = (k) => ls.reduce((s, l) => s + l[k], 0);
-  $('#gridWrap').innerHTML = `<table class="grid"><thead><tr>${COLS.map(([k, n, , c]) => `<th class="sortable ${c === 'num' ? 'num' : ''}" data-k="${k}">${n}${f.sort === k ? (f.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+  $('#gridWrap').innerHTML = `<table class="grid"><thead><tr>${COLS.map(([k, n, , c]) => `<th class="sortable ${c === 'num' ? 'num' : ''}" data-k="${k}" tabindex="0" aria-sort="${f.sort === k ? (f.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="Ordenar por ${esc(n)}">${n}${f.sort === k ? (f.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
   <tbody>${pg.map((l) => `<tr>${COLS.map(([, , fn, c]) => `<td class="${c || ''}">${fn(l)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length}" class="muted">Nenhuma linha com esses filtros.</td></tr>`}</tbody>
   <tfoot><tr><td colspan="3">Total filtrado (${nf0.format(ls.length)} linhas)</td><td class="num">${kwh(sum('saldoKwh'))}</td><td class="num">${kwh(sum('compensavelKwhMes'))}</td><td></td><td class="num">${kwh(sum('usoSaldoKwh'))}</td><td class="num">${kwh(sum('demandaKwh'))}</td><td class="num">${f.usina ? pp(sum('pctAtual')) : ''}</td><td class="num">${f.usina ? pp(sum('pctNovo')) : ''}</td><td></td><td class="num">${kwh(sum('creditoNovoKwh'))}</td><td colspan="2"></td></tr></tfoot></table>`;
   $('#pager').innerHTML = `Mostrando ${ls.length ? f.page * f.size + 1 : 0}–${Math.min((f.page + 1) * f.size, ls.length)} de ${nf0.format(ls.length)}
     <div class="right"><select id="pgSize">${[25, 50, 100, 500].map((n) => `<option ${n === f.size ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <button class="btn sm" id="pgPrev" ${f.page ? '' : 'disabled'}>‹</button><span>${f.page + 1} / ${pages}</span><button class="btn sm" id="pgNext" ${f.page < pages - 1 ? '' : 'disabled'}>›</button>
     <button class="btn sm" id="pgExport">⇩ Excel (filtrado)</button></div>`;
-  $$('th.sortable').forEach((th) => (th.onclick = () => { const k = th.dataset.k; f.dir = f.sort === k ? -f.dir : 1; f.sort = k; desenharGrid(); }));
+  const ordenar = (th) => { const k = th.dataset.k; f.dir = f.sort === k ? -f.dir : 1; f.sort = k; desenharGrid(); $(`th.sortable[data-k="${k}"]`)?.focus(); };
+  $$('th.sortable').forEach((th) => {
+    th.onclick = () => ordenar(th);
+    th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ordenar(th); } };
+  });
   $('#pgSize').onchange = (e) => { f.size = +e.target.value; f.page = 0; desenharGrid(); };
   $('#pgPrev').onclick = () => { f.page--; desenharGrid(); };
   $('#pgNext').onclick = () => { f.page++; desenharGrid(); };
-  $('#pgExport').onclick = () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); XLSX.writeFile(wb, `analise_rateio_${state.res.competencia}.xlsx`); };
+  $('#pgExport').onclick = async () => { try { await precisaXLSX(); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); return; } const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); XLSX.writeFile(wb, `analise_rateio_${state.res.competencia}.xlsx`); };
 }
 
 function projecao(el) {
@@ -583,6 +587,7 @@ async function importar(file) {
     if (file.name.toLowerCase().endsWith('.json')) {
       entrada = JSON.parse(await file.text());
     } else {
+      await precisaXLSX();
       const wb = XLSX.read(await file.arrayBuffer());
       const aba = (n) => wb.SheetNames.find((s) => semAcento(s).startsWith(n));
       if (!aba('usina') || !aba('uc')) throw new Error('o Excel precisa das abas "Usinas" e "UCs" (baixe o modelo em Parâmetros e dados)');
@@ -644,8 +649,21 @@ function nomeAba(nome, usados) {
   usados.add(n.toLowerCase());
   return n;
 }
-function exportar(tipo) {
-  try { exportarSemErro(tipo); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
+/** Biblioteca de Excel (~860 KB) carregada só quando alguém importa ou exporta. */
+let xlsxCarregando = null;
+function precisaXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  xlsxCarregando ??= new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    s.src = '/rateio-gd/vendor/xlsx.full.min.js';
+    s.onload = () => ok(window.XLSX);
+    s.onerror = () => { xlsxCarregando = null; falha(new Error('não carregou a biblioteca de Excel; confira a conexão')); };
+    document.head.append(s);
+  });
+  return xlsxCarregando;
+}
+async function exportar(tipo) {
+  try { if (tipo !== 'json') await precisaXLSX(); exportarSemErro(tipo); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
 }
 function exportarSemErro(tipo) {
   const r = state.res;
@@ -685,7 +703,8 @@ function exportarSemErro(tipo) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
   XLSX.writeFile(wb, `rateio_${r.competencia}.xlsx`);
 }
-function baixarModelo() {
+async function baixarModelo() {
+  try { await precisaXLSX(); } catch (err) { toast(`Não foi possível gerar o modelo: ${err.message}`, 8000); return; }
   const e = state.entrada;
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.usinas.map((u) => ({ id: u.id, nome: u.nome, distribuidora: u.distribuidora, cliente: u.cliente, contratada: u.contratadaKwhMes, 'gerada media': u.geradaMediaKwh, 'injetada media': u.injetadaMediaKwh || '', 'periodo da media': u.periodoMedia, 'potencia kw': u.potenciaKw, modalidade: u.modalidade, 'cnpj raiz': u.titularCnpjRaiz }))), 'Usinas');
