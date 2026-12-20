@@ -197,16 +197,24 @@ export function registrarFerramentas(server: Servidor) {
       const comp = competencia ?? competenciaAnterior();
       const emp = empresaPedida(empresa);
       try {
+        const inicio = Date.now();
         const ind = await coletar(await lerConfig(), comp, { empresa: emp, refazerUcs: !!recomecar });
         const pendentes = (ind.pendentes ?? 0) + (ind.pendentesUcs ?? 0);
-        const rateio = pendentes === 0 ? await rateioDoDia(comp, emp).catch((e: unknown) => ({ erro: e instanceof Error ? e.message.slice(0, 200) : "falha" })) : null;
+        // coleta + rateio (~25 s) na mesma chamada estouram os 60 s: com pouco tempo sobrando, o rateio fica para a próxima chamada
+        const cabe = Date.now() - inicio <= 25_000;
+        const rateio = pendentes === 0 && cabe ? await rateioDoDia(comp, emp).catch((e: unknown) => ({ erro: e instanceof Error ? e.message.slice(0, 200) : "falha" })) : null;
+        const rateioPendente = pendentes === 0 && !cabe;
         return texto({
           competencia: comp,
           empresa: emp,
           usinas: ind.usinas,
           pendentes,
           concluida: pendentes === 0,
-          proximo_passo: pendentes === 0 ? "Coleta concluída: use rateio_da_competencia e usinas_agressoras." : "Ainda há pendentes: chame coletar_base de novo (sem recomecar).",
+          proximo_passo: rateioPendente
+            ? "Coleta concluída; falta salvar o rateio automático: chame coletar_base de novo (sem recomecar), é rápido."
+            : pendentes === 0
+              ? "Coleta concluída: use rateio_da_competencia e usinas_agressoras."
+              : "Ainda há pendentes: chame coletar_base de novo (sem recomecar).",
           etapas: ind.etapas,
           erros: ind.erros.slice(0, 10),
           descobertas: ind.descobertas ?? [],
