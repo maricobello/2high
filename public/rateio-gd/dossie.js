@@ -1,6 +1,6 @@
 // Dossiê executivo do rateio em PDF, no formato de prontuário: identificação, classificação de
 // risco, sinais vitais, exames (indicadores com valor de referência), exames de imagem (gráficos
-// em papel quadriculado), hipóteses diagnósticas, conduta, evolução e prognóstico.
+// em fundo branco, sem enfeites), hipóteses diagnósticas, conduta, evolução e prognóstico.
 // Módulo puro (sem DOM): recebe jsPDF, autoTable e as fontes; usado pela tela e pelos testes.
 // Três cenários lado a lado: rateio atual (base), novo pela fórmula clássica e novo otimizado.
 import { curvaAgressoras } from './agressoras.js';
@@ -27,9 +27,6 @@ const C = {
   cabeca: hex('#0f4c5c'),
   cabecaClaro: [226, 236, 238],
   ref: [90, 90, 90],
-  gradeFina: [252, 231, 231],
-  gradeGrossa: [243, 199, 199],
-  papel: [255, 252, 252],
   alto: [185, 28, 28],
 };
 // classificação de risco (cores de triagem; sempre com o nome escrito ao lado)
@@ -242,18 +239,11 @@ function niceMax(v) {
   return 10 * p;
 }
 
-/** Papel quadriculado de traçado (1 mm e 5 mm), recessivo, como o de um eletrocardiograma. */
+/** Fundo do gráfico: branco, só com a moldura fina (as linhas de grade saem do eixo Y). */
 function papel(doc, x, y, w, h) {
-  doc.setFillColor(...C.papel);
-  doc.rect(x, y, w, h, 'F');
-  doc.setLineWidth(0.04);
-  doc.setDrawColor(...C.gradeFina);
-  for (let gx = 1; gx < w; gx += 1) if (gx % 5) doc.line(x + gx, y, x + gx, y + h);
-  for (let gy = 1; gy < h; gy += 1) if (gy % 5) doc.line(x, y + gy, x + w, y + gy);
-  doc.setLineWidth(0.08);
-  doc.setDrawColor(...C.gradeGrossa);
-  for (let gx = 0; gx <= w + 0.01; gx += 5) doc.line(x + gx, y, x + gx, y + h);
-  for (let gy = 0; gy <= h + 0.01; gy += 5) doc.line(x, y + gy, x + w, y + gy);
+  doc.setDrawColor(...C.linha);
+  doc.setLineWidth(0.15);
+  doc.line(x, y + h, x + w, y + h);
 }
 
 /** Área do gráfico com eixo Y (rótulos à esquerda) sobre papel quadriculado. */
@@ -273,8 +263,8 @@ function areaGrafico(doc, { x, y, w, h, max, fmt, passos = 4, min = 0 }) {
   const ph = h - 9;
   papel(doc, px, py, pw, ph);
   const yv = (v) => py + ph - ((Math.max(min, Math.min(max, v)) - min) / (max - min || 1)) * ph;
-  doc.setLineWidth(0.12);
-  doc.setDrawColor(200, 180, 180);
+  doc.setLineWidth(0.1);
+  doc.setDrawColor(230, 233, 236);
   for (let i = 0; i <= passos; i++) {
     const v = min + ((max - min) * i) / passos;
     const yy = yv(v);
@@ -511,7 +501,7 @@ function folhaRosto(doc, d) {
   // 1. identificação
   let y = titulo(doc, 1, 'Identificação', 40);
   const campos = [
-    ['Carteira (paciente)', d.empresa === '*' ? 'Todas as empresas' : d.empresa || '—'],
+    ['Carteira', d.empresa === '*' ? 'Todas as empresas' : d.empresa || '—'],
     ['Competência', comp(d.res.competencia)],
     ['Origem dos dados', d.origem || '—'],
     ['Método em uso', emUso === 'otimizado' ? 'Otimizado' : 'Fórmula clássica'],
@@ -570,18 +560,13 @@ function folhaRosto(doc, d) {
   const vw = (CW - 3 * 2.5) / 4;
   vitais.forEach(([k, v, s1, s2], i) => {
     const cx = M + i * (vw + 2.5);
-    caixa(doc, cx, y, vw, 22, { fundo: [16, 30, 36], borda: [16, 30, 36] });
-    rotulo(doc, k, cx + 2.4, y + 4.4, [150, 210, 200]);
-    texto(doc, v, cx + 2.4, y + 12.4, { t: 14, b: true, cor: [120, 240, 200], maxW: vw - 4 });
-    texto(doc, s1, cx + 2.4, y + 16.6, { t: 6, cor: [210, 225, 228], maxW: vw - 4 });
-    texto(doc, s2, cx + 2.4, y + 19.8, { t: 6, cor: [210, 225, 228], maxW: vw - 4 });
-    // traçado de monitor
-    doc.setDrawColor(70, 200, 160);
-    doc.setLineWidth(0.25);
-    const ox = cx + vw - 17;
-    const oy = y + 7;
-    const ecg = [[0, 0], [4, 0], [5, -1.2], [6, 0], [7.5, 0], [8.3, 1.6], [9.3, -4], [10.3, 2.4], [11.2, 0], [13, 0], [14, -1], [15, 0]];
-    for (let j = 1; j < ecg.length; j++) doc.line(ox + ecg[j - 1][0], oy + ecg[j - 1][1], ox + ecg[j][0], oy + ecg[j][1]);
+    caixa(doc, cx, y, vw, 22, { fundo: C.fundo, borda: C.linha });
+    doc.setFillColor(...C.cabeca);
+    doc.rect(cx, y, vw, 0.8, 'F');
+    rotulo(doc, k, cx + 2.4, y + 5);
+    texto(doc, v, cx + 2.4, y + 12.6, { t: 13, b: true, cor: C.cabeca, maxW: vw - 4 });
+    texto(doc, s1, cx + 2.4, y + 16.8, { t: 6, cor: C.mudo, maxW: vw - 4 });
+    texto(doc, s2, cx + 2.4, y + 19.9, { t: 6, cor: C.mudo, maxW: vw - 4 });
   });
   y += 27;
 
