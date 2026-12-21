@@ -239,43 +239,52 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
         ctx.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.as_str())).collect();
     let usina_ids: BTreeSet<&str> = ctx.usinas.iter().map(|u| u.id.as_str()).collect();
 
+    // A simulação de cada UC (saldo, sobra e descoberto mês a mês) não depende do escopo:
+    // roda uma vez só; cada escopo apenas soma as UCs que lhe pertencem, na mesma ordem.
+    let lista: Vec<&UcProj> = ucs.values().collect();
+    let dist_de = |id: Option<&str>| id.and_then(|id| dist_usina.get(id)).map(|d| norm(d));
+    let dist_a: Vec<Option<String>> = lista.iter().map(|u| dist_de(u.usina_atual)).collect();
+    let dist_n: Vec<Option<String>> = lista.iter().map(|u| dist_de(u.usina_nova)).collect();
+    let mut st_a: Vec<f64> = lista.iter().map(|u| u.saldo).collect();
+    let mut st_n: Vec<f64> = st_a.clone();
+    // passos[t][k] = [saldo atual, saldo novo, sobra atual, descoberto atual, sobra nova, descoberto novo]
+    let passos: Vec<Vec<[f64; 6]>> = (0..rot.len())
+        .map(|t| {
+            lista
+                .iter()
+                .enumerate()
+                .map(|(k, u)| {
+                    let (ca, cn) = credito_mes(u, &inj_base, &saz, t);
+                    let (sa, da) = passo(&mut st_a[k], ca, u.h);
+                    let (sn, dn) = passo(&mut st_n[k], cn, u.h);
+                    [st_a[k], st_n[k], sa, da, sn, dn]
+                })
+                .collect()
+        })
+        .collect();
+
     escopos
         .into_iter()
         .map(|esc| {
             let e = esc.as_str();
+            let ne = norm(e);
             let eh_usina = usina_ids.contains(e);
             // pertence ao escopo no cenário atual / novo
-            let no_a = |u: &UcProj| -> bool {
-                match (e, u.usina_atual) {
+            let pertence = |id: Option<&str>, d: &Option<String>| -> bool {
+                match (e, id) {
                     ("TOTAL", Some(_)) => true,
                     (_, Some(id)) if eh_usina => id == e,
-                    (_, Some(id)) => dist_usina.get(id).map(|d| norm(d) == norm(e)).unwrap_or(false),
+                    (_, Some(_)) => d.as_deref() == Some(ne.as_str()),
                     _ => false,
                 }
             };
-            let no_n = |u: &UcProj| -> bool {
-                match (e, u.usina_nova) {
-                    ("TOTAL", Some(_)) => true,
-                    (_, Some(id)) if eh_usina => id == e,
-                    (_, Some(id)) => dist_usina.get(id).map(|d| norm(d) == norm(e)).unwrap_or(false),
-                    _ => false,
-                }
-            };
+            let no_a: Vec<bool> = lista.iter().zip(&dist_a).map(|(u, d)| pertence(u.usina_atual, d)).collect();
+            let no_n: Vec<bool> = lista.iter().zip(&dist_n).map(|(u, d)| pertence(u.usina_nova, d)).collect();
             // para sobra/descoberto em TOTAL e distribuidora, a base é a união (UC fora do rateio
             // continua consumindo); por usina, só as UCs atribuídas no cenário
-            let na_uniao = |u: &UcProj| -> bool {
-                if e == "TOTAL" {
-                    true
-                } else if eh_usina {
-                    false
-                } else {
-                    u.dist == e
-                }
-            };
-            let mut st_a: Vec<f64> = ucs.values().map(|u| u.saldo).collect();
-            let mut st_n: Vec<f64> = st_a.clone();
-            let abertura_a: f64 = ucs.values().filter(|u| no_a(u)).map(|u| u.saldo).sum();
-            let abertura_n: f64 = ucs.values().filter(|u| no_n(u)).map(|u| u.saldo).sum();
+            let na_uniao: Vec<bool> = lista.iter().map(|u| if e == "TOTAL" { true } else if eh_usina { false } else { u.dist == e }).collect();
+            let abertura_a: f64 = lista.iter().zip(&no_a).filter(|(_, &b)| b).map(|(u, _)| u.saldo).sum();
+            let abertura_n: f64 = lista.iter().zip(&no_n).filter(|(_, &b)| b).map(|(u, _)| u.saldo).sum();
             let no_escopo = |id: &str| e == "TOTAL" || id == e || dist_usina.get(id).copied() == Some(e);
             let extra = |m: &BTreeMap<&str, f64>, t: usize| -> f64 {
                 m.iter()
@@ -290,23 +299,20 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                     let extra_a = extra(&nao_rateado_a, t);
                     let extra_n = extra(&nao_rateado_n, t);
                     let mut a = Acum::default();
-                    for (k, u) in ucs.values().enumerate() {
-                        let (ca, cn) = credito_mes(u, &inj_base, &saz, t);
-                        let (sa, da) = passo(&mut st_a[k], ca, u.h);
-                        let (sn, dn) = passo(&mut st_n[k], cn, u.h);
-                        if no_a(u) {
-                            a.saldo_a += st_a[k];
+                    for (k, p) in passos[t].iter().enumerate() {
+                        if no_a[k] {
+                            a.saldo_a += p[0];
                         }
-                        if no_n(u) {
-                            a.saldo_n += st_n[k];
+                        if no_n[k] {
+                            a.saldo_n += p[1];
                         }
-                        if na_uniao(u) || (eh_usina && no_a(u)) {
-                            a.sobra_a += sa;
-                            a.desc_a += da;
+                        if na_uniao[k] || (eh_usina && no_a[k]) {
+                            a.sobra_a += p[2];
+                            a.desc_a += p[3];
                         }
-                        if na_uniao(u) || (eh_usina && no_n(u)) {
-                            a.sobra_n += sn;
-                            a.desc_n += dn;
+                        if na_uniao[k] || (eh_usina && no_n[k]) {
+                            a.sobra_n += p[4];
+                            a.desc_n += p[5];
                         }
                     }
                     PontoProjecao {
