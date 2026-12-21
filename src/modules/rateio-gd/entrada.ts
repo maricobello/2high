@@ -186,7 +186,11 @@ export function rotuloPeriodo(inicio: string, fim: string): string {
   return ai === af ? `${MESES[mi - 1]}–${f}` : `${MESES[mi - 1]}/${String(ai).slice(2)}–${f}`;
 }
 
-/** Média mensal de janeiro até a base, do primeiro ao último mês com dado (meses vazios no meio contam). */
+/**
+ * Média mensal de janeiro até a base, do primeiro ao último mês com injeção. Mês zerado (ou sem linha) no meio
+ * só conta se vier seguido de fatura acumulada (≥ 1,4× a mediana); sem isso é falta de leitura na base e fica
+ * fora da média (`semLeitura`), como na projeção.
+ */
 export function mediaDoPeriodo(linhas: LinhaEnergia[], competencia: string) {
   const fim = competencia.slice(0, 7);
   const ini = `${fim.slice(0, 4)}-01`;
@@ -197,7 +201,7 @@ export function mediaDoPeriodo(linhas: LinhaEnergia[], competencia: string) {
   const comInjecao = doPeriodo.filter((l) => l.injetada_kwh != null);
   if (!comInjecao.length) {
     const est = doPeriodo.filter((l) => l.estimada_kwh != null);
-    return { injetada: 0, contratada: est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0, periodo: "", meses: 0 };
+    return { injetada: 0, contratada: est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0, periodo: "", meses: 0, semLeitura: 0 };
   }
   // começa no primeiro mês com injeção > 0 (antes disso a usina não injetava), salvo fatura
   // acumulada: mês zerado seguido de um mês bem acima dos seguintes (≥ 1,4× a mediana) entra junto
@@ -211,12 +215,29 @@ export function mediaDoPeriodo(linhas: LinhaEnergia[], competencia: string) {
   const ultimo = (positivos.at(-1) ?? comInjecao[comInjecao.length - 1]).mes;
   const [a1, m1] = primeiro.split("-").map(Number);
   const [a2, m2] = ultimo.split("-").map(Number);
-  const meses = (a2 - a1) * 12 + (m2 - m1) + 1;
   const janela = doPeriodo.filter((l) => l.mes >= primeiro && l.mes <= ultimo);
-  const injetada = janela.reduce((s, l) => s + n(l.injetada_kwh), 0) / meses;
+  // mês a mês da janela (mês sem linha = zerado); o zerado só conta se o mês seguinte for fatura acumulada
+  const porMes = new Map(janela.map((l) => [l.mes, n(l.injetada_kwh)]));
+  const todos = Array.from({ length: (a2 - a1) * 12 + (m2 - m1) + 1 }, (_, i) => {
+    const t = a1 * 12 + (m1 - 1) + i;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+  });
+  const pos = todos.map((m) => porMes.get(m) ?? 0).filter((v) => v > 0).sort((x, y) => x - y);
+  const medJanela = pos.length ? pos[Math.floor((pos.length - 1) / 2)] : 0;
+  let meses = 0;
+  let semLeitura = 0;
+  todos.forEach((m, i) => {
+    if ((porMes.get(m) ?? 0) > 0) return void meses++;
+    let j = i + 1;
+    while (j < todos.length && (porMes.get(todos[j]) ?? 0) === 0) j++;
+    const acumulada = j < todos.length && medJanela > 0 && (porMes.get(todos[j]) ?? 0) >= 1.4 * medJanela;
+    if (acumulada || m === primeiro) meses++;
+    else semLeitura++;
+  });
+  const injetada = janela.reduce((s, l) => s + n(l.injetada_kwh), 0) / Math.max(1, meses);
   const est = janela.filter((l) => l.estimada_kwh != null);
   const contratada = est.length ? est.reduce((s, l) => s + n(l.estimada_kwh), 0) / est.length : 0;
-  return { injetada, contratada, periodo: rotuloPeriodo(primeiro, ultimo), meses };
+  return { injetada, contratada, periodo: rotuloPeriodo(primeiro, ultimo), meses, semLeitura };
 }
 
 /** Foto com menos de 90% das usinas das fotos recentes da empresa = coleta ainda em andamento. */
@@ -317,6 +338,8 @@ export function montarEntrada(
           avisos.push({ usina: nome, texto: `sem injeção no bloco Energia da base: gerada estimada pela energia compensada do Relatório Gerencial (${periodoGer}), injetada = proxy 100% da gerada.` });
         } else avisos.push({ usina: nome, texto: "sem injeção registrada na base no ano: rode a coleta ou confira a Gestão de Usinas." });
       }
+      if (m.semLeitura > 0)
+        avisos.push({ usina: nome, texto: `${m.semLeitura} mês(es) com injeção zerada na base sem fatura acumulada depois (falta de leitura): fora da média de injeção (${m.meses} meses com leitura em ${m.periodo}).` });
       if (!d) avisos.push({ usina: nome, texto: "sem distribuidora na base nem no nome da usina: fica fora de transferências de UCs." });
       return {
         id: String(u.id_usina),

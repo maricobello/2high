@@ -53,6 +53,30 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(m.periodo).toBe("jan–mar/26");
   });
 
+  it("mês zerado no meio sem fatura acumulada depois é falta de leitura: fica fora da média", () => {
+    // caso real: houve compensação nos meses zerados, então a usina injetou; a base só não tem a leitura
+    const inj = [462, 0, 0, 0, 0, 356, 0, 480, 537, 563];
+    const m = mediaDoPeriodo(
+      inj.map((v, i) => ({ id_usina: 1, competencia: `2026-${String(i + 1).padStart(2, "0")}-01`, injetada_kwh: v, estimada_kwh: 350 })),
+      "2026-10",
+    );
+    expect(m.injetada).toBeCloseTo((462 + 356 + 480 + 537 + 563) / 5, 6);
+    expect(m.meses).toBe(5);
+    expect(m.semLeitura).toBe(5);
+    expect(m.periodo).toBe("jan–out/26");
+  });
+
+  it("mês zerado no meio seguido de fatura acumulada continua contando", () => {
+    const inj = [100, 0, 210, 100, 100];
+    const m = mediaDoPeriodo(
+      inj.map((v, i) => ({ id_usina: 1, competencia: `2026-${String(i + 1).padStart(2, "0")}-01`, injetada_kwh: v, estimada_kwh: 100 })),
+      "2026-05",
+    );
+    expect(m.injetada).toBeCloseTo(510 / 5, 6);
+    expect(m.meses).toBe(5);
+    expect(m.semLeitura).toBe(0);
+  });
+
   it("começa no primeiro mês com injeção (usina nova)", () => {
     const m = mediaDoPeriodo(
       [
