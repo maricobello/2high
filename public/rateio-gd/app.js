@@ -80,7 +80,55 @@ function shiftComp(d) {
   m += d; if (m < 1) { m = 12; a--; } if (m > 12) { m = 1; a++; }
   trocarCompetencia(`${a}-${String(m).padStart(2, '0')}`);
 }
+// ---------------------------------------------------------------- carregamento: blur no bloco + popup pequeno
+const quadro = () => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+const cargas = new Map();
+/**
+ * Roda fn com o bloco desfocado e um popup de carregamento. O conteúdo principal (#content) é redesenhado
+ * pelo render(), então o popup dele fica fora (em #area); nos outros blocos o popup vai dentro do bloco.
+ * fn recebe passo(texto) para trocar a mensagem entre as etapas.
+ */
+async function comCarga(el, texto, fn) {
+  if (!el) return fn(async () => {});
+  const principal = el.id === 'content';
+  const pop = principal ? $('#cargaPop') : Object.assign(document.createElement('div'), { className: 'carr-pop', innerHTML: '<span class="spin" aria-hidden="true"></span><span class="txt"></span>' });
+  if (!principal) { pop.setAttribute('role', 'status'); el.appendChild(pop); }
+  const passo = async (t) => { $('.txt', pop).textContent = t; await quadro(); };
+  cargas.set(el, (cargas.get(el) || 0) + 1);
+  el.classList.add('carregando');
+  el.setAttribute('aria-busy', 'true');
+  pop.hidden = false;
+  try {
+    await passo(texto);
+    return await fn(passo);
+  } finally {
+    const n = (cargas.get(el) || 1) - 1;
+    cargas.set(el, n);
+    if (!n) { el.classList.remove('carregando'); el.removeAttribute('aria-busy'); if (principal) pop.hidden = true; }
+    if (!principal) pop.remove();
+  }
+}
+async function atualizarTudo() {
+  if (coletando) return toast('A coleta está em andamento: ela atualiza a tela ao terminar.');
+  const bt = $('#btnAtualizar');
+  bt.disabled = true;
+  try {
+    await comCarga($('#content'), 'Lendo a foto da base guardada no banco…', async (passo) => {
+      const ok = state.aferi ? await carregarAferi(state.entrada.competencia, state.entrada.params) : false;
+      await passo('Calculando a sugestão de rateio…');
+      if (ok) recalcular(`Atualizado · foto ${compBR(state.banco.competenciaDados)} da base`);
+      if (state.aferi) {
+        await passo('Atualizando duplicados, rotina e rateios salvos…');
+        await Promise.all([carregarRotina(), carregarDuplicados(), carregarCiclos()]);
+      }
+      if (!ok) { render(); toast(state.aferi ? 'Sem UCs da base guardadas para esta competência.' : 'Atualizado.'); }
+    });
+  } finally { bt.disabled = false; }
+}
 async function trocarCompetencia(comp) {
+  return comCarga($('#content'), `Lendo a foto ${compBR(comp)} da base…`, () => trocarCompetencia0(comp));
+}
+async function trocarCompetencia0(comp) {
   compAlvo = comp;
   const meu = ++pedidoComp;
   $('#competencia').value = compBR(comp);
@@ -1103,10 +1151,15 @@ async function trocarEmpresa(e) {
   if (coletando) { toast('Aguarde a coleta terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
   state.empresa = e;
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
-  const ok = await carregarAferi(state.entrada.competencia, state.entrada.params);
-  await carregarRotina();
-  carregarDuplicados();
-  if (ok) return recalcular(`Empresa ${nomeEmpresa(e)} · ${nf0.format(state.entrada.usinas.length)} usinas`);
+  const ok = await comCarga($('#content'), `Lendo a foto da ${nomeEmpresa(e)} no banco…`, async (passo) => {
+    const lido = await carregarAferi(state.entrada.competencia, state.entrada.params);
+    await passo('Atualizando a rotina e os duplicados…');
+    await carregarRotina();
+    carregarDuplicados();
+    if (lido) { await passo('Calculando a sugestão de rateio…'); recalcular(`Empresa ${nomeEmpresa(e)} · ${nf0.format(state.entrada.usinas.length)} usinas`); }
+    return lido;
+  });
+  if (ok) return;
   toast(`Sem UCs guardadas de ${nomeEmpresa(e)} nesta competência. Clique em "Coletar agora" para buscar na base.`, 7000);
   render();
 }
@@ -1313,7 +1366,7 @@ $('#ver').textContent = versao();
 carregarDemo();
 if (!state.aferi) $('#empresaBox')?.remove();
 if (state.aferi) {
-  const ok = await carregarAferi(competenciaAnterior(), state.entrada.params);
+  const ok = await comCarga($('#content'), 'Lendo a foto da base guardada no banco…', () => carregarAferi(competenciaAnterior(), state.entrada.params));
   if (!ok) state.entrada.competencia = competenciaAnterior();
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
   carregarRotina();
@@ -1342,7 +1395,9 @@ $('#competencia').onchange = (e) => {
 };
 window.addEventListener('hashchange', () => { render(); $('#content').focus({ preventScroll: true }); window.scrollTo(0, 0); });
 if (!location.hash) location.replace('#/home');
-recalcular();
+$('#btnAtualizar').onclick = atualizarTudo;
+if (state.aferi) await comCarga($('#content'), 'Calculando a sugestão de rateio…', async () => recalcular());
+else recalcular();
 
 // ---------------------------------------------------------------- stack e metodologia (botão discreto no rodapé)
 const STACK = [

@@ -415,3 +415,20 @@ body:has(.log-drawer.open) .toast { right: calc(min(440px, 100vw) + 18px); }
 .ponte .pz.fim { border-color: var(--primary); background: var(--primary-soft); }
 .ponte .pz.fim span { color: #146C43; font-weight: 600; }
 @media (max-width: 760px) { .ponte { grid-template-columns: 1fr 1fr; } }
+
+/* Carregando: o bloco fica desfocado e um popup pequeno diz o que está sendo processado */
+.area { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.carregando { position: relative; }
+.carregando > :not(.carr-pop) { filter: blur(2.5px); opacity: .55; pointer-events: none; user-select: none; transition: filter .2s, opacity .2s; }
+#content.carregando { filter: blur(2.5px); opacity: .55; pointer-events: none; user-select: none; transition: filter .2s, opacity .2s; min-height: 240px; }
+#content.carregando > * { filter: none; opacity: 1; }
+.carr-pop { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 9px; padding: 9px 14px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 6px 20px rgba(0,0,0,.14); font-size: 13px; color: var(--text-card); white-space: nowrap; max-width: calc(100% - 24px); }
+.carr-pop[hidden] { display: none; }
+#cargaPop { position: sticky; top: calc(var(--topbar-h) + 12px); left: auto; transform: none; align-self: center; margin: 14px 0 -56px; height: 42px; box-sizing: border-box; }
+.carr-pop .txt { overflow: hidden; text-overflow: ellipsis; }
+.carr-pop .spin { flex: none; width: 15px; height: 15px; border: 2px solid #F9D7B8; border-top-color: var(--primary); border-radius: 50%; animation: girar .8s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.btn.discreto { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.discreto:hover { color: var(--text); background: #F1F3F5; }
+.btn.discreto:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .carr-pop .spin { animation-duration: 2.4s; } .carregando > *, #content.carregando { transition: none; } }
