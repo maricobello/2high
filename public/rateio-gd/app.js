@@ -5,6 +5,7 @@ import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rat
 import { deveParar, linhasDaRodada, progressoColeta } from './progresso.js';
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { parecerExecutivo } from './parecer.js';
+import { buscar, indiceBusca } from './busca.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -65,6 +66,7 @@ function recalcular(msg) {
   }
   if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
   $('#competencia').value = compBR(state.entrada.competencia);
+  $('#compLista').innerHTML = (state.fonte === 'base' ? state.banco?.disponiveis || [] : []).map((c) => `<option value="${compBR(c.slice(0, 7))}">`).join('');
   const b = $('#dataBadge');
   b.textContent = state.fonte === 'demo' ? 'Dados fictícios' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Dados importados: ${state.fonte}`;
   b.classList.toggle('real', state.fonte !== 'demo');
@@ -438,11 +440,10 @@ function cardParecer(r) {
   const pe = parecerExecutivo(r, curvaAgressoras(r, state.alt?.res || null));
   const PRIO = { alta: 'Alta', media: 'Média', baixa: 'Baixa' };
   return `<section class="card parecer" aria-labelledby="parecerTit">
-    <div class="parecer-topo"><span class="parecer-rot">Parecer executivo · ${compBR(r.competencia)}</span><h2 id="parecerTit">${esc(pe.manchete)}</h2>
-      <p class="parecer-aviso">Sugestão de rateio: só passa a valer depois de protocolada e aprovada pela distribuidora. Valores estimados pela tarifa de cada UC.</p></div>
+    <div class="parecer-topo"><span class="parecer-rot">Parecer executivo · ${compBR(r.competencia)}</span><h2 id="parecerTit">${esc(pe.manchete)}</h2></div>
     <div class="parecer-kpis">${pe.kpis.map((x) => `<div class="pk ${x.tom}"><span class="pk-rot">${esc(x.rotulo)}</span><b class="pk-val">${esc(x.valor)}${x.unidade ? `<small>${esc(x.unidade)}</small>` : ''}</b><span class="pk-apoio">${esc(x.apoio)}</span></div>`).join('')}</div>
-    <div class="parecer-recs"><h3>Recomendações <span class="hint">em ordem de prioridade e impacto</span></h3>
-      <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><div class="rec-txt"><a href="#/rateio/${x.aba}"><b>${esc(x.titulo)}</b></a><span>${esc(x.detalhe)}</span></div><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('') || '<li class="rec baixa"><div class="rec-txt"><b>Nada a fazer neste ciclo.</b></div></li>'}</ol></div>
+    <div class="parecer-recs"><h3>Próximas ações</h3>
+      <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><div class="rec-txt"><a href="#/rateio/${x.aba}"><b>${esc(x.titulo)}</b></a><span>${esc(x.detalhe)}</span></div><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('') || '<li class="rec baixa"><div class="rec-txt"><b>Nada pendente</b></div></li>'}</ol></div>
   </section>`;
 }
 function visao(el) {
@@ -458,7 +459,7 @@ function visao(el) {
   ];
   el.innerHTML = `
   ${cardParecer(r)}
-  <h2 class="secao-tit">Indicadores do rateio</h2>
+  <h2 class="secao-tit">Indicadores</h2>
   <div class="kpis">
     ${kpi('Carga dos contratos', pct(k.cargaNova), `atual ${pct(k.cargaAtual)} · mínimo ${pct(p.cargaMinima)}`, k.usinasAbaixoCarga ? { c: 'down', t: `${k.usinasAbaixoCarga} usina(s) abaixo do mínimo` } : { c: 'up', t: 'todas as usinas ≥ mínimo' }, 'accent')}
     ${kpi('Eficiência do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)} · crédito compensado ÷ gerado`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent')}
@@ -1409,6 +1410,59 @@ $('#competencia').onchange = (e) => {
   toast('Use o formato MM/AAAA, com mês de 01 a 12.');
   e.target.value = compBR(state.entrada.competencia);
 };
+// ---------------------------------------------------------------- busca (usina, UC, concessão, competência, tela)
+let idxBusca = { res: null, idx: null };
+const ICO_BUSCA = { usina: '⚡', uc: '#', concessao: '◎', competencia: '▦', tela: '›' };
+function indiceAtual() {
+  if (idxBusca.res !== state.res) idxBusca = { res: state.res, idx: indiceBusca(state.res, { competencias: state.fonte === 'base' ? state.banco?.disponiveis || [] : [], telas: TABS }) };
+  return idxBusca.idx;
+}
+function abrirResultado(it) {
+  fecharBusca(true);
+  if (it.tipo === 'usina') location.hash = `#/rateio/usina/${encodeURIComponent(it.id)}`;
+  else if (it.tipo === 'uc') { Object.assign(state.analise, { usina: it.usinaId, acao: '', motivo: '', q: it.id, page: 0 }); if (location.hash === '#/rateio/analise') render(); else location.hash = '#/rateio/analise'; }
+  else if (it.tipo === 'concessao') { location.hash = '#/rateio/concessoes'; setTimeout(() => destacarLinha(it.id), 60); }
+  else if (it.tipo === 'competencia') trocarCompetencia(it.id.slice(0, 7));
+  else location.hash = `#/rateio/${it.id}`;
+}
+function destacarLinha(texto) {
+  const tr = $$('#tab tr').find((t) => t.firstElementChild?.textContent.trim() === texto);
+  if (tr) { tr.scrollIntoView({ block: 'center' }); tr.classList.add('destaque'); setTimeout(() => tr.classList.remove('destaque'), 2000); }
+}
+let resBusca = [], selBusca = 0;
+function desenharBusca() {
+  const q = $('#buscaQ').value, box = $('#buscaRes');
+  const grupos = state.res ? buscar(indiceAtual(), q) : [];
+  resBusca = grupos.flatMap((g) => g.itens);
+  selBusca = Math.min(selBusca, Math.max(0, resBusca.length - 1));
+  let i = 0;
+  box.innerHTML = !q.trim() ? '' : grupos.length
+    ? grupos.map((g) => `<div class="br-g" role="presentation">${esc(g.grupo)}${g.total > g.itens.length ? ` <span>${g.itens.length} de ${nf0.format(g.total)}</span>` : ''}</div>${g.itens.map((it) => { const k = i++; return `<div class="br-i${k === selBusca ? ' sel' : ''}" role="option" id="br${k}" data-k="${k}" aria-selected="${k === selBusca}"><span class="br-ico" aria-hidden="true">${ICO_BUSCA[it.tipo]}</span><span class="br-t">${esc(it.titulo)}</span><span class="br-s">${esc(it.sub)}</span></div>`; }).join('')}`).join('')
+    : '<div class="br-vazio">Nada encontrado</div>';
+  box.hidden = !q.trim();
+  $('#buscaQ').setAttribute('aria-expanded', String(!box.hidden));
+  $('#buscaQ').setAttribute('aria-activedescendant', resBusca.length ? `br${selBusca}` : '');
+  $$('.br-i', box).forEach((d) => { d.onmousedown = (e) => { e.preventDefault(); abrirResultado(resBusca[+d.dataset.k]); }; });
+  $('.br-i.sel', box)?.scrollIntoView({ block: 'nearest' });
+}
+function fecharBusca(limpar) {
+  const inp = $('#buscaQ');
+  if (limpar) { inp.value = ''; inp.blur(); }
+  $('#buscaRes').hidden = true;
+  inp.setAttribute('aria-expanded', 'false');
+}
+$('#buscaQ').oninput = () => { selBusca = 0; desenharBusca(); };
+$('#buscaQ').onfocus = () => desenharBusca();
+$('#buscaQ').onblur = () => setTimeout(() => fecharBusca(false), 120);
+$('#buscaQ').onkeydown = (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (resBusca.length) { selBusca = (selBusca + (e.key === 'ArrowDown' ? 1 : -1) + resBusca.length) % resBusca.length; desenharBusca(); } }
+  else if (e.key === 'Enter' && resBusca[selBusca]) { e.preventDefault(); abrirResultado(resBusca[selBusca]); }
+  else if (e.key === 'Escape') fecharBusca(true);
+};
+document.addEventListener('keydown', (e) => {
+  const t = e.target, editando = t.closest?.('input, textarea, select, [contenteditable="true"]');
+  if ((e.key === '/' && !editando) || (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#buscaQ').focus(); $('#buscaQ').select(); }
+});
 window.addEventListener('hashchange', () => { render(); $('#content').focus({ preventScroll: true }); window.scrollTo(0, 0); });
 if (!location.hash) location.replace('#/home');
 $('#btnAtualizar').onclick = atualizarTudo;

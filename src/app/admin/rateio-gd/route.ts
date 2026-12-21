@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "48"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "49"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -32,12 +32,16 @@ const HTML = `<!DOCTYPE html>
     <div class="modbar" id="modbar">
       <label class="top-select"><span>Competência</span>
         <button class="arrow" id="compPrev" aria-label="Competência anterior">‹</button>
-        <input id="competencia" value="" size="7" aria-label="Competência">
+        <input id="competencia" value="" size="7" aria-label="Competência" list="compLista" autocomplete="off"><datalist id="compLista"></datalist>
         <button class="arrow" id="compNext" aria-label="Próxima competência">›</button>
       </label>
       <label class="top-select" id="empresaBox" title="Empresa do rateio (cadastro da base)"><span>Empresa</span>
         <select id="empresa" aria-label="Empresa do rateio"><option value="ALFA">ALFA</option></select>
       </label>
+      <div class="busca" id="busca" role="search">
+        <input id="buscaQ" type="search" placeholder="Buscar usina, UC, concessão ou mês" aria-label="Buscar usina, UC, concessão ou mês" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="buscaRes" aria-autocomplete="list"><kbd aria-hidden="true">/</kbd>
+        <div class="busca-res" id="buscaRes" role="listbox" hidden></div>
+      </div>
       <button type="button" class="rotina" id="rotina" title="Ver o log da coleta">Rotina diária</button>
       <div class="top-spacer"></div>
       <button class="btn sm discreto" id="btnAtualizar" title="Atualizar: lê de novo a foto da base guardada no banco e recalcula a sugestão">↻ Atualizar</button>

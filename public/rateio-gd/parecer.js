@@ -30,8 +30,8 @@ export function parecerExecutivo(r, c) {
 
   const manchete =
     t.recuperavelRs > 0
-      ? `O novo rateio reduz o consumo pago sem crédito de ${brl(t.semCreditoAtualRs)} para ${brl(t.semCreditoNovoRs)} por mês (−${N0.format(reducao * 100)}%) e leva a carga dos contratos de ${pct(k.cargaAtual)} para ${pct(k.cargaNova)}.`
-      : `O rateio atual já está no melhor ponto para estes dados: o novo rateio não reduz o consumo pago sem crédito (${brl(t.semCreditoAtualRs)} por mês).`;
+      ? `Novo rateio economiza ${brl(t.recuperavelRs)}/mês (−${N0.format(reducao * 100)}% do consumo pago sem crédito).`
+      : 'Rateio atual já está no melhor ponto.';
 
   const kpis = [
     {
@@ -39,7 +39,7 @@ export function parecerExecutivo(r, c) {
       rotulo: 'Economia do novo rateio',
       valor: `${brl(t.recuperavelRs)}`,
       unidade: '/mês',
-      apoio: `média dos ${p.horizonteMeses ?? 6} meses projetados`,
+      apoio: `média de ${p.horizonteMeses ?? 6} meses`,
       tom: t.recuperavelRs > 0 ? 'bom' : 'neutro',
     },
     {
@@ -47,7 +47,7 @@ export function parecerExecutivo(r, c) {
       rotulo: 'Consumo pago sem crédito',
       valor: brl(t.semCreditoNovoRs),
       unidade: '/mês',
-      apoio: `hoje ${brl(t.semCreditoAtualRs)}/mês`,
+      apoio: `hoje ${brl(t.semCreditoAtualRs)}`,
       tom: t.semCreditoNovoRs < t.semCreditoAtualRs ? 'bom' : 'neutro',
     },
     {
@@ -55,7 +55,7 @@ export function parecerExecutivo(r, c) {
       rotulo: 'Carga dos contratos',
       valor: pct(k.cargaNova),
       unidade: '',
-      apoio: abaixoCarga.length ? `${plural(abaixoCarga.length, 'usina')} abaixo de ${pct(minimo)}` : `todas acima de ${pct(minimo)}`,
+      apoio: abaixoCarga.length ? `${plural(abaixoCarga.length, 'usina')} abaixo de ${pct(minimo)}` : `mínimo ${pct(minimo)}`,
       tom: abaixoCarga.length ? 'atencao' : 'bom',
     },
     {
@@ -63,7 +63,7 @@ export function parecerExecutivo(r, c) {
       rotulo: 'Pronto para protocolar',
       valor: erros.length ? 'Não' : 'Sim',
       unidade: '',
-      apoio: erros.length ? `${plural(erros.length, 'erro')} na validação` : `${r.validacoes.length} checagens sem erro`,
+      apoio: erros.length ? plural(erros.length, 'erro') : 'sem erros',
       tom: erros.length ? 'critico' : 'bom',
     },
   ];
@@ -72,7 +72,7 @@ export function parecerExecutivo(r, c) {
   if (erros.length)
     recs.push({
       prioridade: 'alta',
-      titulo: `Corrigir ${plural(erros.length, 'erro')} de validação antes de protocolar`,
+      titulo: `Corrigir ${plural(erros.length, 'erro')} de validação`,
       detalhe: erros.map((e) => e.descricao).join('; '),
       impactoRs: Infinity,
       impacto: 'bloqueia o envio',
@@ -81,8 +81,8 @@ export function parecerExecutivo(r, c) {
   if (t.recuperavelRs > 0)
     recs.push({
       prioridade: 'alta',
-      titulo: 'Protocolar o novo rateio nas distribuidoras',
-      detalhe: `${plural(k.incluidas, 'UC incluída', 'UCs incluídas')}, ${plural(k.zeradas, 'zerada')} e ${plural(k.realocadas, 'transferida')}. Vale a partir do ciclo de faturamento seguinte ao pedido.`,
+      titulo: 'Protocolar o novo rateio',
+      detalhe: `+${N0.format(k.incluidas)} incluir · −${N0.format(k.zeradas)} zerar · ${N0.format(k.realocadas)} transferir`,
       impactoRs: t.recuperavelRs,
       impacto: `${brl(t.recuperavelRs)}/mês`,
       aba: 'analise',
@@ -91,7 +91,7 @@ export function parecerExecutivo(r, c) {
     recs.push({
       prioridade: 'media',
       titulo: `Usar o método ${c.metodoMelhor === 'otimizado' ? 'otimizado' : 'da fórmula clássica'}`,
-      detalhe: 'Mesmas UCs, ações e regras ALFA; muda só o cálculo do percentual.',
+      detalhe: 'Mesmas UCs e regras',
       impactoRs: t.recuperavelAltRs - t.recuperavelRs,
       impacto: `+${brl(t.recuperavelAltRs - t.recuperavelRs)}/mês`,
       aba: 'visao',
@@ -99,8 +99,8 @@ export function parecerExecutivo(r, c) {
   if (t.saldoOciosoKwh > 0)
     recs.push({
       prioridade: 'baixa',
-      titulo: `Acompanhar o consumo do saldo acima de ${p.saldoMesesMax ?? 12} meses`,
-      detalhe: `${mwh(t.saldoOciosoKwh)} MWh de crédito acima do limite. O novo rateio já tira essas UCs do rateio para que consumam o próprio saldo antes de vencer (60 meses).`,
+      titulo: `Saldo acima de ${p.saldoMesesMax ?? 12} meses`,
+      detalhe: `${mwh(t.saldoOciosoKwh)} MWh · UCs saem para consumir o próprio saldo`,
       impactoRs: 0,
       impacto: `${brl(t.saldoOciosoRs)} em estoque`,
       aba: 'agressoras',
@@ -114,8 +114,8 @@ export function parecerExecutivo(r, c) {
       .join(', ');
     recs.push({
       prioridade: 'media',
-      titulo: `Captar UCs novas para ${plural(abaixoCarga.length, 'usina')} abaixo da carga mínima`,
-      detalhe: `Faltam ${mwh(falta)} MWh/mês de consumo para chegar a ${pct(minimo)}. Concentradas em ${porDist}. O rateio já usou as UCs sem saldo disponíveis na mesma concessão.`,
+      titulo: `Captar UCs para ${plural(abaixoCarga.length, 'usina')} abaixo da carga`,
+      detalhe: porDist,
       impactoRs: 0,
       impacto: `${mwh(falta)} MWh/mês`,
       aba: 'concessoes',
@@ -124,8 +124,8 @@ export function parecerExecutivo(r, c) {
   if (baixaPerf.length)
     recs.push({
       prioridade: 'media',
-      titulo: `Cobrar a geração de ${plural(baixaPerf.length, 'usina')} abaixo de ${pct(p.performanceMinima ?? 0.8)} de performance`,
-      detalhe: `A carga delas fica limitada a ${pct(minimo)} do contrato. Falta de geração que o rateio não resolve: ${mwh(t.faltaGeracaoNovoKwh)} MWh/mês.`,
+      titulo: `Cobrar geração de ${plural(baixaPerf.length, 'usina')} (performance < ${pct(p.performanceMinima ?? 0.8)})`,
+      detalhe: 'O rateio não resolve falta de geração',
       impactoRs: 0,
       impacto: `${mwh(t.faltaGeracaoNovoKwh)} MWh/mês`,
       aba: 'usinas',
@@ -133,8 +133,8 @@ export function parecerExecutivo(r, c) {
   if (proxy.length)
     recs.push({
       prioridade: 'baixa',
-      titulo: `Ler na base as faturas de ${plural(proxy.length, 'usina')}`,
-      detalhe: 'Sem a fatura da usina, a injetada usa 100% da gerada. Com a fatura lida, o crédito do rateio fica exato.',
+      titulo: `Faturas de ${plural(proxy.length, 'usina')} faltando na base`,
+      detalhe: 'Injetada estimada pela gerada',
       impactoRs: 0,
       impacto: 'qualidade do dado',
       aba: 'validacao',

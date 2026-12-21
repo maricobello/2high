@@ -22,7 +22,7 @@ describe("parecer executivo", () => {
     expect(p.kpis.map((k: any) => k.k)).toEqual(["economia", "semCredito", "carga", "validacao"]);
     expect(p.kpis[0].valor).toBe(`R$ ${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(Math.round(c.total.recuperavelRs))}`);
     expect(p.kpis[3].valor).toBe("Sim");
-    expect(p.manchete).toContain("reduz o consumo pago sem crédito");
+    expect(p.manchete).toContain("economiza");
   });
 
   it("ordena as recomendações por prioridade e impacto, e aponta o método melhor", () => {
@@ -31,14 +31,14 @@ describe("parecer executivo", () => {
     const ordem = { alta: 0, media: 1, baixa: 2 } as const;
     const prios = p.recomendacoes.map((x: any) => ordem[x.prioridade as keyof typeof ordem]);
     expect([...prios].sort((a, b) => a - b)).toEqual(prios);
-    expect(p.recomendacoes[0].titulo).toBe("Protocolar o novo rateio nas distribuidoras");
+    expect(p.recomendacoes[0].titulo).toBe("Protocolar o novo rateio");
     if (c.metodoMelhor) expect(p.recomendacoes.some((x: any) => x.titulo.startsWith("Usar o método"))).toBe(true);
   });
 
   it("erro de validação vem primeiro e bloqueia", () => {
     const comErro = { ...r, validacoes: [...r.validacoes, { codigo: "V08", severidade: "erro", descricao: "Ponte do saldo não fecha", detalhe: "" }] };
     const p: any = parecerExecutivo(comErro, curvaAgressoras(comErro, null));
-    expect(p.recomendacoes[0].titulo).toMatch(/^Corrigir 1 erro/);
+    expect(p.recomendacoes[0].titulo).toBe("Corrigir 1 erro de validação");
     expect(p.kpis[3].valor).toBe("Não");
   });
 
@@ -46,7 +46,7 @@ describe("parecer executivo", () => {
     const u = { ...r.usinas[0], cargaNova: 0.5, contratadaKwhMes: 100000 };
     const r2 = { ...r, usinas: [u, ...r.usinas.slice(1)] };
     const p: any = parecerExecutivo(r2, curvaAgressoras(r2, null));
-    const rec = p.recomendacoes.find((x: any) => x.titulo.startsWith("Captar UCs novas"));
+    const rec = p.recomendacoes.find((x: any) => x.titulo.startsWith("Captar UCs"));
     expect(rec).toBeTruthy();
     expect(rec.impacto).toBe("40 MWh/mês");
   });
