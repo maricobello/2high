@@ -341,8 +341,8 @@ function cardComparacao(r) {
   const outro = state.alt.metodo;
   return `<div class="card comp"><div class="card-h"><h2>Comparação de métodos</h2><span class="hint">mesmos dados, mesmas regras; muda só o cálculo do percentual</span>
     <button class="btn sm right" id="btnTrocaMetodo" data-m="${outro}">Usar ${outro === 'otimizado' ? 'o otimizado' : 'a fórmula clássica'}</button></div>
-    <div class="card-b"><div class="grid-wrap"><table class="grid"><thead><tr><th></th><th class="num">${NOME_METODO.classico}${a.metodo === 'classico' ? ' · em uso' : ''}</th><th class="num">${NOME_METODO.otimizado}${a.metodo === 'otimizado' ? ' · em uso' : ''}</th></tr></thead>
-    <tbody>${linhas.map(([n, fmt, f, dir]) => { const m = melhor(f, dir); return `<tr><td>${n}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="card-b"><div class="grid-wrap"><table class="grid"><thead><tr><th></th><th class="num" style="white-space:normal">${NOME_METODO.classico}${a.metodo === 'classico' ? ' · em uso' : ''}</th><th class="num" style="white-space:normal">${NOME_METODO.otimizado}${a.metodo === 'otimizado' ? ' · em uso' : ''}</th></tr></thead>
+    <tbody>${linhas.map(([n, fmt, f, dir]) => { const m = melhor(f, dir); return `<tr><td style="white-space:normal;min-width:130px">${n}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="note">${leitura}</p></div></div>`;
 }
 /** Cenário Estável × regra ALFA, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
