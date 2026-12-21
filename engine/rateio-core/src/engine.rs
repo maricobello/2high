@@ -11,7 +11,7 @@ use crate::validacao;
 const EPS: f64 = 1e-9;
 
 /// Nome canônico da distribuidora: caixa-alta, só letras e números ("Enel-SP" = "ENEL SP").
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_uppercase()).collect()
 }
 
@@ -384,7 +384,8 @@ pub fn calcular(e: &Entrada) -> Resultado {
 
     // ---------- 2. duplicidade: entre as linhas que sobrevivem, fica a de maior rateio
     let mut por_inst: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for i in (0..ucs.len()).filter(|&i| candidata[i]) {
+    // só linhas que sobrevivem aos critérios: UC cuja outra linha já foi zerada por critério não é duplicidade
+    for i in (0..ucs.len()).filter(|&i| candidata[i] && criterio[i].is_none()) {
         por_inst.entry(ucs[i].instalacao.clone()).or_default().push(i);
     }
     let multi: BTreeSet<String> = por_inst.iter().filter(|(_, v)| v.len() > 1).map(|(k, _)| k.clone()).collect();
@@ -551,7 +552,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
             .iter()
             .filter(|u| u.contratada_kwh_mes > EPS)
             .map(|u| (u, soma_h(&membros[&u.id]) / u.contratada_kwh_mes))
-            .filter(|(_, carga)| *carga + EPS < p.carga_minima)
+            .filter(|(_, carga)| *carga + TOL_CARGA < p.carga_minima)
             .collect();
         // prioridade: usina com crédito sobrando (injetada − compensável) antes da que já consome mais do que
         // gera (lá a UC nova só divide o mesmo crédito); depois a mais longe da carga mínima
@@ -661,7 +662,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
             .enumerate()
             .filter(|(_, u)| u.contratada_kwh_mes > EPS)
             .map(|(i, u)| (i, soma_h(&membros[&u.id]) / u.contratada_kwh_mes))
-            .filter(|(_, c)| *c + EPS < p.carga_minima)
+            .filter(|(_, c)| *c + TOL_CARGA < p.carga_minima)
             .collect();
         abaixo.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         'rec: for (ir, _) in abaixo {
@@ -956,16 +957,18 @@ fn resumir_concessoes(
     linhas: &[Linha],
     pool: &BTreeMap<String, Vec<Candidato>>,
 ) -> Vec<Concessao> {
-    let mut chaves: Vec<String> = vec![];
+    // agrupa pelo nome canônico ("Enel SP" = "ENEL-SP"); exibe a primeira grafia encontrada
+    let mut chaves: Vec<(String, String)> = vec![];
     for u in usinas {
-        if !chaves.contains(&u.distribuidora) {
-            chaves.push(u.distribuidora.clone());
+        let k = norm(&u.distribuidora);
+        if !chaves.iter().any(|(c, _)| *c == k) {
+            chaves.push((k, u.distribuidora.clone()));
         }
     }
     chaves
         .into_iter()
-        .map(|d| {
-            let us: Vec<&UsinaResultado> = usinas.iter().filter(|u| u.distribuidora == d).collect();
+        .map(|(k, d)| {
+            let us: Vec<&UsinaResultado> = usinas.iter().filter(|u| norm(&u.distribuidora) == k).collect();
             let ids: BTreeSet<&str> = us.iter().map(|u| u.id.as_str()).collect();
             let ls: Vec<&Linha> = linhas.iter().filter(|l| ids.contains(l.usina_id.as_str())).collect();
             // saldo por instalação, contado uma vez na concessão
@@ -983,7 +986,7 @@ fn resumir_concessoes(
             let saldo_atual = uniq(&|l| l.pct_atual > EPS);
             let saidas = uniq(&|l| l.pct_atual > EPS && !novo_set.contains(l.instalacao.as_str()));
             let entradas = uniq(&|l| l.pct_novo > EPS && !atual_set.contains(l.instalacao.as_str()));
-            let restante = pool.get(&norm(&d)).map(|v| v.as_slice()).unwrap_or(&[]);
+            let restante = pool.get(&k).map(|v| v.as_slice()).unwrap_or(&[]);
             let contratada: f64 = us.iter().map(|u| u.contratada_kwh_mes).sum();
             let comp_atual: f64 = comp_unico(ls.iter().copied().filter(|l| l.pct_atual > EPS));
             let comp_novo: f64 = us.iter().map(|u| u.compensavel_novo_kwh).sum();
@@ -1024,7 +1027,8 @@ fn kpis(ctx: &Ctx, usinas: &[UsinaResultado], linhas: &[Linha], proj: &[Projecao
     let total = proj.iter().find(|x| x.escopo == "TOTAL");
     let soma = |f: &dyn Fn(&PontoProjecao) -> f64| total.map(|t| t.pontos.iter().map(f).sum()).unwrap_or(0.0);
     let inj: f64 = usinas.iter().map(|u| u.injetada_media_kwh).sum();
-    let gerado = inj * p.horizonte_meses as f64;
+    // mesma base da sobra: injeção mês a mês (previsão sazonal quando houver)
+    let gerado: f64 = ctx.usinas.iter().map(|u| (0..p.horizonte_meses as usize).map(|k| ctx.injetada_mes(u, k)).sum::<f64>()).sum();
     let sobra_atual = soma(&|x| x.sobra_atual_kwh);
     let sobra_novo = soma(&|x| x.sobra_novo_kwh);
     let contratada: f64 = usinas.iter().map(|u| u.contratada_kwh_mes).sum();

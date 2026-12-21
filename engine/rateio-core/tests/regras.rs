@@ -583,3 +583,40 @@ fn otimizado_soma_100_e_nao_da_credito_acima_do_consumo_quando_o_consumo_cobre_a
     assert!((soma - 100.0).abs() < 1e-9, "soma {soma}");
     assert!(r.linhas.iter().all(|l| l.credito_novo_kwh >= l.compensavel_kwh_mes - 1e-6));
 }
+
+// ---------- auditoria original, itens 9 a 11
+
+#[test]
+fn concessao_com_grafias_diferentes_vira_um_resumo_so() {
+    let r = calcular(&entrada(
+        vec![usina("1", "Enel SP", 10_000.0, 9_500.0), usina("2", "ENEL-SP", 10_000.0, 9_500.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 9_200.0, "Enel SP"), uc("b", Some("2"), 100.0, 0.0, 9_200.0, "ENEL-SP")],
+    ));
+    assert_eq!(r.concessoes.len(), 1);
+    assert_eq!(r.concessoes[0].usinas, 2);
+    // projeção: TOTAL + 1 concessão + 2 usinas
+    assert_eq!(r.projecoes.len(), 4);
+}
+
+#[test]
+fn eficiencia_usa_a_mesma_sazonalidade_da_sobra() {
+    // média 1.000/mês, mas a previsão concentra 2.000 kWh no 1º mês e zero nos outros:
+    // a sobra (1.500) e a geração (2.000) ficam na mesma base → eficiência 25%
+    let mut u = usina("1", "D", 600.0, 1_000.0);
+    u.injetada_prevista_kwh = vec![2_000.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let r = calcular(&entrada(vec![u], vec![uc("a", Some("1"), 100.0, 0.0, 500.0, "D")]));
+    assert!((r.kpis.eficiencia_nova - 0.25).abs() < 1e-6, "eficiência {}", r.kpis.eficiencia_nova);
+}
+
+#[test]
+fn uc_com_a_outra_linha_zerada_por_criterio_pode_ser_liberada() {
+    // "dup" também está na usina 1 como outra distribuidora (zerada por critério): não é duplicidade de verdade,
+    // então pode ser liberada pela usina 2 (performance 70%, carga 120%)
+    let mut ucs = vec![uc("dup", Some("1"), 10.0, 0.0, 3_000.0, "OUTRA"), uc("x", Some("1"), 90.0, 0.0, 9_000.0, "D")];
+    ucs.push(uc("dup", Some("2"), 25.0, 0.0, 3_000.0, "D"));
+    for i in 0..9 { ucs.push(uc(&format!("c{i}"), Some("2"), 75.0 / 9.0, 500.0, 1_000.0, "D")); }
+    let r = calcular(&entrada(vec![usina("1", "D", 10_000.0, 9_500.0), usina("2", "D", 10_000.0, 7_000.0)], ucs));
+    let l = linha(&r, "2", "dup");
+    assert_eq!(l.motivo, Motivo::LiberadaPerformance, "{:?}", l.motivo);
+    assert!((r.usinas[1].carga_nova - 0.90).abs() < 1e-9, "carga {}", r.usinas[1].carga_nova);
+}

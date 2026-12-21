@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::engine::Ctx;
+use crate::engine::{norm, Ctx};
 use crate::model::*;
 
 const EPS: f64 = 1e-9;
@@ -47,7 +47,7 @@ impl RefTarifa {
         let mut todas = Vec::new();
         for l in linhas.iter().filter(|l| ok(l.tarifa_rs_kwh)) {
             todas.push(l.tarifa_rs_kwh);
-            let d = dist_usina.get(l.usina_id.as_str()).copied().unwrap_or("").trim().to_uppercase();
+            let d = norm(dist_usina.get(l.usina_id.as_str()).copied().unwrap_or(""));
             if !d.is_empty() {
                 por.entry(d).or_default().push(l.tarifa_rs_kwh);
             }
@@ -61,7 +61,7 @@ impl RefTarifa {
     }
 
     fn referencia(&self, distribuidora: &str) -> Option<f64> {
-        self.dist.get(&distribuidora.trim().to_uppercase()).copied().or(self.geral)
+        self.dist.get(&norm(distribuidora)).copied().or(self.geral)
     }
 
     /// Tarifa do cálculo: a da base se plausível; senão a referência; sem nada, a padrão.
@@ -225,9 +225,10 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
     }
 
     // escopos: TOTAL, cada distribuidora, cada usina
+    // concessões pelo nome canônico; o escopo leva a primeira grafia encontrada
     let mut escopos: Vec<String> = vec!["TOTAL".into()];
     for u in ctx.usinas.iter() {
-        if !escopos.contains(&u.distribuidora) {
+        if !escopos.iter().skip(1).any(|e| norm(e) == norm(&u.distribuidora)) {
             escopos.push(u.distribuidora.clone());
         }
     }
@@ -248,7 +249,7 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                 match (e, u.usina_atual) {
                     ("TOTAL", Some(_)) => true,
                     (_, Some(id)) if eh_usina => id == e,
-                    (_, Some(id)) => dist_usina.get(id).copied() == Some(e),
+                    (_, Some(id)) => dist_usina.get(id).map(|d| norm(d) == norm(e)).unwrap_or(false),
                     _ => false,
                 }
             };
@@ -256,7 +257,7 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                 match (e, u.usina_nova) {
                     ("TOTAL", Some(_)) => true,
                     (_, Some(id)) if eh_usina => id == e,
-                    (_, Some(id)) => dist_usina.get(id).copied() == Some(e),
+                    (_, Some(id)) => dist_usina.get(id).map(|d| norm(d) == norm(e)).unwrap_or(false),
                     _ => false,
                 }
             };
@@ -337,12 +338,17 @@ pub struct Universo {
 
 pub fn universo(ctx: &Ctx, linhas: &[Linha]) -> Universo {
     let ucs = montar_filtro(ctx, linhas, true);
+    // mesma sazonalidade da projeção
+    let n = ctx.p.horizonte_meses as usize;
+    let saz = fatores_sazonais(ctx, n);
+    let inj: BTreeMap<&str, f64> = ctx.usinas.iter().map(|u| (u.id.as_str(), ctx.injetada(u))).collect();
     let mut r = Universo::default();
     for u in ucs.values() {
         let (mut sa, mut sn) = (u.saldo, u.saldo);
-        for _ in 0..ctx.p.horizonte_meses {
-            passo(&mut sa, u.credito_atual, u.h);
-            passo(&mut sn, u.credito_novo, u.h);
+        for k in 0..n {
+            let (ca, cn) = credito_mes(u, &inj, &saz, k);
+            passo(&mut sa, ca, u.h);
+            passo(&mut sn, cn, u.h);
         }
         r.saldo_fim_atual += sa;
         r.saldo_fim_novo += sn;
