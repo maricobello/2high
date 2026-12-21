@@ -23,6 +23,10 @@ pub fn backtest(ctx: &Ctx, e: &Entrada, linhas: &[Linha]) -> Option<Backtest> {
         }
     }
     let injetada: BTreeMap<&str, f64> = ctx.usinas.iter().map(|u| (u.id.as_str(), ctx.injetada(u))).collect();
+    // mesma tarifa da projeção: a implausível da base vale a mediana da distribuidora
+    let refs = crate::projecao::RefTarifa::de(ctx, linhas);
+    let dist: BTreeMap<&str, &str> = ctx.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.as_str())).collect();
+    let tarifa = |l: &Linha| refs.tarifa(l.tarifa_rs_kwh, dist.get(l.usina_id.as_str()).copied().unwrap_or(""));
     let estavel = |inst: &str| por_inst.get(inst).and_then(|u| u.estabilidade()).is_some_and(|cv| cv <= ctx.p.cv_estavel);
     let cenario = |pct: &dyn Fn(&Linha) -> f64| -> CenarioBacktest {
         // crédito do mês por instalação (soma das usinas) e tarifa da linha
@@ -32,11 +36,8 @@ pub fn backtest(ctx: &Ctx, e: &Entrada, linhas: &[Linha]) -> Option<Backtest> {
             if c <= 0.0 {
                 continue;
             }
-            let t = credito.entry(l.instalacao.as_str()).or_insert((0.0, l.tarifa_rs_kwh));
+            let t = credito.entry(l.instalacao.as_str()).or_insert((0.0, tarifa(l)));
             t.0 += c;
-            if t.1 <= 0.0 {
-                t.1 = l.tarifa_rs_kwh;
-            }
         }
         let total: f64 = credito.values().map(|(c, _)| c).sum();
         let em_estaveis: f64 = credito.iter().filter(|(i, _)| estavel(i)).map(|(_, (c, _))| c).sum();

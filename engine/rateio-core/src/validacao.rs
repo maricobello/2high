@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::engine::{br, mesma_distribuidora};
+use crate::engine::{br, mesma_distribuidora, norm};
 use crate::model::*;
 
 const EPS: f64 = 1e-9;
@@ -164,8 +164,9 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
 
     // V08 ponte do saldo por concessão
     let ponte_ok = r.concessoes.iter().all(|c| {
-        let proj = r.projecoes.iter().find(|x| x.escopo == c.distribuidora);
-        proj.map(|x| (x.abertura_novo_kwh - c.saldo_abertura_novo_kwh).abs() < 1.0).unwrap_or(true)
+        // mesma concessão pelo nome canônico; sem projeção da concessão, a ponte não é dada como fechada
+        let proj = r.projecoes.iter().find(|x| x.escopo != "TOTAL" && norm(&x.escopo) == norm(&c.distribuidora));
+        proj.map(|x| (x.abertura_novo_kwh - c.saldo_abertura_novo_kwh).abs() < 1.0).unwrap_or(false)
     });
     out.push(v(
         "V08",
@@ -177,7 +178,7 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
 
     // V09 totais da concessão = soma das usinas
     let tot_ok = r.concessoes.iter().all(|c| {
-        let s: f64 = r.usinas.iter().filter(|u| u.distribuidora == c.distribuidora).map(|u| u.compensavel_novo_kwh).sum();
+        let s: f64 = r.usinas.iter().filter(|u| norm(&u.distribuidora) == norm(&c.distribuidora)).map(|u| u.compensavel_novo_kwh).sum();
         (s - c.compensavel_novo_kwh).abs() < 0.5
     });
     out.push(v(
@@ -202,12 +203,12 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
         .sum();
     out.push(v(
         "V10",
-        "Saldo que vence antes de ser consumido (validade 60 meses)",
+        &format!("Saldo que vence antes de ser consumido (validade {} meses)", br(p.validade_credito_meses, 0)),
         ok_ou(vencer.is_empty(), Severidade::Alerta),
         if vencer.is_empty() {
             "nenhuma UC".into()
         } else {
-            format!("{} UCs; ≈ {} kWh acima de 60 meses de consumo: avaliar transferência de saldo/encerramento", vist.len(), br(kwh, 0))
+            format!("{} UCs; ≈ {} kWh acima de {} meses de consumo: avaliar transferência de saldo/encerramento", vist.len(), br(kwh, 0), br(p.validade_credito_meses, 0))
         },
         FONTE_LEI14300,
     ));

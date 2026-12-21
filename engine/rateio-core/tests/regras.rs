@@ -736,3 +736,29 @@ fn cenario_estavel_mantem_liberadas_da_tim_antes_das_novas() {
     assert!(!r.linhas.iter().any(|l| l.motivo == Motivo::NovaSemSaldo && l.acao == Acao::Incluir), "nenhuma nova entra no lugar delas");
     assert!(!r.linhas.iter().any(|l| l.motivo_texto.contains("disponível para outros projetos")));
 }
+
+#[test]
+fn backtest_usa_a_mesma_tarifa_plausivel_da_projecao() {
+    // UC "a" com tarifa absurda na base (R$ 50/kWh): na comparação em R$ vale a referência (0,90), como na projeção
+    let mut a = com_historico(uc("a", Some("1"), 50.0, 0.0, 500.0, "D"), &[500.0; 4]);
+    a.tarifa_rs_kwh = 50.0;
+    let b = com_historico(uc("b", Some("1"), 50.0, 0.0, 500.0, "D"), &[500.0; 4]);
+    let r = calcular(&entrada(vec![usina("1", "D", 1_100.0, 1_000.0)], vec![a, b]));
+    let bt = r.backtest.expect("com histórico");
+    assert!((bt.atual.economia_rs_mes - 900.0).abs() < 1e-6, "R$ {}", bt.atual.economia_rs_mes);
+}
+
+#[test]
+fn totais_e_ponte_da_concessao_com_grafias_diferentes_entre_usinas() {
+    // duas usinas da mesma concessão escritas de jeitos diferentes: V08 e V09 somam as duas
+    let r = calcular(&entrada(
+        vec![usina("1", "Enel SP", 1000.0, 1000.0), usina("2", "ENEL-SP", 1000.0, 1000.0)],
+        vec![
+            uc("A", Some("1"), 100.0, 500.0, 950.0, "Enel SP"),
+            uc("B", Some("2"), 100.0, 300.0, 950.0, "ENEL-SP"),
+        ],
+    ));
+    assert_eq!(r.concessoes.len(), 1);
+    assert_eq!(validacao(&r, "V09").severidade, Severidade::Ok, "{}", validacao(&r, "V09").detalhe);
+    assert_eq!(validacao(&r, "V08").severidade, Severidade::Ok, "{}", validacao(&r, "V08").detalhe);
+}
