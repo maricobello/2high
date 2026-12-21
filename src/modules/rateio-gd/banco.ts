@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
+import { fotoVigente, type FotoVigente } from "./foto";
 import { escolherFoto, montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
 
 const banco = () => (env.databaseUrl ? getSql(env.databaseUrl) : null);
@@ -34,6 +35,8 @@ export interface EntradaDoBanco {
   empresa: string;
   /** Empresas com UCs guardadas na foto, com o nº de usinas (para o seletor da tela). */
   empresas: { nome: string; usinas: number }[];
+  /** Rateio em vigor na base, com os números como o relatório Unidade Rateio GD mostra (sem correção). */
+  foto?: FotoVigente | null;
 }
 
 /** Meses de previsão enviados ao motor (horizonte da projeção de saldo). */
@@ -203,7 +206,8 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   if (base !== competenciaPedida)
     avisos.unshift({ texto: `Sem UCs guardadas para ${competenciaPedida.slice(5)}/${competenciaPedida.slice(0, 4)}: rateio, média de injeção e previsão calculados com a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
   const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
-  return { entrada, competencia: competenciaPedida, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas };
+  const vigente = fotoVigente(usinas, ucs);
+  return { entrada, competencia: competenciaPedida, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas, foto: vigente };
 }
 
 export interface CicloSalvo {
