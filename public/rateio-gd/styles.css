@@ -65,6 +65,11 @@ button, input, select { font: inherit; color: inherit; }
 .oh-ico.cal1 { color: orangered; }
 .oh-ico.cal2 { color: #000; }
 .oh-ico.sino { background: none; color: var(--primary); min-width: 30px; margin-right: 8px; }
+.oh-ico.sino { position: relative; }
+.sino-n { position: absolute; top: 2px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #d62828; color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.sino-pop { position: fixed; z-index: 60; width: min(320px, calc(100vw - 16px)); padding: 12px 14px; background: #fff; border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 13px; }
+.sino-pop p { margin: 6px 0 8px; color: #444; }
+.sino-pop a { color: var(--primary); font-weight: 600; }
 .oh-ico.avatar { background: none; color: #1d3557; min-width: 40px; gap: 0; display: inline-flex; align-items: center; margin-right: 0; }
 .oh-ico.avatar .caret { color: var(--primary); font-size: 10px; margin-left: 2px; }
 .oh-emp { display: flex; align-items: center; width: 300px; height: 34px; margin-right: 16px; padding: 1.6px 1.6px 1.6px 8px; background: #e2e2e2; border-radius: 4px; }

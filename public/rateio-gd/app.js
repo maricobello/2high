@@ -186,6 +186,7 @@ function render() {
     <nav class="tabs" aria-label="Telas do rateio">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" ${tab === k || (tab === 'usina' && k === 'usinas') ? 'class="active" aria-current="page"' : ''}>${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}${k === 'duplicados' && duplicadosNaFoto().length ? `<span class="count">${duplicadosNaFoto().length}</span>` : ''}</a>`).join('')}</nav>
     <div id="tab"></div>`;
   const el = $('#tab');
+  atualizarSino();
   ({ visao, usinas: telaUsinas, agressoras: telaAgressoras, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, duplicados: telaDuplicados, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
   $('#btnDossie').onclick = () => exportarDossie();
@@ -674,8 +675,40 @@ function duplicadosNaFoto() {
     .map((g) => ({ ...g, usinas: [...g.usinas].map(([id, pct]) => ({ id, nome: nomes.get(id) || id, pct })).sort((a, b) => b.pct - a.pct) }))
     .sort((a, b) => a.instalacao.localeCompare(b.instalacao));
 }
+/** Sino do topo: os cadastros duplicados da base ficam como notificação (não bloqueiam o rateio). */
+function atualizarSino() {
+  const b = document.querySelector('.oh-ico.sino');
+  if (!b) return;
+  const n = state.entrada ? duplicadosNaFoto().length : (state.duplicados?.abertas?.length || 0);
+  b.innerHTML = ICO.sino + (n ? `<span class="sino-n">${n > 999 ? '999+' : nf0.format(n)}</span>` : '');
+  b.title = n ? `Notificações: ${nf0.format(n)} UC(s) em mais de uma usina na base` : 'Notificações';
+  b.setAttribute('aria-expanded', document.querySelector('.sino-pop') ? 'true' : 'false');
+  b.onclick = (ev) => {
+    ev.stopPropagation();
+    const aberto = document.querySelector('.sino-pop');
+    if (aberto) { aberto.remove(); b.setAttribute('aria-expanded', 'false'); return; }
+    const d = document.createElement('div');
+    d.className = 'sino-pop'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Notificações');
+    d.innerHTML = n
+      ? `<strong>Cadastros duplicados na base</strong><p>${nf0.format(n)} UC(s) com rateio em mais de uma usina. No novo rateio cada uma fica numa usina só; a correção do cadastro é na base.</p><a href="#/rateio/duplicados">Ver lista</a>`
+      : '<p>Nenhuma notificação.</p>';
+    const r = b.getBoundingClientRect();
+    d.style.top = `${Math.round(r.bottom + 6)}px`;
+    d.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right - 8))}px`;
+    document.body.appendChild(d);
+    b.setAttribute('aria-expanded', 'true');
+    const fechar = (e) => {
+      if (e.type === 'keydown' && e.key !== 'Escape') return;
+      if (e.type === 'click' && d.contains(e.target) && e.target.tagName !== 'A') return;
+      d.remove(); b.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('click', fechar); document.removeEventListener('keydown', fechar);
+    };
+    setTimeout(() => { document.addEventListener('click', fechar); document.addEventListener('keydown', fechar); });
+  };
+}
 async function carregarDuplicados() {
   try { state.duplicados = await api(`/api/admin/rateio-gd/duplicados?empresa=${encodeURIComponent(state.empresa)}`); } catch (e) { state.duplicados = { erro: e.message }; }
+  atualizarSino();
   if (location.hash.includes('/duplicados')) render();
 }
 function telaDuplicados(el) {
