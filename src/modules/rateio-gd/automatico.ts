@@ -43,6 +43,6 @@ export async function rateioDoDia(competencia: string, empresaPedida: string = E
     dados.competenciaDados ?? competencia,
     acharDuplicados(dados.entrada.ucs, (uid) => nomes.get(uid) ?? `Usina ${uid}`),
     new Set(nomes.keys()),
-  ).catch(() => null);
+  ).catch((e) => console.error("[rateio-gd] cadastros duplicados não registrados:", e instanceof Error ? e.message : e));
   return { id, ucs: r.linhas.length, usinas: r.usinas.length, erros: r.validacoes.filter((v) => v.severidade === "erro").length, empresa };
 }

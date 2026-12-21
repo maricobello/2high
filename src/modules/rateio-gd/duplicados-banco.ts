@@ -12,11 +12,14 @@ export async function registrarDuplicados(empresa: string, competencia: string, 
   const abertasAntes = await sql<{ chave: string; instalacao: string; usinas: Duplicidade["usinas"] }[]>`
     select chave, instalacao, usinas from rateio_duplicidades where empresa = ${empresa} and corrigida_em is null`;
   const { corrigidas } = compararDuplicados(abertasAntes, atuais, usinasNaFoto);
+  // uma gravação só para todas (centenas de UCs): uma ida ao banco por UC estoura o tempo da função
+  const lote = atuais.map((d) => ({ chave: d.chave, instalacao: d.instalacao, usinas: d.usinas }));
   await sql.begin(async (tx) => {
-    for (const d of atuais)
+    if (lote.length)
       await tx`
         insert into rateio_duplicidades (empresa, chave, instalacao, usinas, competencia)
-        values (${empresa}, ${d.chave}, ${d.instalacao}, ${tx.json(d.usinas as never)}, ${`${competencia}-01`})
+        select ${empresa}, x.chave, x.instalacao, x.usinas, ${`${competencia}-01`}::date
+          from jsonb_to_recordset(${tx.json(lote as never)}::jsonb) as x(chave text, instalacao text, usinas jsonb)
         on conflict (empresa, chave) do update set
           instalacao = excluded.instalacao, usinas = excluded.usinas, competencia = excluded.competencia, ultima_vez = now(),
           -- voltou a aparecer depois de corrigida: reabre com nova data de início
