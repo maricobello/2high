@@ -58,6 +58,19 @@ const cabecalho = (d: Awaited<ReturnType<typeof entradaDoBanco>>) => ({
   // avisos gerais (UCs novas, foto usada) primeiro; depois os de cada usina
   avisos_dos_dados: [...d.avisos.filter((a) => !a.usina), ...d.avisos.filter((a) => a.usina)].slice(0, 15).map((a) => (a.usina ? `${a.usina}: ${a.texto}` : a.texto)),
   total_avisos: d.avisos.length,
+  // a foto vigente como a base mostra (Unidade Rateio GD): para conferir com o export
+  foto_vigente: d.foto
+    ? {
+        usinas: d.foto.usinas,
+        linhas: d.foto.linhas,
+        linhas_com_rateio: d.foto.comRateio,
+        ucs_distintas: d.foto.ucsDistintas,
+        saldo_com_sinal_kwh: Math.round(d.foto.saldoKwh * 100) / 100,
+        saldo_sem_sinal_kwh: Math.round(d.foto.saldoAbsKwh * 100) / 100,
+        linhas_negativas: d.foto.negativos.linhas,
+        negativos_kwh: Math.round(d.foto.negativos.kwh * 100) / 100,
+      }
+    : null,
 });
 
 export function registrarFerramentas(server: Servidor) {
