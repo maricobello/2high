@@ -4,6 +4,7 @@
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
 import { deveParar, linhasDaRodada, progressoColeta } from './progresso.js';
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
+import { parecerExecutivo } from './parecer.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -432,6 +433,18 @@ function cardEstavel(r) {
     <tbody>${linhas.map(([n, fmt, f, dir]) => { const b = melhorIdx(f, dir); return `<tr><td style="white-space:normal;min-width:150px">${n}</td>${cols.map((c, i) => `<td class="num ${i === b ? 'melhor' : ''}">${fmt(c)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
     <p class="note">${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.</p></div></div>`;
 }
+/** Parecer executivo: manchete, 4 números que decidem e recomendações em ordem de impacto. */
+function cardParecer(r) {
+  const pe = parecerExecutivo(r, curvaAgressoras(r, state.alt?.res || null));
+  const PRIO = { alta: 'Alta', media: 'Média', baixa: 'Baixa' };
+  return `<section class="card parecer" aria-labelledby="parecerTit">
+    <div class="parecer-topo"><span class="parecer-rot">Parecer executivo · ${compBR(r.competencia)}</span><h2 id="parecerTit">${esc(pe.manchete)}</h2>
+      <p class="parecer-aviso">Sugestão de rateio: só passa a valer depois de protocolada e aprovada pela distribuidora. Valores estimados pela tarifa de cada UC.</p></div>
+    <div class="parecer-kpis">${pe.kpis.map((x) => `<div class="pk ${x.tom}"><span class="pk-rot">${esc(x.rotulo)}</span><b class="pk-val">${esc(x.valor)}${x.unidade ? `<small>${esc(x.unidade)}</small>` : ''}</b><span class="pk-apoio">${esc(x.apoio)}</span></div>`).join('')}</div>
+    <div class="parecer-recs"><h3>Recomendações <span class="hint">em ordem de prioridade e impacto</span></h3>
+      <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><div class="rec-txt"><a href="#/rateio/${x.aba}"><b>${esc(x.titulo)}</b></a><span>${esc(x.detalhe)}</span></div><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('') || '<li class="rec baixa"><div class="rec-txt"><b>Nada a fazer neste ciclo.</b></div></li>'}</ol></div>
+  </section>`;
+}
 function visao(el) {
   const r = state.res, k = r.kpis, p = r.params;
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
@@ -444,6 +457,8 @@ function visao(el) {
     ...r.validacoes.filter((v) => v.severidade === 'alerta' && !['V11', 'V12'].includes(v.codigo)).map((v) => ({ c: '', t: v.descricao, d: v.detalhe })),
   ];
   el.innerHTML = `
+  ${cardParecer(r)}
+  <h2 class="secao-tit">Indicadores do rateio</h2>
   <div class="kpis">
     ${kpi('Carga dos contratos', pct(k.cargaNova), `atual ${pct(k.cargaAtual)} · mínimo ${pct(p.cargaMinima)}`, k.usinasAbaixoCarga ? { c: 'down', t: `${k.usinasAbaixoCarga} usina(s) abaixo do mínimo` } : { c: 'up', t: 'todas as usinas ≥ mínimo' }, 'accent')}
     ${kpi('Eficiência do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)} · crédito compensado ÷ gerado`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent')}
