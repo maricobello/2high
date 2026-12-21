@@ -141,7 +141,7 @@ function home(c, grupo) {
 // ---------------------------------------------------------------- roteamento
 const TABS = [
   ['visao', 'Visão geral'], ['usinas', 'Usinas'], ['agressoras', 'Usinas agressoras'], ['analise', 'Análise do Rateio'], ['projecao', 'Projeção de saldo'],
-  ['previsao', 'Previsão'], ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['dados', 'Parâmetros e dados'],
+  ['previsao', 'Previsão'], ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['duplicados', 'Cadastros duplicados'], ['dados', 'Parâmetros e dados'],
 ];
 function render() {
   renderMenu();
@@ -174,10 +174,10 @@ function render() {
           </div></div>
       </div>
     </div>
-    <nav class="tabs" aria-label="Telas do rateio">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" ${tab === k || (tab === 'usina' && k === 'usinas') ? 'class="active" aria-current="page"' : ''}>${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}</a>`).join('')}</nav>
+    <nav class="tabs" aria-label="Telas do rateio">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" ${tab === k || (tab === 'usina' && k === 'usinas') ? 'class="active" aria-current="page"' : ''}>${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}${k === 'duplicados' && duplicadosNaFoto().length ? `<span class="count">${duplicadosNaFoto().length}</span>` : ''}</a>`).join('')}</nav>
     <div id="tab"></div>`;
   const el = $('#tab');
-  ({ visao, usinas: telaUsinas, agressoras: telaAgressoras, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, dados }[tab] || visao)(el);
+  ({ visao, usinas: telaUsinas, agressoras: telaAgressoras, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, duplicados: telaDuplicados, dados }[tab] || visao)(el);
   $('#btnImportar').onclick = () => $('#fileInput').click();
   $('#btnDossie').onclick = () => exportarDossie();
   const dd = $('#ddExport');
@@ -606,6 +606,51 @@ function validacao(el) {
   <p class="note" style="margin-top:10px">Fundamentos regulatórios extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação.</p>`;
 }
 
+// ---------------------------------------------------------------- cadastros duplicados na base
+// UC com rateio > 0 em mais de uma usina na foto. A ferramenta só aponta: a correção é feita na base.
+const chaveDup = (inst) => String(inst).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+function duplicadosNaFoto() {
+  const nomes = new Map(state.entrada.usinas.map((u) => [u.id, u.nome]));
+  const por = new Map();
+  for (const u of state.entrada.ucs) {
+    if (!u.usinaId || !(u.pctAtual > 0)) continue;
+    const k = chaveDup(u.instalacao);
+    if (!k) continue;
+    const g = por.get(k) || { chave: k, instalacao: u.instalacao, usinas: new Map() };
+    g.usinas.set(u.usinaId, (g.usinas.get(u.usinaId) || 0) + u.pctAtual);
+    por.set(k, g);
+  }
+  return [...por.values()].filter((g) => g.usinas.size > 1)
+    .map((g) => ({ ...g, usinas: [...g.usinas].map(([id, pct]) => ({ id, nome: nomes.get(id) || id, pct })).sort((a, b) => b.pct - a.pct) }))
+    .sort((a, b) => a.instalacao.localeCompare(b.instalacao));
+}
+async function carregarDuplicados() {
+  try { state.duplicados = await api(`/api/admin/rateio-gd/duplicados?empresa=${encodeURIComponent(state.empresa)}`); } catch (e) { state.duplicados = { erro: e.message }; }
+  if (location.hash.includes('/duplicados')) render();
+}
+function telaDuplicados(el) {
+  const r = state.res;
+  const lista = duplicadosNaFoto();
+  const hist = new Map((state.duplicados?.abertas || []).map((d) => [d.chave, d]));
+  const corrigidas = state.duplicados?.corrigidas || [];
+  const data = (iso) => (iso ? new Date(iso).toLocaleDateString('pt-BR') : '—');
+  const fica = (d) => {
+    const l = r.linhas.find((x) => chaveDup(x.instalacao) === d.chave && x.pctNovo > 0);
+    return l ? esc(r.usinas.find((u) => u.id === l.usinaId)?.nome || l.usinaId) : '<span class="note">nenhuma (zerada por critério)</span>';
+  };
+  const usinasTxt = (us) => us.map((u) => `${esc(u.nome)} <span class="note">(${nf2.format(u.pct)}%)</span>`).join('<br>');
+  el.innerHTML = `
+    <div class="card"><div class="card-h"><h2>Abertas · corrigir na base</h2><span class="hint">${lista.length} UC(s) com rateio em mais de uma usina na foto de ${compBR(r.competencia)}</span></div>
+    ${lista.length ? `<div class="table-wrap" style="max-height:520px"><table class="grid"><thead><tr><th>Instalação</th><th>Usinas na base (% atual)</th><th>Fica no novo rateio</th><th>Aberta desde</th><th>Situação</th></tr></thead><tbody>${lista
+      .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${fica(d)}</td><td>${data(hist.get(d.chave)?.primeiraVez)}</td><td><span class="pill alerta">⚠ Corrigir na base</span></td></tr>`)
+      .join('')}</tbody></table></div>` : '<div class="card-b"><p>Nenhuma UC com rateio em mais de uma usina nesta foto.</p></div>'}</div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Corrigidas</h2><span class="hint">sumiram da foto da base nos últimos 90 dias</span></div>
+    ${corrigidas.length ? `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Estava em</th><th>Aberta em</th><th>Corrigida em</th></tr></thead><tbody>${corrigidas
+      .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${data(d.primeiraVez)}</td><td><span class="pill ok">✓ ${data(d.corrigidaEm)}</span></td></tr>`)
+      .join('')}</tbody></table></div>` : `<div class="card-b"><p class="note">${state.duplicados?.erro ? `Não foi possível ler o histórico: ${esc(state.duplicados.erro)}` : state.aferi ? 'Nenhuma correção registrada ainda. A rotina diária confere a foto da base e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).'}</p></div>`}</div>
+    <p class="note" style="margin-top:10px">A ferramenta só lê a base: aponta a duplicidade e acompanha a correção. No novo rateio a UC fica numa usina só (motivo "Atendida pela usina X").</p>`;
+}
+
 function dados(el) {
   const p = state.entrada.params;
   const campo = (k, lbl, step, ajuda, fator = 1) => `<label>${lbl}<input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+(p[k] * fator).toFixed(4)}"><small>${ajuda}</small></label>`;
@@ -914,6 +959,7 @@ async function trocarEmpresa(e) {
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
   const ok = await carregarAferi(state.entrada.competencia, state.entrada.params);
   await carregarRotina();
+  carregarDuplicados();
   if (ok) return recalcular(`Empresa ${nomeEmpresa(e)} · ${nf0.format(state.entrada.usinas.length)} usinas`);
   toast(`Sem UCs guardadas de ${nomeEmpresa(e)} nesta competência. Clique em "Coletar agora" para buscar na base.`, 7000);
   render();
@@ -1125,6 +1171,7 @@ if (state.aferi) {
   if (!ok) state.entrada.competencia = competenciaAnterior();
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
   carregarRotina();
+  carregarDuplicados();
   $('#btnColetar').onclick = coletarAgora;
   $('#empresa').onchange = (e) => trocarEmpresa(e.target.value);
   $('#btnSalvar').onclick = salvarRateio;

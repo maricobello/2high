@@ -6,6 +6,8 @@ import "server-only";
 import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { entradaDoBanco, salvarCiclo } from "./banco";
+import { acharDuplicados } from "./duplicados";
+import { registrarDuplicados } from "./duplicados-banco";
 import { EMPRESA_PADRAO, TODAS_EMPRESAS } from "./empresa";
 import { motor } from "./motor";
 
@@ -34,5 +36,13 @@ export async function rateioDoDia(competencia: string, empresaPedida: string = E
     const sql = getSql(env.databaseUrl);
     await sql`delete from rateio_gd_ciclos where criado_por = 'rotina' and id <> ${id} and competencia = ${`${competencia}-01`} and criado_em::date = (now() at time zone 'America/Sao_Paulo')::date and coalesce(params->>'empresa', ${EMPRESA_PADRAO}) = ${empresa}`;
   }
+  // cadastros duplicados na base (só aponta; a correção é na base): abre os de hoje, fecha os que sumiram
+  const nomes = new Map(dados.entrada.usinas.map((u) => [u.id, u.nome]));
+  await registrarDuplicados(
+    empresa,
+    dados.competenciaDados ?? competencia,
+    acharDuplicados(dados.entrada.ucs, (uid) => nomes.get(uid) ?? `Usina ${uid}`),
+    new Set(nomes.keys()),
+  ).catch(() => null);
   return { id, ucs: r.linhas.length, usinas: r.usinas.length, erros: r.validacoes.filter((v) => v.severidade === "erro").length, empresa };
 }

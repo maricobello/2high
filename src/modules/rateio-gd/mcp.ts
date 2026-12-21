@@ -11,6 +11,7 @@ import { coletar, competenciaAnterior, lerConfig, ultimaColeta } from "@/modules
 import { rateioDoDia } from "./automatico";
 import { entradaDoBanco, listarCiclos } from "./banco";
 import { cicloDaEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
+import { listarDuplicados } from "./duplicados-banco";
 import { motor } from "./motor";
 import { detalheUsina, resumoAgressoras, resumoRateio } from "./resumo-mcp";
 
@@ -154,6 +155,22 @@ export function registrarFerramentas(server: Servidor) {
       annotations: leitura,
     },
     async ({ limite }) => texto(await listarCiclos(limite ?? 20)),
+  );
+
+  server.registerTool(
+    "cadastros_duplicados",
+    {
+      title: "Cadastros duplicados na base",
+      description:
+        "UCs com rateio em mais de uma usina na base (cadastro duplicado): as abertas, com as usinas e o % em cada uma e desde quando, e as corrigidas nos últimos 90 dias. A ferramenta só aponta; a correção é feita na base. Atualiza na rotina diária.",
+      inputSchema: z.object({ empresa: EMPRESA }),
+      annotations: leitura,
+    },
+    async ({ empresa }) => {
+      const emp = empresaPedida(empresa);
+      const d = await listarDuplicados(emp);
+      return texto({ empresa: emp, abertas: d.abertas.length, corrigidas_90_dias: d.corrigidas.length, lista_abertas: d.abertas, lista_corrigidas: d.corrigidas });
+    },
   );
 
   server.registerTool(
