@@ -7,7 +7,7 @@ import "server-only";
 import { z } from "zod";
 import type { createMcpHandler } from "mcp-handler";
 import { env } from "@/lib/env";
-import { coletar, competenciaAnterior, lerConfig, ultimaColeta } from "@/modules/base/coleta";
+import { coletar, coletarHistoricoFaturas, competenciaAnterior, lerConfig, mesesAntes, ultimaColeta } from "@/modules/base/coleta";
 import { rateioDoDia } from "./automatico";
 import { entradaDoBanco, listarCiclos } from "./banco";
 import { cicloDaEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
@@ -239,6 +239,30 @@ export function registrarFerramentas(server: Servidor) {
         });
       } catch (e) {
         return falha(`Coleta não concluída: ${e instanceof Error ? e.message : "falha"}`);
+      }
+    },
+  );
+
+  server.registerTool(
+    "coletar_historico_faturas",
+    {
+      title: "Histórico de faturas por UC (somente leitura)",
+      description:
+        "Busca na base (só consulta) as faturas UC a UC dos meses fechados anteriores à competência, para medir a estabilidade do consumo de cada UC. Grava só as faturas por UC; não muda a foto do rateio. Cada chamada dura até ~50 s; chame de novo enquanto houver pendentes.",
+      inputSchema: z.object({
+        competencia: COMP,
+        empresa: EMPRESA,
+        meses: z.number().int().min(1).max(12).optional().describe("Quantos meses antes da competência (padrão 5: com a foto, fecha 6 meses)."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ competencia, empresa, meses }) => {
+      const comp = competencia ?? competenciaAnterior();
+      try {
+        const h = await coletarHistoricoFaturas(mesesAntes(comp, meses ?? 5), { empresa: empresaPedida(empresa) });
+        return texto({ ...h, concluido: h.pendentes === 0, proximo_passo: h.pendentes ? "Ainda há pendentes: chame coletar_historico_faturas de novo." : "Histórico completo." });
+      } catch (e) {
+        return falha(`Histórico não concluído: ${e instanceof Error ? e.message : "falha"}`);
       }
     },
   );
