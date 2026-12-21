@@ -504,3 +504,82 @@ fn carteira_da_concessao_respeita_o_titular_da_uc() {
     assert_eq!(r.usinas[1].realocadas_entrada, 0);
     assert!(r.linhas.iter().filter(|l| l.usina_id == "2" && l.pct_novo > 0.0).all(|l| l.instalacao.starts_with('b')));
 }
+
+// ---------- releitura do motor: um teste por comportamento documentado no TDD (seção 9)
+
+#[test]
+fn saldo_de_exatamente_12_meses_fica() {
+    // a regra zera só acima de 12 meses (estrito)
+    let r = calcular(&entrada(vec![usina("1", "D", 1_100.0, 1_000.0)], vec![uc("a", Some("1"), 100.0, 12_000.0, 1_000.0, "D")]));
+    assert_eq!(linha(&r, "1", "a").acao, Acao::Manter);
+}
+
+#[test]
+fn uso_do_saldo_so_quando_o_consumo_passa_da_injecao() {
+    let p = Params::default();
+    // carga cabe na injeção: L = 0, M = H
+    assert_eq!(colunas_lm(1_000.0, 500.0, false, &p), (0.0, 500.0));
+    // carga passa da injeção: L = 30% do saldo
+    let (l, m) = colunas_lm(1_000.0, 500.0, true, &p);
+    assert!((l - 300.0).abs() < 1e-9 && (m - 200.0).abs() < 1e-9);
+    // L maior que H: M = 10% de H
+    assert_eq!(colunas_lm(3_000.0, 500.0, true, &p).1, 50.0);
+}
+
+#[test]
+fn liberada_sem_destino_fica_disponivel_para_outros_projetos() {
+    // performance 70% e carga 120%, sozinha na concessão: as liberadas não têm para onde ir
+    let ucs: Vec<Uc> = (0..12).map(|i| uc(&format!("a{i}"), Some("1"), 100.0 / 12.0, 0.0, 1_000.0, "D")).collect();
+    let r = calcular(&entrada(vec![usina("1", "D", 10_000.0, 7_000.0)], ucs));
+    let lib: Vec<&Linha> = r.linhas.iter().filter(|l| l.motivo == Motivo::LiberadaPerformance).collect();
+    assert_eq!(lib.len(), 3);
+    assert!(lib.iter().all(|l| l.pct_novo == 0.0 && l.motivo_texto.contains("disponível para outros projetos")));
+}
+
+#[test]
+fn listada_com_zero_sem_vaga_nao_aparece_e_segue_com_zero() {
+    // usina já acima da carga mínima: a UC com 0% não entra e não vira linha
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 9_500.0, "D"), uc("z", Some("1"), 0.0, 0.0, 300.0, "D")],
+    ));
+    assert!(!r.linhas.iter().any(|l| l.instalacao == "z" && l.pct_novo > 0.0));
+}
+
+#[test]
+fn empate_de_duplicidade_vai_para_a_usina_com_credito_sobrando() {
+    // mesmo % nas duas: U2 tem crédito sobrando (injeção maior que o consumo), U1 não
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 9_000.0), usina("2", "D", 10_000.0, 9_500.0)],
+        vec![
+            uc("a", Some("1"), 50.0, 0.0, 9_000.0, "D"),
+            uc("dup", Some("1"), 50.0, 0.0, 500.0, "D"),
+            uc("b", Some("2"), 50.0, 0.0, 8_000.0, "D"),
+            uc("dup", Some("2"), 50.0, 0.0, 500.0, "D"),
+        ],
+    ));
+    assert!(linha(&r, "2", "dup").pct_novo > 0.0);
+    assert_eq!(linha(&r, "1", "dup").motivo, Motivo::Duplicidade);
+}
+
+#[test]
+fn otimizado_soma_100_e_nao_da_credito_acima_do_consumo_quando_o_consumo_cobre_a_injecao() {
+    let otimizado = |ucs: Vec<Uc>| {
+        let mut e = entrada(vec![usina("1", "D", 10_000.0, 9_500.0)], ucs);
+        e.params.metodo = Metodo::Otimizado;
+        calcular(&e)
+    };
+    // consumo (10.000) cobre a injeção (9.500): ninguém recebe acima do próprio consumo
+    let r = otimizado(vec![uc("a", Some("1"), 50.0, 2_000.0, 4_000.0, "D"), uc("b", Some("1"), 50.0, 0.0, 6_000.0, "D")]);
+    let soma: f64 = r.linhas.iter().map(|l| l.pct_novo).sum();
+    assert!((soma - 100.0).abs() < 1e-9, "soma {soma}");
+    for l in r.linhas.iter().filter(|l| l.pct_novo > 0.0) {
+        // tolerância: 0,01 p.p. de arredondamento da injeção
+        assert!(l.credito_novo_kwh <= l.compensavel_kwh_mes + 0.0001 * 9_500.0 + 1e-6, "{} {}", l.instalacao, l.credito_novo_kwh);
+    }
+    // consumo (9.000) abaixo da injeção: a sobra vai proporcional ao consumo, e a soma continua 100%
+    let r = otimizado(vec![uc("a", Some("1"), 50.0, 2_000.0, 4_000.0, "D"), uc("b", Some("1"), 50.0, 0.0, 5_000.0, "D")]);
+    let soma: f64 = r.linhas.iter().map(|l| l.pct_novo).sum();
+    assert!((soma - 100.0).abs() < 1e-9, "soma {soma}");
+    assert!(r.linhas.iter().all(|l| l.credito_novo_kwh >= l.compensavel_kwh_mes - 1e-6));
+}
