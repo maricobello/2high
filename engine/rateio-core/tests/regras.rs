@@ -781,3 +781,17 @@ fn uc_em_duas_usinas_com_saldo_diferente_usa_um_saldo_so() {
     assert!((c.saldo_atual_kwh - 1100.0).abs() < 1e-6, "saldo da concessão {}", c.saldo_atual_kwh);
     assert!(r.linhas.iter().filter(|l| l.instalacao == "A").all(|l| (l.saldo_kwh - 800.0).abs() < 1e-6));
 }
+
+#[test]
+fn saldo_negativo_do_base_e_credito_sem_o_sinal() {
+    // a distribuidora grava o crédito com sinal negativo ("36,65-"): é crédito a favor da UC,
+    // não dívida (não existe saldo devedor em kWh no SCEE). Vale o valor sem o sinal.
+    let r = calcular(&entrada(
+        vec![usina("1", "LIGHT", 1000.0, 1000.0)],
+        vec![uc("A", Some("1"), 50.0, -300.0, 500.0, "LIGHT"), uc("B", Some("1"), 50.0, 0.0, 500.0, "LIGHT")],
+    ));
+    let a = r.linhas.iter().find(|l| l.instalacao == "A").unwrap();
+    assert!((a.saldo_kwh - 300.0).abs() < 1e-6, "saldo da UC A {}", a.saldo_kwh);
+    assert!((r.concessoes[0].saldo_atual_kwh - 300.0).abs() < 1e-6, "saldo da concessão {}", r.concessoes[0].saldo_atual_kwh);
+    assert_eq!(validacao(&r, "V08").severidade, Severidade::Ok, "{}", validacao(&r, "V08").detalhe);
+}

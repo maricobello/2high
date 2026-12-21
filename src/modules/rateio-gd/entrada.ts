@@ -9,7 +9,7 @@
  *  - contratada = tabela de contratos da ALFA (rateio_contratos, "tabela do Analista"); sem
  *    contrato na tabela, a média da energia estimada da base no mesmo período. Divergência
  *    > 5% entre a tabela e a base vira aviso para conferir o cadastro na base.
- *  - saldo = foto da tela Unidade Rateio GD na competência; negativo conta como 0 (no motor).
+ *  - saldo = foto da tela Unidade Rateio GD na competência; negativo é crédito com o sinal da distribuidora e vale sem o sinal (no motor).
  *  - UCs novas só da base de faturas do mês (rateio_ucs_candidatas, importada na Aferi): entram
  *    sem usina; o motor só aloca as sem saldo, na usina da mesma concessão que precisa de carga.
  *    Candidata que já está no rateio da base (qualquer usina) fica de fora: nenhuma UC em 2 usinas.

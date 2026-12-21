@@ -325,9 +325,9 @@ pub fn calcular(e: &Entrada) -> Resultado {
     // ---------- 0. normalização
     let mut ucs: Vec<Uc> = e.ucs.clone();
     for u in ucs.iter_mut() {
-        if u.saldo_kwh < 0.0 {
-            u.saldo_kwh = 0.0;
-        }
+        // saldo negativo é crédito gravado com sinal ("36,65-" na fatura): vale sem o sinal
+        // (não existe saldo devedor em kWh no SCEE; resposta da distribuidora, protocolo de nov/2026)
+        u.saldo_kwh = u.saldo_kwh.abs();
         if u.compensavel_kwh_mes < 0.0 {
             u.compensavel_kwh_mes = 0.0;
         }

@@ -32,7 +32,7 @@ export interface FotoVigente {
   saldoKwh: number;
   /** Soma do saldo sem o sinal: é o "saldo absoluto" do export Unidade Rateio GD da base. */
   saldoAbsKwh: number;
-  /** Linhas com saldo negativo na base (no rateio contam como 0). */
+  /** Linhas com saldo negativo na base: crédito gravado com sinal; no rateio contam sem o sinal. */
   negativos: { linhas: number; kwh: number };
   compensavelKwhMes: number;
   porUsina: FotoUsina[];

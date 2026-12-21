@@ -494,7 +494,7 @@ function telaVigente(el) {
     ${kpi('Usinas', nf0.format(f.usinas), 'com UCs no rateio da base')}
     ${kpi('Linhas (Unidade Rateio GD)', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com percentual > 0`, null, 'accent')}
     ${kpi('UCs distintas', nf0.format(f.ucsDistintas), `${nf0.format(f.emMaisDeUmaUsina)} em mais de uma usina`)}
-    ${kpi('Saldo de créditos', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(Math.round(f.saldoAbsKwh))} kWh sem o sinal, igual ao "saldo absoluto" do export · ${nf0.format(f.negativos.linhas)} ${f.negativos.linhas === 1 ? 'linha negativa' : 'linhas negativas'} (${nf0.format(Math.round(f.negativos.kwh))} kWh) ${f.negativos.linhas === 1 ? 'conta' : 'contam'} como 0 no rateio` : 'soma do saldo de todas as linhas')}
+    ${kpi('Saldo de créditos', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(Math.round(f.saldoAbsKwh))} kWh sem o sinal, igual ao "saldo absoluto" do export · ${nf0.format(f.negativos.linhas)} ${f.negativos.linhas === 1 ? 'linha negativa' : 'linhas negativas'} (${nf0.format(Math.round(-f.negativos.kwh))} kWh) com o sinal da distribuidora: são crédito e contam sem o sinal no rateio` : 'soma do saldo de todas as linhas')}
     ${kpi('Consumo compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, 'média da base, todas as linhas')}
   </div>
   <div class="grid-2">
