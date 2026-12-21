@@ -487,10 +487,18 @@ function telaAgressoras(el) {
   const bt = $('#btnMetodoAgr', el);
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
 }
+/** Selo da injeção: meses do período com a fatura da própria usina lida na base (só "validada" se todos). */
+function seloInjecao(id) {
+  const f = state.entrada?.usinas?.find((x) => String(x.id) === String(id))?.faturaUsina;
+  if (!f) return '<span class="note">—</span>';
+  if (!f.meses) return '<span class="pill erro" title="Sem fatura da usina lida na base: injeção estimada">✕ sem fatura</span>';
+  if (f.meses >= f.periodo) return `<span class="pill ok" title="Fatura da usina lida em todos os meses do período">✓ ${f.meses}/${f.periodo}</span>`;
+  return `<span class="pill alerta" title="Fatura da usina lida em ${f.meses} de ${f.periodo} meses; a média usa só os meses com fatura">⚠ ${f.meses}/${f.periodo}</span>`;
+}
 function tabelaUsinas(us) {
   const p = state.res.params;
-  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">UCs</th><th class="num">Incluir</th><th class="num">Zerar</th><th class="num">Saldo (MWh)</th><th>Situação</th></tr></thead><tbody>${us
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${u.alertas.filter((a) => !a.startsWith('Rateio atual')).length ? '<span class="pill alerta">⚠ atenção</span>' : '<span class="pill ok">✓ ok</span>'}</td></tr>`)
+  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th title="Meses com a fatura da usina lida na base / meses do período">Fatura da usina</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">UCs</th><th class="num">Incluir</th><th class="num">Zerar</th><th class="num">Saldo (MWh)</th><th>Situação</th></tr></thead><tbody>${us
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td>${seloInjecao(u.id)}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${u.alertas.filter((a) => !a.startsWith('Rateio atual')).length ? '<span class="pill alerta">⚠ atenção</span>' : '<span class="pill ok">✓ ok</span>'}</td></tr>`)
     .join('')}</tbody></table>`;
 }
 const bindUsinaRows = (el) => $$('tr[data-usina]', el).forEach((tr) => (tr.onclick = () => (location.hash = `#/rateio/usina/${encodeURIComponent(tr.dataset.usina)}`)));
@@ -519,7 +527,7 @@ function telaUsina(id) {
   ${u.alertas.length ? `<div class="alerts" style="margin-bottom:12px">${u.alertas.map((a) => `<div class="alert"><div>${esc(a)}</div></div>`).join('')}</div>` : ''}
   <div class="bloco">
     <div class="mini"><h3>Usina: geração × contrato</h3><div class="kv"><span></span><span class="h">kWh/mês</span><span class="h"></span>
-      ${row('Contratada', kwh(u.contratadaKwhMes), '')}${row('Gerada (média)', kwh(u.geradaMediaKwh), pct(u.performance))}${row(u.injetadaProxy ? 'Injetada (proxy)' : 'Injetada (faturas)', kwh(u.injetadaMediaKwh), '')}</div></div>
+      ${row('Contratada', kwh(u.contratadaKwhMes), '')}${row('Gerada (média)', kwh(u.geradaMediaKwh), pct(u.performance))}${row(u.injetadaProxy ? 'Injetada (proxy)' : 'Injetada (faturas)', kwh(u.injetadaMediaKwh), seloInjecao(u.id))}</div></div>
     <div class="mini"><h3>Consumo e carga</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
       ${row('Compensável (kWh/mês)', kwh(u.compensavelAtualKwh), kwh(u.compensavelNovoKwh))}${row('Carga do contrato', pct(u.cargaAtual), pct(u.cargaNova))}${row('Total concessão', pct(conc.cargaAtual), pct(conc.cargaNova))}</div></div>
     <div class="mini"><h3>Saldo (kWh)</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>

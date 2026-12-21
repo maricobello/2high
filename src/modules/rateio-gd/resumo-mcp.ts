@@ -18,8 +18,19 @@ export function resumoKpis(k: Record<string, number> | undefined) {
   return o;
 }
 
+/**
+ * Selo da injeção: quantos meses do período têm a fatura da própria usina lida na base. Só "validada"
+ * quando todos têm; "parcial" mostra quantos; sem nenhuma, a injeção é estimada (não validada).
+ */
+export function seloInjecao(f: { meses: number; periodo: number } | undefined) {
+  if (!f) return null;
+  if (!f.meses) return { status: "sem_fatura" as const, texto: "sem fatura da usina: injeção estimada, não validada" };
+  if (f.meses >= f.periodo) return { status: "validada" as const, texto: `validada pela fatura da usina em todos os ${f.periodo} meses` };
+  return { status: "parcial" as const, texto: `fatura da usina em ${f.meses} de ${f.periodo} meses; média só dos meses com fatura` };
+}
+
 /** Visão da competência: indicadores, validação, usinas e comparação entre os dois métodos. */
-export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: number } = {}) {
+export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: number; faturaUsina?: Map<string, { meses: number; periodo: number }> } = {}) {
   const validacoes = (r?.validacoes ?? []) as { severidade: string; codigo: string; descricao: string }[];
   const usinas = ((r?.usinas ?? []) as Res[]).map((u) => ({
     id: u.id,
@@ -31,6 +42,7 @@ export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: numb
     contratada_kwh_mes: r0(u.contratadaKwhMes),
     injetada_media_kwh: r0(u.injetadaMediaKwh),
     injetada_estimada: !!u.injetadaProxy,
+    ...(opcoes.faturaUsina ? { injecao_validada: seloInjecao(opcoes.faturaUsina.get(String(u.id))) } : {}),
     ucs_atual: u.ucsAtual,
     ucs_novo: u.ucsNovo,
     incluidas: u.incluidas,
@@ -51,6 +63,14 @@ export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: numb
       ok: validacoes.filter((v) => v.severidade === "ok").length,
       itens: validacoes.slice(0, 30),
     },
+    ...(opcoes.faturaUsina
+      ? {
+          injecao_por_fatura: (() => {
+            const st = usinas.map((u: Res) => u.injecao_validada?.status);
+            return { validadas: st.filter((x) => x === "validada").length, parciais: st.filter((x) => x === "parcial").length, sem_fatura: st.filter((x) => x === "sem_fatura").length };
+          })(),
+        }
+      : {}),
     total_usinas: usinas.length,
     usinas: usinas.slice(0, max),
     usinas_omitidas: Math.max(0, usinas.length - max),

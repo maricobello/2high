@@ -108,7 +108,8 @@ export function registrarFerramentas(server: Servidor) {
     async ({ competencia, empresa, metodo, max_usinas }) => {
       const { dados, r, alt } = await calcular(competencia, empresa, metodo);
       if (!r) return semDados(competencia, empresa, dados.disponiveis);
-      return texto({ ...cabecalho(dados), ...resumoRateio(r, alt, { maxUsinas: max_usinas ?? 150 }) });
+      const faturaUsina = new Map(dados.entrada!.usinas.filter((u) => u.faturaUsina).map((u) => [u.id, u.faturaUsina!]));
+      return texto({ ...cabecalho(dados), ...resumoRateio(r, alt, { maxUsinas: max_usinas ?? 150, faturaUsina }) });
     },
   );
 

@@ -140,6 +140,8 @@ export interface EntradaMotor {
     titularCnpjRaiz: string;
     /** Injeção prevista mês a mês a partir do mês seguinte (kWh); vazio = média. */
     injetadaPrevistaKwh?: number[];
+    /** Meses do período com a fatura da usina lida na base (injeção registrada) × meses do período. */
+    faturaUsina?: { meses: number; periodo: number };
   }[];
   ucs: {
     instalacao: string;
@@ -350,6 +352,7 @@ export function montarEntrada(
         geradaMediaKwh: r2(gerada),
         injetadaMediaKwh: r2(injetada),
         periodoMedia: periodo,
+        faturaUsina: m.meses ? { meses: m.meses, periodo: m.meses + m.semLeitura } : { meses: 0, periodo: 0 },
         potenciaKw: 0,
         modalidade: "autoconsumo_remoto",
         titularCnpjRaiz: "",

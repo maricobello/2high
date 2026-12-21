@@ -337,3 +337,14 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(escolherFoto(cob, "2026-12").base).toBe("2026-12");
   });
 });
+
+describe("selo da injeção pela fatura da usina", () => {
+  it("só crava validada quando todos os meses têm fatura da usina", async () => {
+    const { seloInjecao } = await import("@/modules/rateio-gd/resumo-mcp");
+    expect(seloInjecao({ meses: 10, periodo: 10 })?.status).toBe("validada");
+    expect(seloInjecao({ meses: 5, periodo: 10 })?.status).toBe("parcial");
+    expect(seloInjecao({ meses: 5, periodo: 10 })?.texto).toContain("5 de 10");
+    expect(seloInjecao({ meses: 0, periodo: 0 })?.status).toBe("sem_fatura");
+    expect(seloInjecao(undefined)).toBeNull();
+  });
+});
