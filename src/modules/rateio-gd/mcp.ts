@@ -311,7 +311,7 @@ export function registrarFerramentas(server: Servidor) {
         estavel_menos_tim_rs_periodo: r2(dif * tim.backtest.meses),
         tempo_ms,
         metodologia:
-          "Crédito do mês = rateio × injetada média da usina; compensado no consumo real do próprio mês (faturas por UC, escaladas para a média do compensável do rateio), pela tarifa de cada UC. UC em duas usinas compensa uma vez. O Estável muda só a ordem de escolha das UCs que completam a carga (estáveis primeiro, depois sem histórico, por último instáveis); regras ALFA e carga mínima iguais.",
+          "Crédito do mês = rateio × injetada média da usina; compensado no consumo real do próprio mês (faturas por UC, escaladas para a média do compensável do rateio), pela tarifa de cada UC. UC em duas usinas compensa uma vez. O Estável muda só a ordem de escolha das UCs que completam a carga: dentro de cada tipo (liberadas da ALFA antes de novas, como na regra ALFA), estáveis primeiro, depois sem histórico, por último instáveis; regras ALFA e carga mínima iguais.",
       });
     },
   );

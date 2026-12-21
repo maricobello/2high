@@ -619,14 +619,21 @@ pub fn calcular(e: &Entrada) -> Resultado {
                         Some(b) => {
                             let pk = cands[k].origem.is_some();
                             let pb = cands[b].origem.is_some();
+                            // regra ALFA primeiro (liberadas antes de novas); a estabilidade só desempata dentro do mesmo tipo
                             let (ck, cb) = (classe_estabilidade(&cands[k].uc, p), classe_estabilidade(&cands[b].uc, p));
-                            if ck != cb {
+                            if pk != pb {
+                                if pk {
+                                    Some(k)
+                                } else {
+                                    Some(b)
+                                }
+                            } else if ck != cb {
                                 if ck < cb {
                                     Some(k)
                                 } else {
                                     Some(b)
                                 }
-                            } else if (pk && !pb) || (pk == pb && h > cands[b].uc.compensavel_kwh_mes) {
+                            } else if h > cands[b].uc.compensavel_kwh_mes {
                                 Some(k)
                             } else {
                                 Some(b)
@@ -645,9 +652,8 @@ pub fn calcular(e: &Entrada) -> Resultado {
                     .filter(|&k| cands[k].uc.compensavel_kwh_mes <= folga_teto + EPS)
                     .min_by(|&a, &b| {
                         let (pa, pb) = (cands[a].origem.is_some(), cands[b].origem.is_some());
-                        classe_estabilidade(&cands[a].uc, p)
-                            .cmp(&classe_estabilidade(&cands[b].uc, p))
-                            .then(pb.cmp(&pa))
+                        pb.cmp(&pa)
+                            .then(classe_estabilidade(&cands[a].uc, p).cmp(&classe_estabilidade(&cands[b].uc, p)))
                             .then(cands[a].uc.compensavel_kwh_mes.partial_cmp(&cands[b].uc.compensavel_kwh_mes).unwrap())
                     })
             };

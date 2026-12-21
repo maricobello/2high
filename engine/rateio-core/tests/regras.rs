@@ -719,3 +719,20 @@ fn uc_em_duas_usinas_compensa_uma_vez_so_no_backtest() {
     assert!((b.atual.aproveitado_kwh_mes - 1_600.0).abs() < 1e-6, "{}", b.atual.aproveitado_kwh_mes);
     assert!((b.atual.sobra_kwh_mes - 400.0).abs() < 1e-6);
 }
+
+#[test]
+fn cenario_estavel_mantem_liberadas_da_tim_antes_das_novas() {
+    // U1 libera 3 UCs instáveis (performance 70%); U2 precisa de 3.000 kWh; há 3 UCs novas estáveis na base.
+    // Regra ALFA: a liberada (transferência interna) vem antes da nova; o Estável só desempata dentro do mesmo tipo.
+    let instavel = [500.0, 1_500.0, 500.0, 1_500.0, 1_000.0, 1_000.0];
+    let mut ucs = vec![];
+    for i in 0..12 { ucs.push(com_historico(uc(&format!("a{i}"), Some("1"), 100.0 / 12.0, 0.0, 1_000.0, "D"), &instavel)); }
+    for i in 0..6 { ucs.push(uc(&format!("b{i}"), Some("2"), 100.0 / 6.0, 0.0, 1_000.0, "D")); }
+    for i in 0..3 { ucs.push(com_historico(uc(&format!("n{i}"), None, 0.0, 0.0, 1_000.0, "D"), &[1_000.0; 6])); }
+    let mut e = entrada(vec![usina("1", "D", 10_000.0, 7_000.0), usina("2", "D", 10_000.0, 9_500.0)], ucs);
+    e.params.prioridade_estavel = true;
+    let r = calcular(&e);
+    assert_eq!(r.usinas[1].realocadas_entrada, 3, "as 3 liberadas da U1 vão para a U2");
+    assert!(!r.linhas.iter().any(|l| l.motivo == Motivo::NovaSemSaldo && l.acao == Acao::Incluir), "nenhuma nova entra no lugar delas");
+    assert!(!r.linhas.iter().any(|l| l.motivo_texto.contains("disponível para outros projetos")));
+}
