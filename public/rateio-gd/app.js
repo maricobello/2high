@@ -494,13 +494,14 @@ function telaVigente(el) {
     ${kpi('Usinas', nf0.format(f.usinas), 'com UCs no rateio da base')}
     ${kpi('Linhas (Unidade Rateio GD)', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com percentual > 0`, null, 'accent')}
     ${kpi('UCs distintas', nf0.format(f.ucsDistintas), `${nf0.format(f.emMaisDeUmaUsina)} em mais de uma usina`)}
-    ${kpi('Saldo de créditos', `${mwh(f.saldoKwh)} <small>MWh</small>`, 'soma do saldo de todas as linhas')}
+    ${kpi('Saldo de créditos', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(Math.round(f.saldoAbsKwh))} kWh sem o sinal, igual ao "saldo absoluto" do export · ${nf0.format(f.negativos.linhas)} ${f.negativos.linhas === 1 ? 'linha negativa' : 'linhas negativas'} (${nf0.format(Math.round(f.negativos.kwh))} kWh) ${f.negativos.linhas === 1 ? 'conta' : 'contam'} como 0 no rateio` : 'soma do saldo de todas as linhas')}
     ${kpi('Consumo compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, 'média da base, todas as linhas')}
   </div>
   <div class="grid-2">
     <div class="card"><div class="card-h"><h2>Conferência com a base</h2></div><div class="card-b">
       <table class="grid conf"><tbody>
         <tr><td>Linhas lidas da base = linhas usadas no cálculo</td><td class="num">${nf0.format(pt.base)} = ${nf0.format(pt.lidas)}</td><td>${ok(pt.base === pt.lidas)}</td></tr>
+        ${f.negativos?.linhas ? `<tr><td>Saldo sem o sinal (export) = com o sinal + 2 × negativos</td><td class="num">${nf0.format(Math.round(f.saldoAbsKwh))} = ${nf0.format(Math.round(f.saldoKwh))} + ${nf0.format(Math.round(-2 * f.negativos.kwh))}</td><td>${ok(Math.abs(f.saldoAbsKwh - (f.saldoKwh - 2 * f.negativos.kwh)) < 1)}</td></tr>` : ''}
         <tr><td>Usinas com rateio somando 100% na base</td><td class="num">${somaOk} de ${f.usinas}</td><td>${somaOk === f.usinas ? ok(true) : `<span class="pill alerta" title="Soma diferente de 100% está assim no próprio base">⚠ ${f.usinas - somaOk} fora de 100%</span>`}</td></tr>
         <tr><td>Toda linha com rateio na base está na sugestão</td><td class="num">${nf0.format(pt.foraComRateio)} fora</td><td>${ok(pt.foraComRateio === 0)}</td></tr>
         <tr><td>Ponte base → sugestão fecha</td><td class="num">${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}</td><td>${ok(fechaPonte)}</td></tr>

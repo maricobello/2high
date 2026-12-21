@@ -15,6 +15,9 @@ describe("foto vigente (números como a base mostra)", () => {
     expect(f.linhas).toBe(4);
     expect(f.comRateio).toBe(3);
     expect(f.saldoKwh).toBe(145);
+    // export da base ("saldo absoluto"): soma sem o sinal; negativos à parte
+    expect(f.saldoAbsKwh).toBe(155);
+    expect(f.negativos).toEqual({ linhas: 1, kwh: -5 });
     expect(f.compensavelKwhMes).toBe(100);
     expect(f.ucsDistintas).toBe(3);
     expect(f.emMaisDeUmaUsina).toBe(1);

@@ -30,6 +30,10 @@ export interface FotoVigente {
   /** Instalações que aparecem em mais de uma usina. */
   emMaisDeUmaUsina: number;
   saldoKwh: number;
+  /** Soma do saldo sem o sinal: é o "saldo absoluto" do export Unidade Rateio GD da base. */
+  saldoAbsKwh: number;
+  /** Linhas com saldo negativo na base (no rateio contam como 0). */
+  negativos: { linhas: number; kwh: number };
   compensavelKwhMes: number;
   porUsina: FotoUsina[];
 }
@@ -45,6 +49,8 @@ export function fotoVigente(usinas: Pick<LinhaUsina, "id_usina" | "nome" | "dist
   for (const u of usinas)
     porId.set(Number(u.id_usina), { id: String(u.id_usina), nome: u.nome ?? `Usina ${u.id_usina}`, distribuidora: u.distribuidora ?? "", linhas: 0, comRateio: 0, somaPct: 0, saldoKwh: 0, compensavelKwhMes: 0 });
   const usinasDaUc = new Map<string, Set<number>>();
+  let saldoAbsKwh = 0;
+  const negativos = { linhas: 0, kwh: 0 };
   for (const l of ucs) {
     const id = Number(l.id_usina);
     let f = porId.get(id);
@@ -53,7 +59,13 @@ export function fotoVigente(usinas: Pick<LinhaUsina, "id_usina" | "nome" | "dist
     f.linhas++;
     if (p > 0) f.comRateio++;
     f.somaPct += p;
-    f.saldoKwh += n(l.saldo_kwh);
+    const saldo = n(l.saldo_kwh);
+    f.saldoKwh += saldo;
+    saldoAbsKwh += Math.abs(saldo);
+    if (saldo < 0) {
+      negativos.linhas++;
+      negativos.kwh += saldo;
+    }
     f.compensavelKwhMes += n(l.consumo_compensavel_medio_kwh);
     const k = chaveUc(l.instalacao) || l.instalacao;
     usinasDaUc.set(k, (usinasDaUc.get(k) ?? new Set()).add(id));
@@ -70,6 +82,8 @@ export function fotoVigente(usinas: Pick<LinhaUsina, "id_usina" | "nome" | "dist
     ucsDistintas: usinasDaUc.size,
     emMaisDeUmaUsina: [...usinasDaUc.values()].filter((s) => s.size > 1).length,
     saldoKwh: soma("saldoKwh"),
+    saldoAbsKwh,
+    negativos,
     compensavelKwhMes: soma("compensavelKwhMes"),
     porUsina,
   };
