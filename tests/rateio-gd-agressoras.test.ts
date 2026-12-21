@@ -172,3 +172,20 @@ describe("tarifa implausível da base (só no nosso cálculo)", () => {
     expect(refs.de("LIGHT")).toBe(refs.geral);
   });
 });
+
+describe("grafias diferentes da mesma distribuidora", () => {
+  it("'ENEL-SP' e 'Enel SP' viram uma concessão só, e a economia não muda com a grafia", () => {
+    const e = JSON.parse(gerarDemo(7));
+    const d0 = e.usinas[0].distribuidora;
+    const iguais = e.usinas.filter((u: { distribuidora: string }) => u.distribuidora === d0);
+    if (iguais.length < 2) return;
+    const res1 = JSON.parse(calcularRateio(JSON.stringify(e)));
+    const e2 = structuredClone(e);
+    const outra = d0.toLowerCase().replace(/ /g, "-");
+    e2.usinas[e2.usinas.findIndex((u: { distribuidora: string }) => u.distribuidora === d0 && u !== e2.usinas[0])].distribuidora = outra;
+    const res2 = JSON.parse(calcularRateio(JSON.stringify(e2)));
+    const c1 = curvaAgressoras(res1, null), c2 = curvaAgressoras(res2, null);
+    expect(c2.total.concessoesComProjecao).toBe(c1.total.concessoesComProjecao);
+    expect(c2.total.recuperavelRs).toBeCloseTo(c1.total.recuperavelRs, 0);
+  });
+});

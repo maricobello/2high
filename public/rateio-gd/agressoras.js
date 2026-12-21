@@ -36,7 +36,8 @@ export const TARIFA_FATOR = 3;
 const AMOSTRA_MIN = 5;
 
 const dentroDaFaixa = (t) => t >= TARIFA_MIN && t <= TARIFA_MAX;
-const chaveDist = (d) => String(d || '').trim().toUpperCase();
+/** Mesma chave do motor (norm): caixa-alta, só letras e números ("Enel-SP" = "ENEL SP"). */
+const chaveDist = (d) => String(d || '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
 
 /** Mediana das tarifas plausíveis por distribuidora (e a geral, para quem tem poucas UCs). */
 export function referenciasDeTarifa(linhas, distribuidoraDaUsina = new Map()) {
@@ -101,8 +102,9 @@ function mediasDaProjecao(p) {
 function caixaPorConcessao(itens, linhas, refs, proj, projAlt) {
   const usinasDe = new Map();
   for (const it of itens) {
-    if (!usinasDe.has(it.distribuidora)) usinasDe.set(it.distribuidora, []);
-    usinasDe.get(it.distribuidora).push(it);
+    const k = chaveDist(it.distribuidora);
+    if (!usinasDe.has(k)) usinasDe.set(k, []);
+    usinasDe.get(k).push(it);
   }
   const t = { semCreditoAtualRs: 0, semCreditoNovoRs: 0, semCreditoAltRs: projAlt ? 0 : null, creditoParadoAtualRs: 0, creditoParadoNovoRs: 0, faltaGeracaoAtualKwh: 0, faltaGeracaoNovoKwh: 0, concessoesComProjecao: 0 };
   for (const [d, its] of usinasDe) {
@@ -154,8 +156,10 @@ export function curvaAgressoras(r, alt = null) {
   }
   const refs = referenciasDeTarifa(linhas, new Map((r?.usinas || []).map((u) => [u.id, u.distribuidora])));
   const tarifaReferencia = refs.geral;
-  const proj = new Map((r?.projecoes || []).map((x) => [x.escopo, x]));
-  const projAlt = new Map((alt?.projecoes || []).map((x) => [x.escopo, x]));
+  // por usina (id) e por concessão (nome padronizado, como o motor agrupa)
+  const porEscopo = (lista) => new Map(lista.flatMap((x) => [[x.escopo, x], [chaveDist(x.escopo), x]]));
+  const proj = porEscopo(r?.projecoes || []);
+  const projAlt = porEscopo(alt?.projecoes || []);
 
   const itens = (r?.usinas || []).map((u) => {
     const ls = porUsina.get(u.id) || [];

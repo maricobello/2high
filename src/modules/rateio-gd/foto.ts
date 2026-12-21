@@ -17,6 +17,8 @@ export interface FotoUsina {
   somaPct: number;
   /** Soma do saldo como está na base (kWh; negativo entra como está). */
   saldoKwh: number;
+  /** Soma do saldo sem o sinal (o que vale no rateio e o que o export mostra). */
+  saldoAbsKwh: number;
   /** Soma do consumo compensável médio como está na base (kWh/mês). */
   compensavelKwhMes: number;
 }
@@ -47,20 +49,21 @@ export function fotoVigente(usinas: Pick<LinhaUsina, "id_usina" | "nome" | "dist
   const fator = emPontosPercentuais(ucs);
   const porId = new Map<number, FotoUsina>();
   for (const u of usinas)
-    porId.set(Number(u.id_usina), { id: String(u.id_usina), nome: u.nome ?? `Usina ${u.id_usina}`, distribuidora: u.distribuidora ?? "", linhas: 0, comRateio: 0, somaPct: 0, saldoKwh: 0, compensavelKwhMes: 0 });
+    porId.set(Number(u.id_usina), { id: String(u.id_usina), nome: u.nome ?? `Usina ${u.id_usina}`, distribuidora: u.distribuidora ?? "", linhas: 0, comRateio: 0, somaPct: 0, saldoKwh: 0, saldoAbsKwh: 0, compensavelKwhMes: 0 });
   const usinasDaUc = new Map<string, Set<number>>();
   let saldoAbsKwh = 0;
   const negativos = { linhas: 0, kwh: 0 };
   for (const l of ucs) {
     const id = Number(l.id_usina);
     let f = porId.get(id);
-    if (!f) porId.set(id, (f = { id: String(id), nome: `Usina ${id}`, distribuidora: "", linhas: 0, comRateio: 0, somaPct: 0, saldoKwh: 0, compensavelKwhMes: 0 }));
+    if (!f) porId.set(id, (f = { id: String(id), nome: `Usina ${id}`, distribuidora: "", linhas: 0, comRateio: 0, somaPct: 0, saldoKwh: 0, saldoAbsKwh: 0, compensavelKwhMes: 0 }));
     const p = n(l.percentual) * (fator.get(id) ?? 1);
     f.linhas++;
     if (p > 0) f.comRateio++;
     f.somaPct += p;
     const saldo = n(l.saldo_kwh);
     f.saldoKwh += saldo;
+    f.saldoAbsKwh += Math.abs(saldo);
     saldoAbsKwh += Math.abs(saldo);
     if (saldo < 0) {
       negativos.linhas++;
@@ -68,7 +71,7 @@ export function fotoVigente(usinas: Pick<LinhaUsina, "id_usina" | "nome" | "dist
     }
     f.compensavelKwhMes += n(l.consumo_compensavel_medio_kwh);
     const k = chaveUc(l.instalacao) || l.instalacao;
-    usinasDaUc.set(k, (usinasDaUc.get(k) ?? new Set()).add(id));
+    if (k) usinasDaUc.set(k, (usinasDaUc.get(k) ?? new Set()).add(id)); // linha sem instalação não vira UC
   }
   const porUsina = [...porId.values()]
     .filter((f) => f.linhas > 0)

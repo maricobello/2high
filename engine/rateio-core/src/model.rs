@@ -65,7 +65,7 @@ pub struct Uc {
     /// Rateio atual na base (p.p., 0–100).
     #[serde(default)]
     pub pct_atual: f64,
-    /// Saldo de créditos (foto do export). Negativo conta como 0.
+    /// Saldo de créditos (foto do export). Negativo é crédito gravado com sinal e vale sem o sinal.
     #[serde(default)]
     pub saldo_kwh: f64,
     /// Consumo compensável médio (consumo − custo de disponibilidade), kWh/mês.

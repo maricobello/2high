@@ -51,3 +51,18 @@ describe("parecer executivo", () => {
     expect(rec.impacto).toBe("40 MWh/mês");
   });
 });
+
+describe("parecer: ressalvas e casos vazios", () => {
+  it("alerta de concessão não conferida (V18) vira 'Com ressalvas'", () => {
+    const r2 = { ...r, validacoes: [...r.validacoes.filter((v: any) => v.severidade !== "erro"), { codigo: "V18", severidade: "alerta", descricao: "x", detalhe: "" }] };
+    const p: any = parecerExecutivo(r2, curvaAgressoras(r2, null));
+    expect(p.kpis[3].valor).toBe("Com ressalvas");
+    expect(p.kpis[3].apoio).toBe("V18");
+  });
+  it("sem usinas nem UCs não mostra NaN nem -0", () => {
+    const vazio = { ...r, usinas: [], linhas: [], projecoes: [], kpis: { ...r.kpis, cargaNova: 0, cargaAtual: 0, incluidas: 0, zeradas: 0, realocadas: 0 } };
+    const p: any = parecerExecutivo(vazio, curvaAgressoras(vazio, null));
+    const txt = JSON.stringify(p);
+    expect(txt).not.toMatch(/NaN|undefined|-0,0/);
+  });
+});

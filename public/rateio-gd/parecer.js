@@ -8,7 +8,7 @@ const nf = (d) => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: d, max
 const N0 = nf(0);
 const N1 = nf(1);
 const brl = (v) => `R$ ${N0.format(Math.round(v))}`;
-const pct = (x) => `${N1.format(x * 100)}%`;
+const pct = (x) => `${N1.format(x * 100 || 0)}%`;
 const mwh = (kwh) => N0.format(Math.round(kwh / 1000));
 const plural = (n, s, p = `${s}s`) => `${N0.format(n)} ${n === 1 ? s : p}`;
 
@@ -22,6 +22,8 @@ export function parecerExecutivo(r, c) {
   const p = r.params;
   const t = c.total;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro');
+  // alertas com peso regulatório: concessão não conferida (V18) e GD III (V14)
+  const ressalvas = r.validacoes.filter((v) => v.severidade === 'alerta' && ['V14', 'V18'].includes(v.codigo));
   const minimo = p.cargaMinima ?? 0.9;
   const abaixoCarga = r.usinas.filter((u) => u.contratadaKwhMes > 0 && u.cargaNova + TOL_CARGA < minimo);
   const baixaPerf = r.usinas.filter((u) => u.abaixoPerformance);
@@ -61,10 +63,10 @@ export function parecerExecutivo(r, c) {
     {
       k: 'validacao',
       rotulo: 'Pronto para protocolar',
-      valor: erros.length ? 'Não' : 'Sim',
+      valor: erros.length ? 'Não' : ressalvas.length ? 'Com ressalvas' : 'Sim',
       unidade: '',
-      apoio: erros.length ? plural(erros.length, 'erro') : 'sem erros',
-      tom: erros.length ? 'critico' : 'bom',
+      apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? ressalvas.map((v) => v.codigo).join(' · ') : 'sem erros',
+      tom: erros.length ? 'critico' : ressalvas.length ? 'atencao' : 'bom',
     },
   ];
 

@@ -118,6 +118,7 @@ async function atualizarTudo() {
   try {
     await comCarga($('#content'), 'Lendo a foto da base guardada no banco…', async (passo) => {
       const ok = state.aferi ? await carregarAferi(state.entrada.competencia, state.entrada.params) : false;
+      if (ok === null) return; // a pessoa trocou de mês ou empresa enquanto lia
       await passo('Calculando a sugestão de rateio…');
       if (ok) recalcular(`Atualizado · foto ${compBR(state.banco.competenciaDados)} da base`);
       if (state.aferi) {
@@ -137,7 +138,7 @@ async function trocarCompetencia0(comp) {
   $('#competencia').value = compBR(comp);
   if (state.aferi && (state.fonte === 'base' || state.fonte === 'demo')) {
     const ok = await carregarAferi(comp, state.entrada.params, () => meu === pedidoComp);
-    if (meu !== pedidoComp) return; // chegou uma resposta mais nova
+    if (meu !== pedidoComp || ok === null) return; // chegou uma resposta mais nova
     compAlvo = null;
     if (ok) return recalcular(`Competência ${compBR(comp)} · dados da base`);
     if (state.fonte === 'base') {
@@ -213,6 +214,7 @@ function render() {
   if (parts[0] === 'home' || !parts[0]) return home(c, parts[1]);
   if (parts[0] === 'tela') { $('#bc').innerHTML = ''; return (c.innerHTML = telaExistente(parts[1])); }
   $('#bc').innerHTML = `<li><a href="#/home/g-d">G.D</a></li><li class="cur">${MODULO_NOVO}</li>`;
+  if (!state.res) return;
   const tab = parts[1] || (fotoVigente() ? 'vigente' : 'visao');
   const r = state.res;
   const nErr = r.validacoes.filter((v) => v.severidade === 'erro').length;
@@ -495,7 +497,7 @@ function ponteVigente() {
   const naSugestao = new Set(r.linhas.map((l) => chaveLinha(l.usinaId, l.instalacao)));
   const fora = dobase.filter((u) => !naSugestao.has(chaveLinha(u.usinaId, u.instalacao)));
   const novas = r.linhas.filter((l) => l.motivo === 'novaSemSaldo').length;
-  return { base: f.linhas, lidas: dobase.length, fora: fora.length, foraComSaldo: fora.filter((u) => u.saldoKwh > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
+  return { base: f.linhas, lidas: dobase.length, fora: fora.length, foraComSaldo: fora.filter((u) => Math.abs(u.saldoKwh) > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
 }
 const ok = (b) => (b ? '<span class="pill ok">✓ confere</span>' : '<span class="pill erro">✕ não confere</span>');
 function telaVigente(el) {
@@ -535,8 +537,8 @@ function telaVigente(el) {
   </div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas · rateio em vigor</h2><span class="hint">clique na usina para ver a sugestão dela</span></div>
   <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Linhas</th><th class="num">Com rateio</th><th class="num">Soma do rateio</th><th class="num">Saldo (MWh)</th><th class="num">Compensável (MWh/mês)</th></tr></thead><tbody>${f.porUsina
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${nf0.format(u.linhas)}</td><td class="num">${nf0.format(u.comRateio)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? `<span class="pill ok">${pp(u.somaPct)}</span>` : `<span class="pill alerta">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh(u.saldoKwh)}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
-    .join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${nf0.format(f.linhas)}</b></td><td class="num"><b>${nf0.format(f.comRateio)}</b></td><td></td><td class="num"><b>${mwh(f.saldoKwh)}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${nf0.format(u.linhas)}</td><td class="num">${nf0.format(u.comRateio)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? `<span class="pill ok">${pp(u.somaPct)}</span>` : `<span class="pill alerta">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh((u.saldoAbsKwh ?? u.saldoKwh))}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
+    .join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${nf0.format(f.linhas)}</b></td><td class="num"><b>${nf0.format(f.comRateio)}</b></td><td></td><td class="num"><b>${mwh((f.saldoAbsKwh ?? f.saldoKwh))}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
   bindUsinaRows(el);
 }
 // ---------------------------------------------------------------- usinas agressoras
@@ -1137,10 +1139,14 @@ function competenciaAnterior() {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 /** Carrega a entrada montada no servidor; false = sem dados guardados (fica no que estava). */
+/** Só a leitura mais recente mexe na tela: uma resposta antiga (troca rápida de empresa ou mês) volta null. */
+let pedidoDados = 0;
 async function carregarAferi(comp, params, valido = () => true) {
+  const meu = ++pedidoDados, empresa = state.empresa;
+  const vale = () => meu === pedidoDados && empresa === state.empresa && valido();
   try {
-    const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}&empresa=${encodeURIComponent(state.empresa)}`);
-    if (!valido()) return false;
+    const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}&empresa=${encodeURIComponent(empresa)}`);
+    if (!vale()) return null;
     pintarEmpresas(j.empresas);
     // sem foto até esta competência: mantém a foto que já estava na tela (só atualiza a lista)
     if (!j.entrada || !j.entrada.ucs.length) { state.banco = state.fonte === 'base' && state.banco ? { ...state.banco, disponiveis: j.disponiveis } : j; return false; }
@@ -1149,7 +1155,7 @@ async function carregarAferi(comp, params, valido = () => true) {
     state.fonte = 'base';
     return true;
   } catch (e) {
-    if (!valido()) return false;
+    if (!vale()) return null;
     if (state.fonte === 'base' && state.banco) toast(`Não foi possível ler o banco: ${e.message}`, 6000);
     else state.banco = { erro: e.message, disponiveis: [], avisos: [] };
     return false;
@@ -1170,13 +1176,14 @@ async function trocarEmpresa(e) {
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
   const ok = await comCarga($('#content'), `Lendo a foto da ${nomeEmpresa(e)} no banco…`, async (passo) => {
     const lido = await carregarAferi(state.entrada.competencia, state.entrada.params);
+    if (lido === null || state.empresa !== e) return null; // outra empresa foi escolhida no meio
     await passo('Atualizando a rotina e os duplicados…');
     await carregarRotina();
     carregarDuplicados();
     if (lido) { await passo('Calculando a sugestão de rateio…'); recalcular(`Empresa ${nomeEmpresa(e)} · ${nf0.format(state.entrada.usinas.length)} usinas`); }
     return lido;
   });
-  if (ok) return;
+  if (ok || ok === null) return;
   toast(`Sem UCs guardadas de ${nomeEmpresa(e)} nesta competência. Clique em "Coletar agora" para buscar na base.`, 7000);
   render();
 }

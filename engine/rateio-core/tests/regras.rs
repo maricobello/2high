@@ -795,3 +795,20 @@ fn saldo_negativo_do_base_e_credito_sem_o_sinal() {
     assert!((r.concessoes[0].saldo_atual_kwh - 300.0).abs() < 1e-6, "saldo da concessão {}", r.concessoes[0].saldo_atual_kwh);
     assert_eq!(validacao(&r, "V08").severidade, Severidade::Ok, "{}", validacao(&r, "V08").detalhe);
 }
+
+#[test]
+fn concessao_soma_usinas_com_grafias_diferentes_da_distribuidora() {
+    // "Enel SP" e "ENEL-SP" são a mesma concessão: a UC descoberta da usina 2 entra no escopo dela
+    let r = calcular(&entrada(
+        vec![usina("1", "Enel SP", 10_000.0, 9_500.0), usina("2", "ENEL-SP", 10_000.0, 1_000.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 9_000.0, "Enel SP"), uc("b", Some("2"), 100.0, 0.0, 9_000.0, "ENEL-SP")],
+    ));
+    let tot = r.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap();
+    let conc = r.projecoes.iter().find(|p| p.escopo == "Enel SP").unwrap();
+    assert_eq!(r.projecoes.iter().filter(|p| p.escopo == "ENEL-SP").count(), 0, "uma concessão só");
+    for (a, b) in tot.pontos.iter().zip(&conc.pontos) {
+        assert!((a.descoberto_novo_kwh - b.descoberto_novo_kwh).abs() < 1.0);
+        assert!((a.sobra_novo_kwh - b.sobra_novo_kwh).abs() < 1.0);
+        assert!((a.saldo_novo_kwh - b.saldo_novo_kwh).abs() < 1.0);
+    }
+}

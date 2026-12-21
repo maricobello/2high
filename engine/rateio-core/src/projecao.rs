@@ -282,10 +282,10 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
             let no_n: Vec<bool> = lista.iter().zip(&dist_n).map(|(u, d)| pertence(u.usina_nova, d)).collect();
             // para sobra/descoberto em TOTAL e distribuidora, a base é a união (UC fora do rateio
             // continua consumindo); por usina, só as UCs atribuídas no cenário
-            let na_uniao: Vec<bool> = lista.iter().map(|u| if e == "TOTAL" { true } else if eh_usina { false } else { u.dist == e }).collect();
+            let na_uniao: Vec<bool> = lista.iter().map(|u| if e == "TOTAL" { true } else if eh_usina { false } else { norm(&u.dist) == ne }).collect();
             let abertura_a: f64 = lista.iter().zip(&no_a).filter(|(_, &b)| b).map(|(u, _)| u.saldo).sum();
             let abertura_n: f64 = lista.iter().zip(&no_n).filter(|(_, &b)| b).map(|(u, _)| u.saldo).sum();
-            let no_escopo = |id: &str| e == "TOTAL" || id == e || dist_usina.get(id).copied() == Some(e);
+            let no_escopo = |id: &str| e == "TOTAL" || id == e || (!eh_usina && dist_usina.get(id).map(|d| norm(d)) == Some(ne.clone()));
             let extra = |m: &BTreeMap<&str, f64>, t: usize| -> f64 {
                 m.iter()
                     .filter(|(id, _)| no_escopo(id))
