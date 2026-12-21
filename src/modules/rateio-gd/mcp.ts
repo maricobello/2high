@@ -278,13 +278,16 @@ export function registrarFerramentas(server: Servidor) {
     },
     async ({ competencia, empresa, metodo }) => {
       const comp = competencia ?? competenciaAnterior();
+      const t0 = Date.now();
       const dados = await entradaDoBanco(comp, empresaPedida(empresa));
+      const t1 = Date.now();
       if (!dados.entrada || !dados.entrada.ucs.length) return semDados(comp, empresa, dados.disponiveis);
       const m = await motor();
       const base = { ...m.params(), ...(metodo ? { metodo } : {}) } as Record<string, unknown>;
       const tim = m.calcular({ ...dados.entrada, params: { ...base, prioridadeEstavel: false } });
       if (!tim.backtest) return falha("Sem histórico de consumo por UC no banco: rode coletar_historico_faturas.");
       const est = m.calcular({ ...dados.entrada, params: { ...base, prioridadeEstavel: true } });
+      const tempo_ms = { banco: t1 - t0, motor: Date.now() - t1 };
       const r2 = (v: number) => Math.round(v * 100) / 100;
       const cen = (c: CenarioBacktest, k?: Record<string, number>) => ({
         desconto_rs_mes: r2(c.economiaRsMes),
@@ -306,6 +309,7 @@ export function registrarFerramentas(server: Servidor) {
         novo_estavel: cen(est.backtest!.novo, est.kpis),
         estavel_menos_tim_rs_mes: r2(dif),
         estavel_menos_tim_rs_periodo: r2(dif * tim.backtest.meses),
+        tempo_ms,
         metodologia:
           "Crédito do mês = rateio × injetada média da usina; compensado no consumo real do próprio mês (faturas por UC, escaladas para a média do compensável do rateio), pela tarifa de cada UC. UC em duas usinas compensa uma vez. O Estável muda só a ordem de escolha das UCs que completam a carga (estáveis primeiro, depois sem histórico, por último instáveis); regras ALFA e carga mínima iguais.",
       });
