@@ -10,7 +10,7 @@ export const maxDuration = 60;
 const handler = createMcpHandler(registrarFerramentas, {
   serverInfo: { name: "aferi-rateio-gd", version: "1.0.0" },
   instructions:
-    "Rateio Inteligente GD da Aferi: dados do sistema de origem lidos pelo robô (somente leitura) e guardados no banco da Aferi. Empresa padrão: ALFA. Comece por situacao_coleta; para a competência use rateio_da_competencia e usinas_agressoras (curva ABC da perda evitável da ALFA e economia do novo rateio, com ações pelas regras); detalhe_usina para uma usina; dossie_pdf para o prontuário executivo em PDF (atual × clássico × otimizado); coletar_base para buscar dados novos na base.",
+    "Rateio Inteligente GD da Aferi: dados do sistema de origem lidos pelo robô (somente leitura) e guardados no banco da Aferi. Empresa padrão: ALFA. Comece por situacao_coleta; para a competência use rateio_da_competencia e usinas_agressoras (curva ABC da perda evitável da ALFA e economia do novo rateio, com ações pelas regras); detalhe_usina para uma usina; dossie_pdf para o prontuário executivo em PDF (atual × clássico × otimizado); cadastros_duplicados para as UCs com rateio em mais de uma usina na base e o acompanhamento da correção; cenario_estavel para comparar em R$ a regra ALFA com o cenário Estável no consumo real de 6 meses; coletar_base e coletar_historico_faturas para buscar dados novos na base (só consulta).",
 });
 
 /**
