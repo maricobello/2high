@@ -864,7 +864,7 @@ function telaDuplicados(el) {
 
 function dados(el) {
   const p = state.entrada.params;
-  const campo = (k, lbl, step, ajuda, fator = 1) => `<label>${lbl}<input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+(p[k] * fator).toFixed(4)}"><small>${ajuda}</small></label>`;
+  const campo = (k, lbl, step, ajuda, fator = 1) => `<label>${lbl}<input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+((p[k] ?? 0) * fator).toFixed(4)}"><small>${ajuda}</small></label>`;
   el.innerHTML = `<div class="stack">
   ${state.aferi ? cardAferi() : ''}
   <div class="card"><div class="card-h"><h2>Método de cálculo do percentual</h2></div><div class="card-b metodo-box">
@@ -881,6 +881,8 @@ function dados(el) {
     ${campo('pctMinimo', 'Rateio mínimo (p.p.)', 0.01, 'quem fica nunca tem 0,00%')}
     ${campo('horizonteMeses', 'Horizonte da projeção (meses)', 1, 'cenário atual × novo')}
     ${campo('validadeCreditoMeses', 'Validade do crédito (meses)', 1, 'Lei 14.300/2022: 60 meses')}
+    ${campo('mesesAteVigencia', 'Meses até o novo rateio valer', 1, 'REN 1.000: ciclo seguinte ao pedido')}
+    ${campo('reincluirSaldoMeses', 'Reincluir UC 0% com saldo até (meses)', 1, 'energia consumida; 0 = desligado')}
   </div></div>
   <div class="card"><div class="card-h"><h2>Dados do ciclo</h2><span class="hint">fonte única: export da base + base de faturas + tabela de contratos</span></div><div class="card-b stack">
     <div class="drop" id="drop"><b>Arraste o arquivo aqui</b> ou <a href="#" id="pick">escolha no computador</a><br><span class="note">Excel com as abas <b>Usinas</b> e <b>UCs</b> (baixe o modelo abaixo) ou JSON do contrato de dados. Processado no navegador: nada é enviado para servidor.</span></div>
@@ -890,7 +892,10 @@ function dados(el) {
   $$('.metodo', el).forEach((b) => (b.onclick = () => { state.entrada.params.metodo = b.dataset.m; recalcular(b.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); }));
   $('#btnRecalc').onclick = () => {
     $$('[data-p]', el).forEach((i) => (state.entrada.params[i.dataset.p] = +i.value / +i.dataset.f));
-    state.entrada.params.horizonteMeses = Math.max(1, Math.min(24, Math.round(state.entrada.params.horizonteMeses)));
+    const pr = state.entrada.params;
+    pr.horizonteMeses = Math.max(1, Math.min(24, Math.round(pr.horizonteMeses)));
+    pr.mesesAteVigencia = Math.max(0, Math.min(pr.horizonteMeses, Math.round(pr.mesesAteVigencia || 0)));
+    pr.reincluirSaldoMeses = Math.max(0, Math.min(pr.saldoMesesMax ?? 12, pr.reincluirSaldoMeses || 0));
     recalcular('Parâmetros aplicados');
   };
   $('#btnDemo').onclick = () => { state.seed = +$('#seed').value || 7; carregarDemo(); recalcular('Dados fictícios recarregados'); };

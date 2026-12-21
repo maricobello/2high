@@ -29,12 +29,12 @@ const texto = (o: unknown) => ({ content: [{ type: "text" as const, text: typeof
 const falha = (msg: string) => ({ ...texto(msg), isError: true });
 
 /** Roda o motor nos dois métodos com os dados guardados da competência e empresa. */
-export async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado") {
+export async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado", reincluirSaldoMeses?: number) {
   const comp = competencia ?? competenciaAnterior();
   const dados = await entradaDoBanco(comp, empresaPedida(empresa));
   if (!dados.entrada || !dados.entrada.ucs.length) return { dados, r: null, alt: null };
   const m = await motor();
-  const params = { ...m.params(), ...(metodo ? { metodo } : {}) } as Record<string, unknown>;
+  const params = { ...m.params(), ...(metodo ? { metodo } : {}), ...(reincluirSaldoMeses ? { reincluirSaldoMeses } : {}) } as Record<string, unknown>;
   const r = m.calcular({ ...dados.entrada, params });
   const outro = r.params.metodo === "otimizado" ? "classico" : "otimizado";
   let alt = null;
@@ -102,11 +102,11 @@ export function registrarFerramentas(server: Servidor) {
       title: "Rateio da competência",
       description:
         "Calcula o rateio da competência com os dados guardados da base (regras ALFA: carga mínima 90%, performance < 80% limita a 90%, saldo > 12 meses zera, UC em 2 usinas fica em uma). Devolve indicadores atual × novo, validação, usinas, concessões e o outro método para comparar.",
-      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, max_usinas: z.number().int().min(1).max(300).optional() }),
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, reincluir_saldo_meses: z.number().min(0).max(12).optional().describe("Simulação: UC com 0% e saldo de até N meses volta para completar a carga mínima (contratos pela energia consumida). 0 ou vazio = desligado."), max_usinas: z.number().int().min(1).max(300).optional() }),
       annotations: leitura,
     },
-    async ({ competencia, empresa, metodo, max_usinas }) => {
-      const { dados, r, alt } = await calcular(competencia, empresa, metodo);
+    async ({ competencia, empresa, metodo, reincluir_saldo_meses, max_usinas }) => {
+      const { dados, r, alt } = await calcular(competencia, empresa, metodo, reincluir_saldo_meses);
       if (!r) return semDados(competencia, empresa, dados.disponiveis);
       const faturaUsina = new Map(dados.entrada!.usinas.filter((u) => u.faturaUsina).map((u) => [u.id, u.faturaUsina!]));
       return texto({ ...cabecalho(dados), ...resumoRateio(r, alt, { maxUsinas: max_usinas ?? 150, faturaUsina }) });
@@ -134,11 +134,11 @@ export function registrarFerramentas(server: Servidor) {
     {
       title: "Detalhe de uma usina",
       description: "Uma usina no rateio da competência: geração × contrato, carga, UCs com ação (Incluir/Manter/Zerar), motivo e percentual atual → novo, e a posição na curva de agressoras. Ache o id em rateio_da_competencia ou usinas_agressoras.",
-      inputSchema: z.object({ id_usina: z.union([z.string(), z.number()]).describe("Id da usina na base."), competencia: COMP, empresa: EMPRESA, metodo: METODO, max_ucs: z.number().int().min(1).max(2000).optional() }),
+      inputSchema: z.object({ id_usina: z.union([z.string(), z.number()]).describe("Id da usina na base."), competencia: COMP, empresa: EMPRESA, metodo: METODO, reincluir_saldo_meses: z.number().min(0).max(12).optional().describe("Simulação: UC com 0% e saldo de até N meses volta para completar a carga mínima (contratos pela energia consumida). 0 ou vazio = desligado."), max_ucs: z.number().int().min(1).max(2000).optional() }),
       annotations: leitura,
     },
-    async ({ id_usina, competencia, empresa, metodo, max_ucs }) => {
-      const { dados, r, alt } = await calcular(competencia, empresa, metodo);
+    async ({ id_usina, competencia, empresa, metodo, reincluir_saldo_meses, max_ucs }) => {
+      const { dados, r, alt } = await calcular(competencia, empresa, metodo, reincluir_saldo_meses);
       if (!r) return semDados(competencia, empresa, dados.disponiveis);
       const d = detalheUsina(r, alt, String(id_usina), max_ucs ?? 300);
       if (!d) return falha(`Usina ${id_usina} não está no rateio de ${dados.competenciaDados}.`);

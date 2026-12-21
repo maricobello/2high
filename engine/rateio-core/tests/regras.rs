@@ -812,3 +812,97 @@ fn concessao_soma_usinas_com_grafias_diferentes_da_distribuidora() {
         assert!((a.saldo_novo_kwh - b.saldo_novo_kwh).abs() < 1.0);
     }
 }
+
+#[test]
+fn novo_rateio_so_vale_no_ciclo_seguinte_ao_pedido() {
+    // mês 1 da projeção: a distribuidora ainda aplica o rateio atual nos dois cenários
+    let mk = |v: u32| {
+        let mut e = entrada(
+            vec![usina("1", "X", 10_000.0, 9_500.0)],
+            vec![uc("a", Some("1"), 80.0, 0.0, 2_000.0, "X"), uc("b", Some("1"), 20.0, 0.0, 7_000.0, "X")],
+        );
+        e.params.meses_ate_vigencia = v;
+        calcular(&e)
+    };
+    let r1 = mk(1);
+    let tot = r1.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap();
+    let m1 = &tot.pontos[0];
+    assert!((m1.descoberto_novo_kwh - m1.descoberto_atual_kwh).abs() < 1e-6, "mês 1 igual ao atual");
+    assert!((m1.sobra_novo_kwh - m1.sobra_atual_kwh).abs() < 1e-6);
+    let m2 = &tot.pontos[1];
+    assert!(m2.descoberto_novo_kwh < m2.descoberto_atual_kwh, "do mês 2 em diante vale o novo");
+    // sem a espera, o mês 1 já melhora
+    let r0 = mk(0);
+    let t0 = r0.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap();
+    assert!(t0.pontos[0].descoberto_novo_kwh < t0.pontos[0].descoberto_atual_kwh);
+}
+
+// ---------- passo 5c: UC com 0% e saldo de até N meses volta para completar a carga
+fn cenario_reinclusao(n: f64) -> Resultado {
+    // usina 1 com 6.000 de 10.000 (60%); na lista com 0%: "s" sem saldo (1.000), "c1" com 1 mês de saldo
+    // (1.500), "c3" com 3 meses (1.500), "c5" com 5 meses (1.500). Mínimo 90% = 9.000
+    let mut e = entrada(
+        vec![usina("1", "X", 10_000.0, 9_500.0)],
+        vec![
+            uc("a", Some("1"), 100.0, 0.0, 6_000.0, "X"),
+            uc("s", Some("1"), 0.0, 0.0, 1_000.0, "X"),
+            uc("c3", Some("1"), 0.0, 4_500.0, 1_500.0, "X"),
+            uc("c1", Some("1"), 0.0, 1_500.0, 1_500.0, "X"),
+            uc("c5", Some("1"), 0.0, 7_500.0, 1_500.0, "X"),
+        ],
+    );
+    e.params.reincluir_saldo_meses = n;
+    calcular(&e)
+}
+
+#[test]
+fn reinclusao_desligada_nao_muda_nada() {
+    let r = cenario_reinclusao(0.0);
+    assert!(linha(&r, "1", "s").pct_novo > 0.0, "sem saldo continua entrando");
+    for i in ["c1", "c3", "c5"] {
+        assert!(r.linhas.iter().all(|l| l.instalacao != i || l.pct_novo == 0.0), "{i} fica de fora");
+    }
+}
+
+#[test]
+fn reinclusao_entra_depois_das_sem_saldo_menor_saldo_primeiro_e_so_ate_o_minimo() {
+    let r = cenario_reinclusao(3.0);
+    // 6.000 + 1.000 (sem saldo) = 7.000; + c1 (1.500) = 8.500; + c3 (1.500) = 10.000 → passa de 9.000 e para
+    assert!(linha(&r, "1", "s").pct_novo > 0.0);
+    let c1 = linha(&r, "1", "c1");
+    assert!(c1.pct_novo > 0.0 && c1.acao == Acao::Incluir && c1.motivo == Motivo::Reativada);
+    assert!(c1.motivo_texto.contains("com saldo de 1,0 meses"));
+    assert!(linha(&r, "1", "c3").pct_novo > 0.0, "3 meses ainda entra (≤ N)");
+    assert!(r.linhas.iter().all(|l| l.instalacao != "c5" || l.pct_novo == 0.0), "5 meses não entra");
+    assert!((r.usinas[0].carga_nova - 1.0).abs() < 1e-9);
+    let soma: f64 = r.linhas.iter().filter(|l| l.usina_id == "1").map(|l| l.pct_novo).sum();
+    assert!((soma - 100.0).abs() < 1e-6);
+    assert!(r.validacoes.iter().all(|v| v.severidade != Severidade::Erro), "{:?}", r.validacoes.iter().filter(|v| v.severidade == Severidade::Erro).collect::<Vec<_>>());
+}
+
+#[test]
+fn reinclusao_para_quando_a_usina_chega_ao_minimo() {
+    // com N = 1 só c1 é elegível: 6.000 + 1.000 + 1.500 = 8.500, ainda abaixo; c3 e c5 ficam de fora
+    let r = cenario_reinclusao(1.0);
+    assert!(linha(&r, "1", "c1").pct_novo > 0.0);
+    assert!(r.linhas.iter().all(|l| l.instalacao != "c3" || l.pct_novo == 0.0));
+}
+
+#[test]
+fn reinclusao_peso_baixa_o_saldo_em_n_meses() {
+    // M = máx(10% H, H − G/N): c1 → 1.500 − 1.500/3 = 1.000; c3 → máx(150, 1.500 − 1.500) = 150
+    let r = cenario_reinclusao(3.0);
+    assert!((linha(&r, "1", "c1").demanda_kwh - 1_000.0).abs() < 1e-6);
+    assert!((linha(&r, "1", "c3").demanda_kwh - 150.0).abs() < 1e-6);
+}
+
+#[test]
+fn reinclusao_nao_mexe_em_usina_que_ja_esta_no_minimo() {
+    let mut e = entrada(
+        vec![usina("1", "X", 10_000.0, 9_500.0)],
+        vec![uc("a", Some("1"), 100.0, 0.0, 9_200.0, "X"), uc("c1", Some("1"), 0.0, 500.0, 500.0, "X")],
+    );
+    e.params.reincluir_saldo_meses = 3.0;
+    let r = calcular(&e);
+    assert!(r.linhas.iter().all(|l| l.instalacao != "c1" || l.pct_novo == 0.0));
+}

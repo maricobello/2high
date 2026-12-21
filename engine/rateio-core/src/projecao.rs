@@ -255,6 +255,8 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                 .enumerate()
                 .map(|(k, u)| {
                     let (ca, cn) = credito_mes(u, &inj_base, &saz, t);
+                    // antes da vigência a distribuidora ainda aplica o rateio atual
+                    let cn = if (t as u32) < ctx.p.meses_ate_vigencia { ca } else { cn };
                     let (sa, da) = passo(&mut st_a[k], ca, u.h);
                     let (sn, dn) = passo(&mut st_n[k], cn, u.h);
                     [st_a[k], st_n[k], sa, da, sn, dn]
@@ -297,7 +299,7 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                 .enumerate()
                 .map(|(t, mes)| {
                     let extra_a = extra(&nao_rateado_a, t);
-                    let extra_n = extra(&nao_rateado_n, t);
+                    let extra_n = if (t as u32) < ctx.p.meses_ate_vigencia { extra_a } else { extra(&nao_rateado_n, t) };
                     let mut a = Acum::default();
                     for (k, p) in passos[t].iter().enumerate() {
                         if no_a[k] {

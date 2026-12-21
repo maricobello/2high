@@ -148,6 +148,12 @@ pub struct Params {
     pub prioridade_estavel: bool,
     /// Variação máxima do consumo (desvio ÷ média) para a UC contar como estável.
     pub cv_estavel: f64,
+    /// Meses da projeção em que o novo rateio ainda não vale (REN 1.000/2021: a lista nova vale
+    /// no ciclo de faturamento seguinte ao pedido). Nesses meses o cenário novo usa o rateio atual.
+    pub meses_ate_vigencia: u32,
+    /// UC listada com 0% e saldo de até N meses de consumo pode voltar para completar a carga
+    /// mínima (contratos pela energia consumida), depois das UCs sem saldo. 0 = desligado.
+    pub reincluir_saldo_meses: f64,
 }
 
 /// Classico = fórmula da planilha (N = M/ΣM).
@@ -175,6 +181,8 @@ impl Default for Params {
             metodo: Metodo::Classico,
             prioridade_estavel: false,
             cv_estavel: 0.25,
+            meses_ate_vigencia: 1,
+            reincluir_saldo_meses: 0.0,
         }
     }
 }

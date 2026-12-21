@@ -41,7 +41,7 @@ export function parecerExecutivo(r, c) {
       rotulo: 'Economia do novo rateio',
       valor: `${brl(t.recuperavelRs)}`,
       unidade: '/mês',
-      apoio: `média de ${p.horizonteMeses ?? 6} meses`,
+      apoio: `bruta · média de ${p.horizonteMeses ?? 6} meses`,
       tom: t.recuperavelRs > 0 ? 'bom' : 'neutro',
     },
     {

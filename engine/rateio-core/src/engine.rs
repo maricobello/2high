@@ -111,6 +111,8 @@ enum Origem {
     Permanece,
     Nova,
     Reativada,
+    /// Listada com 0% e saldo de até N meses: volta para completar a carga (passo 5c).
+    ReativadaComSaldo,
     Realocada { de: String },
 }
 
@@ -350,6 +352,8 @@ pub fn calcular(e: &Entrada) -> Resultado {
     let mut pool: BTreeMap<String, Vec<Candidato>> = BTreeMap::new(); // por distribuidora
     let mut ja_alocadas: BTreeSet<String> = BTreeSet::new();
     let mut orfas: Vec<String> = vec![];
+    // 0% com saldo de até N meses (passo 5c), por concessão
+    let mut pool_saldo: BTreeMap<String, Vec<Uc>> = BTreeMap::new();
 
     let mut criterio: Vec<Option<(Motivo, String)>> = vec![None; ucs.len()];
     let mut candidata: Vec<bool> = vec![false; ucs.len()]; // linha com rateio > 0 numa usina cadastrada
@@ -373,6 +377,17 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 pool.entry(concessao(usina))
                     .or_default()
                     .push(Candidato { uc: uc.clone(), origem: None, reativada: true });
+            } else if p.reincluir_saldo_meses > EPS
+                && uc.saldo_kwh > EPS
+                && uc.saldo_kwh <= p.reincluir_saldo_meses * uc.compensavel_kwh_mes + EPS
+                && uc.ativa
+                && uc.tem_fatura
+                && uc.compensavel_kwh_mes > EPS
+                && !uc.fixa_zero
+                && !uc.distribuidora.trim().is_empty()
+                && mesma_distribuidora(&uc.distribuidora, &usina.distribuidora)
+            {
+                pool_saldo.entry(concessao(usina)).or_default().push(uc.clone());
             }
             continue;
         }
@@ -788,6 +803,48 @@ pub fn calcular(e: &Entrada) -> Resultado {
         }
     }
 
+    // ---------- 5c. contratos pela energia consumida: usina ainda abaixo da carga mínima recebe
+    // UC listada com 0% e saldo de até N meses (menor saldo ÷ consumo primeiro), só até o mínimo
+    if p.reincluir_saldo_meses > EPS {
+        for lista in pool_saldo.values_mut() {
+            lista.sort_by(|a, b| {
+                (a.saldo_kwh / a.compensavel_kwh_mes)
+                    .partial_cmp(&(b.saldo_kwh / b.compensavel_kwh_mes))
+                    .unwrap()
+                    .then(a.instalacao.cmp(&b.instalacao))
+            });
+        }
+        let mut ordem: Vec<&Usina> = e.usinas.iter().filter(|u| u.contratada_kwh_mes > EPS).collect();
+        ordem.sort_by(|a, b| {
+            let ca = soma_h(&membros[&a.id]) / a.contratada_kwh_mes;
+            let cb = soma_h(&membros[&b.id]) / b.contratada_kwh_mes;
+            ca.partial_cmp(&cb).unwrap().then(a.id.cmp(&b.id))
+        });
+        for usina in ordem {
+            let c = usina.contratada_kwh_mes;
+            let teto = if performance(usina) + EPS < p.performance_minima { p.carga_minima } else { p.carga_alvo_max };
+            let Some(cands) = pool_saldo.get_mut(&concessao(usina)) else { continue };
+            let tit = usina.titular_cnpj_raiz.trim().to_string();
+            let mut k = 0;
+            while k < cands.len() {
+                let atual = soma_h(&membros[&usina.id]);
+                if atual + TOL_CARGA * c >= p.carga_minima * c {
+                    break;
+                }
+                let uc = &cands[k];
+                let tu = uc.titular_cnpj_raiz.trim();
+                let livre = !ja_alocadas.contains(&uc.instalacao) && (tit.is_empty() || tu.is_empty() || tu == tit);
+                if livre && atual + uc.compensavel_kwh_mes <= teto * c + EPS {
+                    let uc = cands.remove(k);
+                    ja_alocadas.insert(uc.instalacao.clone());
+                    membros.get_mut(&usina.id).unwrap().push(Membro { uc, pct_atual: 0.0, origem: Origem::ReativadaComSaldo });
+                } else {
+                    k += 1;
+                }
+            }
+        }
+    }
+
     // ---------- 6. rateio N = M / ΣM, por usina
     let mut linhas: Vec<Linha> = vec![];
     for usina in e.usinas.iter() {
@@ -795,17 +852,27 @@ pub fn calcular(e: &Entrada) -> Resultado {
         let lista = &membros[&usina.id];
         let excede = soma_h(lista) > inj + EPS;
         let hs: Vec<f64> = lista.iter().map(|m| m.uc.compensavel_kwh_mes).collect();
+        // reincluída com saldo: M = máx(piso × H, H − G/N), para o saldo antigo baixar em N meses
+        let lm_reincl = |m: &Membro| -> Option<(f64, f64)> {
+            (m.origem == Origem::ReativadaComSaldo).then(|| {
+                let h = m.uc.compensavel_kwh_mes;
+                let mm = (p.piso_demanda * h).max(h - m.uc.saldo_kwh / p.reincluir_saldo_meses);
+                (h - mm, mm)
+            })
+        };
         let (lm, pesos) = match p.metodo {
             Metodo::Classico => {
-                let lm: Vec<(f64, f64)> =
-                    lista.iter().map(|m| colunas_lm(m.uc.saldo_kwh, m.uc.compensavel_kwh_mes, excede, p)).collect();
+                let lm: Vec<(f64, f64)> = lista
+                    .iter()
+                    .map(|m| lm_reincl(m).unwrap_or_else(|| colunas_lm(m.uc.saldo_kwh, m.uc.compensavel_kwh_mes, excede, p)))
+                    .collect();
                 let pesos = lm.iter().map(|x| x.1).collect::<Vec<_>>();
                 (lm, pesos)
             }
             Metodo::Otimizado => {
                 let lm: Vec<(f64, f64)> = lista
                     .iter()
-                    .map(|m| colunas_lm_otimizado(m.uc.saldo_kwh, m.uc.compensavel_kwh_mes, p))
+                    .map(|m| lm_reincl(m).unwrap_or_else(|| colunas_lm_otimizado(m.uc.saldo_kwh, m.uc.compensavel_kwh_mes, p)))
                     .collect();
                 let dem: Vec<f64> = lm.iter().map(|x| x.1).collect();
                 let pesos = water_filling(&dem, &hs, inj);
@@ -822,6 +889,15 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 Origem::Reativada => {
                     (Acao::Incluir, Motivo::Reativada, "Listada na base com 0%: reincluída, sem saldo".to_string())
                 }
+                Origem::ReativadaComSaldo => (
+                    Acao::Incluir,
+                    Motivo::Reativada,
+                    format!(
+                        "Listada na base com 0%: reincluída com saldo de {:.1} meses (contrato pela energia consumida)",
+                        m.uc.saldo_kwh / m.uc.compensavel_kwh_mes
+                    )
+                    .replace('.', ","),
+                ),
                 Origem::Realocada { de } => {
                     (Acao::Incluir, Motivo::Realocada, format!("Transferida da usina {}", ctx.nome(de)))
                 }
