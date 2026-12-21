@@ -3,6 +3,7 @@
 //! Compila para WebAssembly (módulo Rateio GD no navegador, dados não saem da máquina)
 //! e para nativo (CLI `rateio` e testes).
 
+pub mod backtest;
 pub mod demo;
 pub mod engine;
 pub mod model;

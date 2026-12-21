@@ -20,8 +20,26 @@ export interface Motor {
   versao(): string;
 }
 
+/** Comparação em R$ no histórico de consumo (engine/rateio-core/src/backtest.rs). */
+export interface CenarioBacktest {
+  aproveitadoKwhMes: number;
+  sobraKwhMes: number;
+  economiaRsMes: number;
+  economiaRsPiorMes: number;
+  economiaRsPorMes: number[];
+  creditoEmEstaveis: number;
+}
+export interface Backtest {
+  meses: number;
+  ucsComHistorico: number;
+  ucsEstaveis: number;
+  atual: CenarioBacktest;
+  novo: CenarioBacktest;
+}
+
 export interface ResultadoMotor {
   competencia: string;
+  backtest?: Backtest;
   params: { metodo: string } & Record<string, unknown>;
   kpis: Record<string, number>;
   usinas: unknown[];

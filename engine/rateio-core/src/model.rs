@@ -89,6 +89,30 @@ pub struct Uc {
     /// CNPJ raiz do titular da UC (checagem de autoconsumo remoto e GD III).
     #[serde(default)]
     pub titular_cnpj_raiz: String,
+    /// Consumo compensável estimado mês a mês (faturas por UC), do mês mais antigo ao mais recente;
+    /// None = mês sem fatura. Base do índice de estabilidade e da comparação em R$ (backtest).
+    #[serde(default)]
+    pub historico_compensavel_kwh: Vec<Option<f64>>,
+}
+
+/// Mínimo de meses com fatura para medir a estabilidade do consumo.
+pub const MESES_MIN_ESTABILIDADE: usize = 4;
+
+impl Uc {
+    /// Variação do consumo (coeficiente de variação: desvio padrão ÷ média dos meses com fatura).
+    /// None = histórico curto (menos de 4 meses) ou sem consumo.
+    pub fn estabilidade(&self) -> Option<f64> {
+        let v: Vec<f64> = self.historico_compensavel_kwh.iter().flatten().copied().filter(|x| x.is_finite() && *x >= 0.0).collect();
+        if v.len() < MESES_MIN_ESTABILIDADE {
+            return None;
+        }
+        let media = v.iter().sum::<f64>() / v.len() as f64;
+        if media <= 1e-9 {
+            return None;
+        }
+        let var = v.iter().map(|x| (x - media).powi(2)).sum::<f64>() / v.len() as f64;
+        Some(var.sqrt() / media)
+    }
 }
 
 fn verdadeiro() -> bool {
@@ -119,6 +143,11 @@ pub struct Params {
     pub validade_credito_meses: f64,
     /// Método de cálculo do percentual.
     pub metodo: Metodo,
+    /// Cenário Estável: ao completar a carga, escolhe primeiro as UCs de consumo estável
+    /// (depois as sem histórico, por último as instáveis); entre iguais, segue a regra ALFA.
+    pub prioridade_estavel: bool,
+    /// Variação máxima do consumo (desvio ÷ média) para a UC contar como estável.
+    pub cv_estavel: f64,
 }
 
 /// Classico = fórmula da planilha (N = M/ΣM).
@@ -144,6 +173,8 @@ impl Default for Params {
             horizonte_meses: 6,
             validade_credito_meses: 60.0,
             metodo: Metodo::Classico,
+            prioridade_estavel: false,
+            cv_estavel: 0.25,
         }
     }
 }
@@ -358,6 +389,40 @@ pub struct Resultado {
     pub validacoes: Vec<Validacao>,
     /// Linhas com rateio > 0 apontando para usina não cadastrada.
     pub orfas: Vec<String>,
+    /// Comparação em R$ no histórico real de consumo (só quando as UCs trazem histórico).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backtest: Option<Backtest>,
+}
+
+/// Rateio aplicado ao consumo real de cada mês do histórico: quanto do crédito do mês virou economia
+/// (compensado na hora) e quanto sobrou (vira saldo parado). Mesma injetada nos dois lados.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CenarioBacktest {
+    /// Crédito do mês compensado no consumo do próprio mês (média dos meses), kWh/mês.
+    pub aproveitado_kwh_mes: f64,
+    /// Crédito do mês que sobrou e virou saldo (média), kWh/mês.
+    pub sobra_kwh_mes: f64,
+    /// Aproveitado valorado pela tarifa da UC (média), R$/mês.
+    pub economia_rs_mes: f64,
+    /// Pior mês do histórico, R$.
+    pub economia_rs_pior_mes: f64,
+    /// Economia de cada mês, R$ (mais antigo primeiro).
+    pub economia_rs_por_mes: Vec<f64>,
+    /// Parcela do crédito que vai para UCs de consumo estável.
+    pub credito_em_estaveis: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Backtest {
+    /// Meses do histórico usados.
+    pub meses: usize,
+    /// UCs com histórico suficiente para medir a estabilidade.
+    pub ucs_com_historico: usize,
+    pub ucs_estaveis: usize,
+    pub atual: CenarioBacktest,
+    pub novo: CenarioBacktest,
 }
 
 /// Tolerância da carga mínima (fração): o rateio tem 2 casas, então uma usina ajustada para 90% pode ficar em

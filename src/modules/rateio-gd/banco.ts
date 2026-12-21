@@ -3,6 +3,7 @@ import "server-only";
  * Leitura dos dados da base guardados no Supabase e gravação dos rateios calculados
  * (tabela rateio_gd_ciclos, migration 0008). Só lê/grava no banco da Aferi; nunca na base.
  */
+import { anexarHistorico, mesesAte, type ConsumoMes } from "./estabilidade";
 import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import { preverInjecao, type PrevisaoUsina } from "./previsao";
@@ -172,6 +173,24 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     }
   }
   const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
+  // histórico de consumo por UC (6 meses até a foto): cenário Estável e comparação em R$ no motor
+  if (entrada && ids.length) {
+    const meses = mesesAte(competencia);
+    try {
+      const consumos = await sql<ConsumoMes[]>`
+        select ltrim(instalacao, '0') as k, to_char(competencia, 'YYYY-MM') as c, max(consumo_kwh)::float8 as v
+          from base_faturas
+         where competencia between ${`${meses[0]}-01`} and ${dia} and id_usina in ${sql(ids)} and consumo_kwh is not null
+         group by 1, 2`;
+      const { comHistorico } = anexarHistorico(entrada.ucs, consumos, meses);
+      const nMeses = new Set(consumos.map((x) => x.c)).size;
+      avisosFoto.push({
+        texto: `Histórico de consumo para o cenário Estável: ${comHistorico.toLocaleString("pt-BR")} UC(s) com faturas em ${nMeses} de ${meses.length} meses (${meses[0].slice(5)}/${meses[0].slice(0, 4)} a ${competencia.slice(5)}/${competencia.slice(0, 4)}).`,
+      });
+    } catch (e) {
+      avisosFoto.push({ texto: `Histórico de consumo por UC indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): sem o cenário Estável.` });
+    }
+  }
   avisos.unshift(...avisosFoto, ...avisos0);
   const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
   const previsao: EntradaDoBanco["previsao"] = [];

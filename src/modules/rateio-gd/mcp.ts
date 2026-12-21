@@ -12,7 +12,7 @@ import { rateioDoDia } from "./automatico";
 import { entradaDoBanco, listarCiclos } from "./banco";
 import { cicloDaEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
 import { listarDuplicados } from "./duplicados-banco";
-import { motor } from "./motor";
+import { motor, type CenarioBacktest } from "./motor";
 import { detalheUsina, resumoAgressoras, resumoRateio } from "./resumo-mcp";
 
 type Servidor = Parameters<Parameters<typeof createMcpHandler>[0]>[0];
@@ -264,6 +264,51 @@ export function registrarFerramentas(server: Servidor) {
       } catch (e) {
         return falha(`Histórico não concluído: ${e instanceof Error ? e.message : "falha"}`);
       }
+    },
+  );
+
+  server.registerTool(
+    "cenario_estavel",
+    {
+      title: "Cenário Estável × regra ALFA (comparação em R$)",
+      description:
+        "Compara o rateio pela regra ALFA com o cenário Estável (completa a carga primeiro com UCs de consumo estável), aplicando os dois ao consumo real dos últimos 6 meses de cada UC: crédito convertido em desconto (R$/mês), pior mês, crédito que vira saldo e carga. Só leitura dos dados guardados.",
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO }),
+      annotations: leitura,
+    },
+    async ({ competencia, empresa, metodo }) => {
+      const comp = competencia ?? competenciaAnterior();
+      const dados = await entradaDoBanco(comp, empresaPedida(empresa));
+      if (!dados.entrada || !dados.entrada.ucs.length) return semDados(comp, empresa, dados.disponiveis);
+      const m = await motor();
+      const base = { ...m.params(), ...(metodo ? { metodo } : {}) } as Record<string, unknown>;
+      const tim = m.calcular({ ...dados.entrada, params: { ...base, prioridadeEstavel: false } });
+      if (!tim.backtest) return falha("Sem histórico de consumo por UC no banco: rode coletar_historico_faturas.");
+      const est = m.calcular({ ...dados.entrada, params: { ...base, prioridadeEstavel: true } });
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      const cen = (c: CenarioBacktest, k?: Record<string, number>) => ({
+        desconto_rs_mes: r2(c.economiaRsMes),
+        pior_mes_rs: r2(c.economiaRsPiorMes),
+        sobra_vira_saldo_mwh_mes: r2(c.sobraKwhMes / 1000),
+        credito_em_ucs_estaveis_pct: r2(c.creditoEmEstaveis * 100),
+        ...(k ? { carga_pct: r2(k.cargaNova * 100), ucs_incluidas: k.incluidas } : {}),
+      });
+      const dif = est.backtest!.novo.economiaRsMes - tim.backtest.novo.economiaRsMes;
+      return texto({
+        ...cabecalho(dados),
+        metodo: tim.params.metodo,
+        meses_do_historico: tim.backtest.meses,
+        ucs_com_historico: tim.backtest.ucsComHistorico,
+        ucs_estaveis: tim.backtest.ucsEstaveis,
+        variacao_maxima_estavel_pct: r2(Number(tim.params.cvEstavel) * 100),
+        rateio_atual: cen(tim.backtest.atual),
+        novo_regra_tim: cen(tim.backtest.novo, tim.kpis),
+        novo_estavel: cen(est.backtest!.novo, est.kpis),
+        estavel_menos_tim_rs_mes: r2(dif),
+        estavel_menos_tim_rs_periodo: r2(dif * tim.backtest.meses),
+        metodologia:
+          "Crédito do mês = rateio × injetada média da usina; compensado no consumo real do próprio mês (faturas por UC, escaladas para a média do compensável do rateio), pela tarifa de cada UC. UC em duas usinas compensa uma vez. O Estável muda só a ordem de escolha das UCs que completam a carga (estáveis primeiro, depois sem histórico, por último instáveis); regras ALFA e carga mínima iguais.",
+      });
     },
   );
 }

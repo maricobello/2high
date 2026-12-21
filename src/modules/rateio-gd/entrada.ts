@@ -156,6 +156,8 @@ export interface EntradaMotor {
     tarifaRsKwh: number;
     fixaZero: boolean;
     titularCnpjRaiz: string;
+    /** Compensável estimado mês a mês (faturas por UC, 6 meses até a foto); null = mês sem fatura. */
+    historicoCompensavelKwh?: (number | null)[];
   }[];
   params?: Record<string, unknown>;
 }

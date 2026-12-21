@@ -89,6 +89,7 @@ pub fn gerar(seed: u64) -> Entrada {
                 tarifa_rs_kwh: (r.range(0.78, 0.96) * 100.0).round() / 100.0,
                 fixa_zero: false,
                 titular_cnpj_raiz: CNPJ_RAIZ.into(),
+                historico_compensavel_kwh: vec![],
             });
             soma += h;
         }
@@ -152,6 +153,7 @@ pub fn gerar(seed: u64) -> Entrada {
                 tarifa_rs_kwh: (r.range(0.78, 0.96) * 100.0).round() / 100.0,
                 fixa_zero: false,
                 titular_cnpj_raiz: CNPJ_RAIZ.into(),
+                historico_compensavel_kwh: vec![],
             });
         }
     }

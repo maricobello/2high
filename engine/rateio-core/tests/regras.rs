@@ -14,6 +14,7 @@ fn uc(inst: &str, usina: Option<&str>, pct: f64, saldo: f64, h: f64, dist: &str)
         instalacao: inst.into(), apelido: inst.into(), usina_id: usina.map(|s| s.into()), pct_atual: pct,
         saldo_kwh: saldo, compensavel_kwh_mes: h, distribuidora: dist.into(), ativa: true, tem_fatura: true,
         subgrupo: "B3".into(), tarifa_rs_kwh: 0.9, fixa_zero: false, titular_cnpj_raiz: "11111111".into(),
+        historico_compensavel_kwh: vec![],
     }
 }
 fn entrada(usinas: Vec<Usina>, ucs: Vec<Uc>) -> Entrada {
@@ -619,4 +620,102 @@ fn uc_com_a_outra_linha_zerada_por_criterio_pode_ser_liberada() {
     let l = linha(&r, "2", "dup");
     assert_eq!(l.motivo, Motivo::LiberadaPerformance, "{:?}", l.motivo);
     assert!((r.usinas[1].carga_nova - 0.90).abs() < 1e-9, "carga {}", r.usinas[1].carga_nova);
+}
+
+fn com_historico(mut u: Uc, h: &[f64]) -> Uc {
+    u.historico_compensavel_kwh = h.iter().map(|v| Some(*v)).collect();
+    u
+}
+
+#[test]
+fn estabilidade_e_a_variacao_do_consumo_e_pede_4_meses() {
+    let estavel = com_historico(uc("e", None, 0.0, 0.0, 1_000.0, "D"), &[1_000.0; 6]);
+    assert_eq!(estavel.estabilidade(), Some(0.0));
+    let instavel = com_historico(uc("i", None, 0.0, 0.0, 1_000.0, "D"), &[0.0, 2_000.0, 0.0, 2_000.0]);
+    assert!((instavel.estabilidade().unwrap() - 1.0).abs() < 1e-9, "desvio = média → 1,0");
+    let curto = com_historico(uc("c", None, 0.0, 0.0, 1_000.0, "D"), &[1_000.0, 1_000.0, 1_000.0]);
+    assert_eq!(curto.estabilidade(), None, "3 meses não bastam");
+    let mut falhas = uc("f", None, 0.0, 0.0, 1_000.0, "D");
+    falhas.historico_compensavel_kwh = vec![Some(1_000.0), None, Some(1_000.0), None, Some(1_000.0), Some(1_000.0)];
+    assert_eq!(falhas.estabilidade(), Some(0.0), "mês sem fatura não entra na conta");
+}
+
+fn base_estavel() -> Entrada {
+    // falta 3.000 kWh para a carga mínima; a maior UC que cabe é a instável
+    entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0)],
+        vec![
+            uc("base", Some("1"), 100.0, 0.0, 6_000.0, "D"),
+            com_historico(uc("instavel", None, 0.0, 0.0, 3_000.0, "D"), &[1_000.0, 5_000.0, 1_000.0, 5_000.0, 3_000.0, 3_000.0]),
+            com_historico(uc("estavel", None, 0.0, 0.0, 2_000.0, "D"), &[2_000.0; 6]),
+            com_historico(uc("estavel2", None, 0.0, 0.0, 1_000.0, "D"), &[950.0, 1_050.0, 1_000.0, 1_000.0, 980.0, 1_020.0]),
+        ],
+    )
+}
+
+#[test]
+fn cenario_estavel_completa_a_carga_com_as_ucs_estaveis() {
+    let classico = calcular(&base_estavel());
+    let inc = |r: &Resultado| -> Vec<String> { r.linhas.iter().filter(|l| l.acao == Acao::Incluir).map(|l| l.instalacao.clone()).collect() };
+    assert_eq!(inc(&classico), vec!["instavel"], "regra ALFA: a maior que cabe na falta");
+    let mut e = base_estavel();
+    e.params.prioridade_estavel = true;
+    let estavel = calcular(&e);
+    let mut i = inc(&estavel);
+    i.sort();
+    assert_eq!(i, vec!["estavel", "estavel2"], "Estável: as de consumo estável primeiro");
+    assert!(estavel.usinas[0].carga_nova >= 0.90 - TOL_CARGA, "mesma carga mínima: {}", estavel.usinas[0].carga_nova);
+    // na comparação em R$, o Estável aproveita mais do crédito do mês e deixa menos sobra
+    let (bc, be) = (classico.backtest.unwrap(), estavel.backtest.unwrap());
+    assert!(be.novo.sobra_kwh_mes < bc.novo.sobra_kwh_mes, "sobra {} × {}", be.novo.sobra_kwh_mes, bc.novo.sobra_kwh_mes);
+    assert!(be.novo.economia_rs_mes > bc.novo.economia_rs_mes);
+    assert!(be.novo.credito_em_estaveis > bc.novo.credito_em_estaveis);
+}
+
+#[test]
+fn backtest_aplica_o_rateio_ao_consumo_de_cada_mes() {
+    // injetada 1.000/mês, toda para uma UC; consumo 500 e 1.500: 500 + 1.000 aproveitados, 500 sobram
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 1_100.0, 1_000.0)],
+        vec![com_historico(uc("a", Some("1"), 100.0, 0.0, 1_000.0, "D"), &[500.0, 1_500.0])],
+    ));
+    let b = r.backtest.expect("com histórico");
+    assert_eq!(b.meses, 2);
+    assert!((b.atual.aproveitado_kwh_mes - 750.0).abs() < 1e-6);
+    assert!((b.atual.sobra_kwh_mes - 250.0).abs() < 1e-6);
+    assert!((b.atual.economia_rs_mes - 675.0).abs() < 1e-6, "tarifa 0,90");
+    assert!((b.atual.economia_rs_pior_mes - 450.0).abs() < 1e-6);
+    assert_eq!(b.atual.economia_rs_por_mes.len(), 2);
+}
+
+#[test]
+fn sem_historico_nao_ha_backtest_e_o_cenario_estavel_nao_muda_nada() {
+    let mut e = entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0)],
+        vec![uc("base", Some("1"), 100.0, 0.0, 6_000.0, "D"), uc("n1", None, 0.0, 0.0, 3_000.0, "D"), uc("n2", None, 0.0, 0.0, 2_000.0, "D")],
+    );
+    let a = calcular(&e);
+    e.params.prioridade_estavel = true;
+    let b = calcular(&e);
+    assert!(a.backtest.is_none());
+    let pct = |r: &Resultado| r.linhas.iter().map(|l| (l.instalacao.clone(), l.pct_novo)).collect::<Vec<_>>();
+    assert_eq!(pct(&a), pct(&b));
+}
+
+#[test]
+fn uc_em_duas_usinas_compensa_uma_vez_so_no_backtest() {
+    // a mesma UC com 50% em cada usina: recebe 1.000 no total e consome 600 → 400 sobram, não 0
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 1_100.0, 1_000.0), usina("2", "D", 1_100.0, 1_000.0)],
+        vec![
+            com_historico(uc("dup", Some("1"), 50.0, 0.0, 600.0, "D"), &[600.0; 4]),
+            com_historico(uc("x", Some("1"), 50.0, 0.0, 900.0, "D"), &[900.0; 4]),
+            com_historico(uc("dup", Some("2"), 50.0, 0.0, 600.0, "D"), &[600.0; 4]),
+            com_historico(uc("y", Some("2"), 50.0, 0.0, 900.0, "D"), &[900.0; 4]),
+        ],
+    ));
+    let b = r.backtest.unwrap();
+    // atual: dup recebe 500 + 500 = 1.000 e usa 600; x e y recebem 500 cada e usam 500
+    assert!((b.atual.aproveitado_kwh_mes - 1_600.0).abs() < 1e-6, "{}", b.atual.aproveitado_kwh_mes);
+    assert!((b.atual.sobra_kwh_mes - 400.0).abs() < 1e-6);
 }

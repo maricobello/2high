@@ -53,6 +53,15 @@ function recalcular(msg) {
     const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: outro } })));
     state.alt = { metodo: outro, kpis: res.kpis, res };
   } catch { state.alt = null; }
+  // cenário Estável × regra ALFA (mesmo método): só com o histórico de consumo das UCs (comparação em R$)
+  state.est = null;
+  if (state.res.backtest) {
+    try {
+      const emUso = !!state.res.params.prioridadeEstavel;
+      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso } })));
+      state.est = { emUso, tim: emUso ? res : state.res, estavel: emUso ? state.res : res };
+    } catch { state.est = null; }
+  }
   if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
   $('#competencia').value = compBR(state.entrada.competencia);
   const b = $('#dataBadge');
@@ -336,6 +345,44 @@ function cardComparacao(r) {
     <tbody>${linhas.map(([n, fmt, f, dir]) => { const m = melhor(f, dir); return `<tr><td>${n}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="note">${leitura}</p></div></div>`;
 }
+/** Cenário Estável × regra ALFA, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
+function cardEstavel(r) {
+  const e = state.est;
+  if (!e) return '';
+  const bt = e.tim.backtest, be = e.estavel.backtest;
+  const fim = state.banco?.competenciaDados || state.entrada.competencia;
+  const [a, m] = fim.split('-').map(Number);
+  const ini = new Date(Date.UTC(a, m - bt.meses, 1));
+  const periodo = `${String(ini.getUTCMonth() + 1).padStart(2, '0')}/${ini.getUTCFullYear()} a ${compBR(fim)}`;
+  const mwhC = (v) => nf1.format(v / 1000);
+  const col = (c, k, n) => ({ c, k, n });
+  const cols = [col(bt.atual, null, 'Rateio atual (base)'), col(bt.novo, e.tim.kpis, `Novo · regra ALFA${e.emUso ? '' : ' · em uso'}`), col(be.novo, e.estavel.kpis, `Novo · Estável${e.emUso ? ' · em uso' : ''}`)];
+  const linhas = [
+    ['Crédito convertido em desconto no mês (R$/mês)', (x) => brl.format(x.c.economiaRsMes), (x) => x.c.economiaRsMes, 1],
+    ['Pior mês do período (R$)', (x) => brl.format(x.c.economiaRsPiorMes), (x) => x.c.economiaRsPiorMes, 1],
+    ['Crédito que sobrou e virou saldo (MWh/mês)', (x) => mwhC(x.c.sobraKwhMes), (x) => x.c.sobraKwhMes, -1],
+    ['Crédito em UCs de consumo estável', (x) => pct(x.c.creditoEmEstaveis), (x) => x.c.creditoEmEstaveis, 1],
+    ['Carga dos contratos', (x) => pct(x.k ? x.k.cargaNova : r.kpis.cargaAtual), null, 0],
+    ['UCs incluídas', (x) => (x.k ? nf0.format(x.k.incluidas) : '—'), null, 0],
+  ];
+  const melhorIdx = (f, dir) => {
+    if (!f || !dir) return -1;
+    const v = cols.map(f);
+    const best = dir > 0 ? Math.max(...v) : Math.min(...v);
+    return v.filter((x) => Math.abs(x - best) < 1e-6).length === v.length ? -1 : v.findIndex((x) => Math.abs(x - best) < 1e-6);
+  };
+  const dif = be.novo.economiaRsMes - bt.novo.economiaRsMes;
+  const leitura = Math.abs(dif) < 1
+    ? 'Nos dados do período, o cenário Estável e a regra ALFA dão o mesmo resultado: as UCs que completam a carga são as mesmas.'
+    : dif > 0
+      ? `No consumo real de ${periodo}, o Estável converteria ${brl.format(dif)}/mês a mais em desconto (${brl.format(dif * bt.meses)} no período) que a regra ALFA, com as mesmas regras e a mesma carga mínima: muda só a ordem de escolha das UCs que completam a carga (as de consumo estável primeiro).`
+      : `No consumo real de ${periodo}, a regra ALFA converte ${brl.format(-dif)}/mês a mais que o Estável: mantenha a regra ALFA.`;
+  return `<div class="card comp"><div class="card-h"><h2>Cenário Estável · comparação em R$</h2><span class="hint">rateio aplicado ao consumo real de ${periodo} · ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável (variação ≤ ${pct(r.params.cvEstavel)})</span>
+    <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra ALFA' : 'Usar o cenário Estável'}</button></div>
+    <div class="card-b"><div class="table-wrap"><table class="grid"><thead><tr><th></th>${cols.map((c) => `<th class="num">${c.n}</th>`).join('')}</tr></thead>
+    <tbody>${linhas.map(([n, fmt, f, dir]) => { const b = melhorIdx(f, dir); return `<tr><td style="white-space:normal;min-width:150px">${n}</td>${cols.map((c, i) => `<td class="num ${i === b ? 'melhor' : ''}">${fmt(c)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+    <p class="note">${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.</p></div></div>`;
+}
 function visao(el) {
   const r = state.res, k = r.kpis, p = r.params;
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
@@ -357,6 +404,7 @@ function visao(el) {
     ${kpi('Validação', nErr ? `${nErr} <small>erro(s)</small>` : '✓ <small>pronto</small>', `${nAl} alerta(s) · ${r.validacoes.length} checagens`, nErr ? { c: 'down', t: 'corrigir antes de enviar' } : { c: 'up', t: 'apto para envio à distribuidora' })}
   </div>
   ${cardComparacao(r)}
+  ${cardEstavel(r)}
   <div class="grid-2">
     <div class="card"><div class="card-h"><h2>Saldo de créditos em ${p.horizonteMeses} meses: rateio atual × novo rateio (MWh)</h2><span class="hint">UCs do rateio em cada cenário · ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas</span></div><div class="card-b" id="chTotal"></div></div>
     <div class="card"><div class="card-h"><h2>Pontos de atenção</h2><span class="hint">${alertas.length}</span></div><div class="card-b alerts" style="max-height:330px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}"><div><div class="t">${esc(a.t)}</div>${esc(a.d)}</div></div>`).join('') || '<div class="muted">Nenhum ponto de atenção.</div>'}</div></div>
@@ -367,6 +415,8 @@ function visao(el) {
   bindUsinaRows(el);
   const bt = $('#btnTrocaMetodo', el);
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
+  const be = $('#btnEstavel', el);
+  if (be) be.onclick = () => { state.entrada.params = { ...state.entrada.params, prioridadeEstavel: be.dataset.v === '1' }; recalcular(be.dataset.v === '1' ? 'Cenário Estável' : 'Regra ALFA'); };
 }
 // ---------------------------------------------------------------- usinas agressoras
 const CLASSE_TXT = { A: 'A · prioridade', B: 'B · acompanhar', C: 'C · baixa' };

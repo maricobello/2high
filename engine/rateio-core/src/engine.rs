@@ -161,6 +161,19 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Ordem do cenário Estável: 0 = consumo estável, 1 = sem histórico, 2 = instável. Sem o cenário, todas iguais
+/// (a regra ALFA decide sozinha).
+pub(crate) fn classe_estabilidade(uc: &Uc, p: &Params) -> u8 {
+    if !p.prioridade_estavel {
+        return 0;
+    }
+    match uc.estabilidade() {
+        Some(cv) if cv <= p.cv_estavel => 0,
+        None => 1,
+        _ => 2,
+    }
+}
+
 /// Gerada ÷ contratada. Sem contrato cadastrado = indefinida (tratada como 1 para não acionar a regra de performance).
 fn performance(u: &Usina) -> f64 {
     if u.contratada_kwh_mes > EPS {
@@ -606,7 +619,14 @@ pub fn calcular(e: &Entrada) -> Resultado {
                         Some(b) => {
                             let pk = cands[k].origem.is_some();
                             let pb = cands[b].origem.is_some();
-                            if (pk && !pb) || (pk == pb && h > cands[b].uc.compensavel_kwh_mes) {
+                            let (ck, cb) = (classe_estabilidade(&cands[k].uc, p), classe_estabilidade(&cands[b].uc, p));
+                            if ck != cb {
+                                if ck < cb {
+                                    Some(k)
+                                } else {
+                                    Some(b)
+                                }
+                            } else if (pk && !pb) || (pk == pb && h > cands[b].uc.compensavel_kwh_mes) {
                                 Some(k)
                             } else {
                                 Some(b)
@@ -625,7 +645,10 @@ pub fn calcular(e: &Entrada) -> Resultado {
                     .filter(|&k| cands[k].uc.compensavel_kwh_mes <= folga_teto + EPS)
                     .min_by(|&a, &b| {
                         let (pa, pb) = (cands[a].origem.is_some(), cands[b].origem.is_some());
-                        pb.cmp(&pa).then(cands[a].uc.compensavel_kwh_mes.partial_cmp(&cands[b].uc.compensavel_kwh_mes).unwrap())
+                        classe_estabilidade(&cands[a].uc, p)
+                            .cmp(&classe_estabilidade(&cands[b].uc, p))
+                            .then(pb.cmp(&pa))
+                            .then(cands[a].uc.compensavel_kwh_mes.partial_cmp(&cands[b].uc.compensavel_kwh_mes).unwrap())
                     })
             };
             let pick = escolher(falta_alvo).or_else(menor_no_teto);
@@ -675,7 +698,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
             let folga = teto * c - atual;
             let tit = rec.titular_cnpj_raiz.trim();
             // melhor candidata entre todas as doadoras: a maior que caiba na falta; senão a menor que caiba no teto
-            let mut melhor: Option<(usize, usize, f64)> = None; // (doadora, índice, h)
+            let mut melhor: Option<(usize, usize, f64, u8)> = None; // (doadora, índice, h, classe de estabilidade)
             for (id_, doa) in e.usinas.iter().enumerate() {
                 if id_ == ir || concessao(doa) != concessao(rec) {
                     continue;
@@ -702,19 +725,28 @@ pub fn calcular(e: &Entrada) -> Resultado {
                         continue;
                     }
                     let cabe = h <= falta + EPS;
+                    let cl = classe_estabilidade(&m.uc, p);
                     let melhor_que = match melhor {
                         None => true,
-                        Some((_, _, hb)) => {
+                        Some((_, _, hb, clb)) => {
                             let cb = hb <= falta + EPS;
-                            (cabe && !cb) || (cabe && cb && h > hb) || (!cabe && !cb && h < hb)
+                            if cabe != cb {
+                                cabe
+                            } else if cl != clb {
+                                cl < clb
+                            } else if cabe {
+                                h > hb
+                            } else {
+                                h < hb
+                            }
                         }
                     };
                     if melhor_que {
-                        melhor = Some((id_, k, h));
+                        melhor = Some((id_, k, h, cl));
                     }
                 }
             }
-            if let Some((id_, k, _)) = melhor {
+            if let Some((id_, k, _, _)) = melhor {
                 let doa = &e.usinas[id_];
                 let m = membros.get_mut(&doa.id).unwrap().remove(k);
                 let carga_doa = (soma_h(&membros[&doa.id]) + m.uc.compensavel_kwh_mes) / doa.contratada_kwh_mes;
@@ -841,7 +873,9 @@ pub fn calcular(e: &Entrada) -> Resultado {
         projecoes,
         validacoes: vec![],
         orfas,
+        backtest: None,
     };
+    res.backtest = crate::backtest::backtest(&ctx, e, &res.linhas);
     res.validacoes = validacao::validar(e, &res);
     res
 }
