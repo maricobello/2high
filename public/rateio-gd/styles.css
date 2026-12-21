@@ -492,3 +492,5 @@ body:has(.log-drawer.open) .toast { right: calc(min(440px, 100vw) + 18px); }
 .br-vazio { padding: 10px 12px; color: var(--muted); }
 tr.destaque td { background: var(--primary-soft) !important; transition: background .3s; }
 @media (max-width: 900px) { .busca { order: -1; flex: 1 1 100%; } }
+.kpi .ajuda { color: var(--muted); font-weight: 400; cursor: help; text-transform: none; }
+.kpi .ajuda:focus-visible { outline: 2px solid var(--primary); border-radius: 50%; }

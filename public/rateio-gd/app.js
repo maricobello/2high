@@ -305,8 +305,8 @@ function telaExistente(sl) {
 }
 
 // ---------------------------------------------------------------- componentes
-function kpi(lbl, val, from, delta, cls = '') {
-  return `<div class="card kpi ${cls}"><div class="lbl">${lbl}</div><div class="val">${val}</div>${from ? `<div class="from">${from}</div>` : ''}${delta ? `<div class="delta ${delta.c}">${delta.t}</div>` : ''}</div>`;
+function kpi(lbl, val, from, delta, cls = '', ajuda = '') {
+  return `<div class="card kpi ${cls}"><div class="lbl">${lbl}${ajuda ? ` <span class="ajuda" tabindex="0" role="img" aria-label="${esc(ajuda)}" title="${esc(ajuda)}">ⓘ</span>` : ''}</div><div class="val">${val}</div>${from ? `<div class="from">${from}</div>` : ''}${delta ? `<div class="delta ${delta.c}">${delta.t}</div>` : ''}</div>`;
 }
 function cargaBar(atual, novo, min) {
   const sc = (v) => Math.max(0, Math.min(v / 1.2, 1)) * 100;
@@ -451,8 +451,6 @@ function cardParecer(r) {
 function visao(el) {
   const r = state.res, k = r.kpis, p = r.params;
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
-  const nErr = r.validacoes.filter((v) => v.severidade === 'erro').length;
-  const nAl = r.validacoes.filter((v) => v.severidade === 'alerta').length;
   const dEf = k.eficienciaNova - k.eficienciaAtual;
   const alertas = [
     ...r.validacoes.filter((v) => v.severidade === 'erro').map((v) => ({ c: 'err', t: v.descricao, d: v.detalhe })),
@@ -463,12 +461,12 @@ function visao(el) {
   ${cardParecer(r)}
   <h2 class="secao-tit">Indicadores</h2>
   <div class="kpis">
-    ${kpi('Carga dos contratos', pct(k.cargaNova), `atual ${pct(k.cargaAtual)} · mínimo ${pct(p.cargaMinima)}`, k.usinasAbaixoCarga ? { c: 'down', t: `${k.usinasAbaixoCarga} usina(s) abaixo do mínimo` } : { c: 'up', t: 'todas as usinas ≥ mínimo' }, 'accent')}
-    ${kpi('Eficiência do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)} · crédito compensado ÷ gerado`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent')}
-    ${kpi(`Saldo total em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} MWh · hoje ${mwh(k.saldoAtualKwh)} MWh · mesmo universo de UCs`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${mwh(Math.abs(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh))} MWh de crédito parado ${k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'a menos' : 'a mais'}` })}
-    ${kpi('Crédito parado → desconto', brl.format(k.saldoConvertidoRs), `saldo usado em ${p.horizonteMeses} meses em vez de ficar parado (tarifa por UC; a implausível da base vale a mediana da distribuidora)`, { c: '', t: `<span class="muted">não é economia nova: antecipa o uso do saldo</span>` })}
-    ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas} incluir</span> · <span class="down">−${k.zeradas} zerar</span> · ${k.realocadas} transferidas` })}
-    ${kpi('Validação', nErr ? `${nErr} <small>erro(s)</small>` : '✓ <small>pronto</small>', `${nAl} alerta(s) · ${r.validacoes.length} checagens`, nErr ? { c: 'down', t: 'corrigir antes de enviar' } : { c: 'up', t: 'apto para envio à distribuidora' })}
+
+    ${kpi('Aproveitamento do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)}`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent', 'Crédito compensado no mês ÷ crédito gerado. O que sobra vira saldo (vale 60 meses).')}
+    ${kpi(`Saldo em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} · hoje ${mwh(k.saldoAtualKwh)}`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? '−' : '+'}${mwh(Math.abs(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh))} MWh` }, '', 'Mesmo universo de UCs nos dois cenários (inclui as UCs retiradas, que consomem o próprio saldo).')}
+    ${kpi('Saldo usado → desconto', brl.format(k.saldoConvertidoRs), `em ${p.horizonteMeses} meses`, null, '', 'Saldo parado que passa a ser usado. Não é economia nova: antecipa o uso do saldo. Tarifa de cada UC; tarifa implausível da base vale a mediana da distribuidora.')}
+    ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas}</span> · <span class="down">−${k.zeradas}</span> · ${k.realocadas} transf.` })}
+
   </div>
   ${cardComparacao(r)}
   ${cardEstavel(r)}
@@ -509,11 +507,11 @@ function telaVigente(el) {
   el.innerHTML = `
   <div class="vig-faixa"><b>Rateio em vigor na base</b> · foto ${compBR(b.competenciaDados)}${b.atualizadoEm ? ` · lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''} · mesmos números do relatório <b>Unidade Rateio GD</b>, sem nenhum ajuste. As outras abas mostram a <b>sugestão</b> de rateio novo, que só vale depois de protocolada e aprovada pela distribuidora.</div>
   <div class="kpis">
-    ${kpi('Usinas', nf0.format(f.usinas), 'com UCs no rateio da base')}
-    ${kpi('Linhas (Unidade Rateio GD)', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com percentual > 0`, null, 'accent')}
-    ${kpi('UCs distintas', nf0.format(f.ucsDistintas), `${nf0.format(f.emMaisDeUmaUsina)} em mais de uma usina`)}
-    ${kpi('Saldo de créditos', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(Math.round(f.saldoAbsKwh))} kWh sem o sinal, igual ao "saldo absoluto" do export · ${nf0.format(f.negativos.linhas)} ${f.negativos.linhas === 1 ? 'linha negativa' : 'linhas negativas'} (${nf0.format(Math.round(-f.negativos.kwh))} kWh) com o sinal da distribuidora: são crédito e contam sem o sinal no rateio` : 'soma do saldo de todas as linhas')}
-    ${kpi('Consumo compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, 'média da base, todas as linhas')}
+    ${kpi('Usinas', nf0.format(f.usinas), '')}
+    ${kpi('Linhas', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com rateio`, null, 'accent', 'Linhas da tela Unidade Rateio GD da base.')}
+    ${kpi('UCs distintas', nf0.format(f.ucsDistintas), f.emMaisDeUmaUsina ? `${nf0.format(f.emMaisDeUmaUsina)} em 2+ usinas` : '')}
+    ${kpi('Saldo de créditos', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} ${f.negativos.linhas === 1 ? 'linha negativa' : 'linhas negativas'}` : '', null, '', `${nf0.format(Math.round(f.saldoAbsKwh ?? f.saldoKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
+    ${kpi('Compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, '')}
   </div>
   <div class="grid-2">
     <div class="card"><div class="card-h"><h2>Conferência com a base</h2></div><div class="card-b">
