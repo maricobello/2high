@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::engine::br;
+use crate::engine::{br, mesma_distribuidora};
 use crate::model::*;
 
 const EPS: f64 = 1e-9;
@@ -126,16 +126,12 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
     ));
 
     // V06 UC na mesma área de concessão da usina (autoconsumo remoto / geração compartilhada)
-    let dist_usina: BTreeMap<&str, String> =
-        e.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.trim().to_uppercase())).collect();
+    let dist_usina: BTreeMap<&str, &str> = e.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.as_str())).collect();
     let fora: Vec<&str> = r
         .linhas
         .iter()
         .filter(|l| l.pct_novo > EPS)
-        .filter(|l| {
-            let d = l.distribuidora.trim().to_uppercase();
-            !d.is_empty() && dist_usina.get(l.usina_id.as_str()).map(|x| x != &d).unwrap_or(false)
-        })
+        .filter(|l| dist_usina.get(l.usina_id.as_str()).map(|x| !mesma_distribuidora(&l.distribuidora, x)).unwrap_or(false))
         .map(|l| l.instalacao.as_str())
         .collect();
     let sinalizadas = r.linhas.iter().filter(|l| l.motivo == Motivo::OutraDistribuidora).count();
@@ -297,7 +293,7 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
     let estouro: Vec<String> = r
         .usinas
         .iter()
-        .filter(|u| u.abaixo_performance && u.incluidas > 0 && u.carga_nova > p.carga_minima + 0.02 + EPS)
+        .filter(|u| u.abaixo_performance && u.incluidas > 0 && u.carga_nova > p.carga_minima + TOL_CARGA)
         .map(|u| format!("{} ({}%)", u.nome, br(u.carga_nova * 100.0, 1)))
         .collect();
     out.push(v(
@@ -330,11 +326,19 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
 
     // V18 distribuidora informada nas UCs do rateio
     let sem_dist = r.linhas.iter().filter(|l| l.pct_novo > EPS && l.distribuidora.trim().is_empty()).count();
+    let usinas_sem: Vec<&str> = e.usinas.iter().filter(|u| u.distribuidora.trim().is_empty()).map(|u| u.nome.as_str()).collect();
+    let mut det: Vec<String> = vec![];
+    if sem_dist > 0 {
+        det.push(format!("{} UCs sem distribuidora", sem_dist));
+    }
+    if !usinas_sem.is_empty() {
+        det.push(format!("usina(s) sem distribuidora: {}", usinas_sem.join(", ")));
+    }
     out.push(v(
         "V18",
         "Distribuidora informada nas UCs do novo rateio",
-        ok_ou(sem_dist == 0, Severidade::Alerta),
-        if sem_dist == 0 { "ok".into() } else { format!("{} UCs sem distribuidora: mesma concessão não verificada", sem_dist) },
+        ok_ou(det.is_empty(), Severidade::Alerta),
+        if det.is_empty() { "ok".into() } else { format!("{}: mesma concessão não verificada", det.join("; ")) },
         FONTE_LEI14300,
     ));
 

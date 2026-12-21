@@ -439,3 +439,68 @@ fn carteira_repetida_enche_primeiro_ate_a_injetada_de_cada_usina() {
         assert!((alocado / u.injetada_media_kwh - 1.0).abs() < 0.06, "usina {} alocado {} injetada {}", u.id, alocado, u.injetada_media_kwh);
     }
 }
+
+fn validacao<'a>(r: &'a Resultado, codigo: &str) -> &'a Validacao {
+    r.validacoes.iter().find(|v| v.codigo == codigo).expect("validação")
+}
+
+#[test]
+fn distribuidora_com_grafias_diferentes_e_a_mesma() {
+    // "Enel-SP" na usina e "ENEL SP" na UC: mesma concessão (não zera e a V06 não acusa erro)
+    let r = calcular(&entrada(vec![usina("1", "Enel-SP", 10_000.0, 9_500.0)], vec![uc("a", Some("1"), 100.0, 0.0, 9_200.0, "ENEL SP")]));
+    assert!(linha(&r, "1", "a").pct_novo > 0.0);
+    assert_eq!(validacao(&r, "V06").severidade, Severidade::Ok);
+}
+
+#[test]
+fn usina_sem_distribuidora_nao_zera_as_ucs() {
+    let r = calcular(&entrada(vec![usina("1", "", 10_000.0, 9_500.0)], vec![uc("a", Some("1"), 60.0, 0.0, 5_000.0, "D"), uc("b", Some("1"), 40.0, 0.0, 4_200.0, "D")]));
+    assert!(r.linhas.iter().all(|l| l.motivo != Motivo::OutraDistribuidora && l.pct_novo > 0.0));
+    assert_eq!(validacao(&r, "V06").severidade, Severidade::Ok);
+    let v18 = validacao(&r, "V18");
+    assert_eq!(v18.severidade, Severidade::Alerta);
+    assert!(v18.detalhe.contains("U1"), "{}", v18.detalhe);
+}
+
+#[test]
+fn sem_uc_que_caiba_na_falta_entra_a_menor_que_cabe_no_teto() {
+    // carga 88%, falta 200 kWh: nenhuma nova cabe na falta; entra a de 300 (91%), não a de 1.000 (98%)
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0)],
+        vec![uc("base", Some("1"), 100.0, 0.0, 8_800.0, "D"), uc("media", None, 0.0, 0.0, 1_000.0, "D"), uc("pequena", None, 0.0, 0.0, 300.0, "D")],
+    ));
+    assert!(linha(&r, "1", "pequena").pct_novo > 0.0);
+    assert!(!r.linhas.iter().any(|l| l.instalacao == "media" && l.pct_novo > 0.0));
+    assert!((r.usinas[0].carga_nova - 0.91).abs() < 1e-9, "carga {}", r.usinas[0].carga_nova);
+}
+
+#[test]
+fn uc_em_dois_pools_entra_em_uma_usina_so() {
+    // "x" listada com 0% em duas usinas de concessões diferentes (UC sem distribuidora): entra numa só
+    let r = calcular(&entrada(
+        vec![usina("1", "D", 10_000.0, 9_500.0), usina("2", "E", 10_000.0, 9_500.0)],
+        vec![
+            uc("a", Some("1"), 100.0, 0.0, 8_500.0, "D"),
+            uc("b", Some("2"), 100.0, 0.0, 8_500.0, "E"),
+            uc("x", Some("1"), 0.0, 0.0, 800.0, ""),
+            uc("x", Some("2"), 0.0, 0.0, 800.0, ""),
+        ],
+    ));
+    let com_x = r.linhas.iter().filter(|l| l.instalacao == "x" && l.pct_novo > 0.0).count();
+    assert_eq!(com_x, 1);
+}
+
+#[test]
+fn carteira_da_concessao_respeita_o_titular_da_uc() {
+    // doadora e recebedora do mesmo titular, mas as UCs da doadora são de outro CNPJ: não migram
+    let mut ucs = vec![];
+    for i in 0..12 {
+        let mut u = uc(&format!("a{i}"), Some("1"), 100.0 / 12.0, 0.0, 1_000.0, "D");
+        u.titular_cnpj_raiz = "22222222".into();
+        ucs.push(u);
+    }
+    for i in 0..6 { ucs.push(uc(&format!("b{i}"), Some("2"), 100.0 / 6.0, 0.0, 1_000.0, "D")); }
+    let r = calcular(&entrada(vec![usina("1", "D", 10_000.0, 9_500.0), usina("2", "D", 10_000.0, 9_500.0)], ucs));
+    assert_eq!(r.usinas[1].realocadas_entrada, 0);
+    assert!(r.linhas.iter().filter(|l| l.usina_id == "2" && l.pct_novo > 0.0).all(|l| l.instalacao.starts_with('b')));
+}

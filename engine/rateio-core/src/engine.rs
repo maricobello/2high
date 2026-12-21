@@ -92,10 +92,11 @@ fn concessao(u: &Usina) -> String {
     if d.is_empty() { format!("?{}", u.id) } else { d }
 }
 
-/// Mesma distribuidora? UC sem distribuidora informada é aceita.
-fn mesma_distribuidora(uc: &str, usina: &str) -> bool {
-    let a = norm(uc);
-    a.is_empty() || a == norm(usina)
+/// Mesma distribuidora? UC ou usina sem distribuidora informada é aceita (não dá para conferir:
+/// a V18 sinaliza); grafias diferentes do mesmo nome contam como a mesma ("Enel-SP" = "ENEL SP").
+pub(crate) fn mesma_distribuidora(uc: &str, usina: &str) -> bool {
+    let (a, b) = (norm(uc), norm(usina));
+    a.is_empty() || b.is_empty() || a == b
 }
 
 #[derive(Debug, Clone)]
@@ -572,6 +573,8 @@ pub fn calcular(e: &Entrada) -> Resultado {
             // remoto, mesmo titular (CNPJ raiz) quando os dois lados informam
             let tit = usina.titular_cnpj_raiz.trim();
             let elegiveis: Vec<usize> = (0..cands.len())
+                // a mesma UC pode estar em dois pools (ex.: 0% numa usina e nova na base): entra numa só
+                .filter(|&k| !ja_alocadas.contains(&cands[k].uc.instalacao))
                 .filter(|&k| cands[k].origem.as_deref() != Some(usina.id.as_str()))
                 .filter(|&k| {
                     let tu = cands[k].uc.titular_cnpj_raiz.trim();
@@ -612,8 +615,19 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 }
                 melhor
             };
-            // nunca passa do teto: se nada cabe, a usina fica abaixo do mínimo e o alerta aponta o déficit
-            let pick = escolher(falta_alvo).or_else(|| escolher(folga_teto));
+            // nada cabe na falta: a menor UC que cabe no teto (passa o mínimo o menos possível), liberadas antes.
+            // Nunca passa do teto: se nada cabe, a usina fica abaixo do mínimo e o alerta aponta o déficit
+            let menor_no_teto = || -> Option<usize> {
+                elegiveis
+                    .iter()
+                    .copied()
+                    .filter(|&k| cands[k].uc.compensavel_kwh_mes <= folga_teto + EPS)
+                    .min_by(|&a, &b| {
+                        let (pa, pb) = (cands[a].origem.is_some(), cands[b].origem.is_some());
+                        pb.cmp(&pa).then(cands[a].uc.compensavel_kwh_mes.partial_cmp(&cands[b].uc.compensavel_kwh_mes).unwrap())
+                    })
+            };
+            let pick = escolher(falta_alvo).or_else(menor_no_teto);
             if let Some(k) = pick {
                 let cand = cands.remove(k);
                 let origem = match &cand.origem {
@@ -666,9 +680,6 @@ pub fn calcular(e: &Entrada) -> Resultado {
                     continue;
                 }
                 let dt = doa.titular_cnpj_raiz.trim();
-                if !tit.is_empty() && !dt.is_empty() && dt != tit {
-                    continue;
-                }
                 let piso = (p.carga_minima * doa.contratada_kwh_mes).max(ctx.injetada(doa));
                 let total = soma_h(&membros[&doa.id]);
                 if total <= piso + EPS {
@@ -676,7 +687,11 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 }
                 for (k, m) in membros[&doa.id].iter().enumerate() {
                     let h = m.uc.compensavel_kwh_mes;
-                    let livre = m.uc.saldo_kwh <= EPS
+                    // autoconsumo remoto: o titular que conta é o da UC (o da doadora, se a UC não informa)
+                    let tu = m.uc.titular_cnpj_raiz.trim();
+                    let tu = if tu.is_empty() { dt } else { tu };
+                    let livre = (tit.is_empty() || tu.is_empty() || tu == tit)
+                        && m.uc.saldo_kwh <= EPS
                         && m.origem == Origem::Permanece
                         && !multi.contains(&m.uc.instalacao)
                         && h > EPS
