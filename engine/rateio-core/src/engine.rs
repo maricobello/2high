@@ -332,6 +332,16 @@ pub fn calcular(e: &Entrada) -> Resultado {
             u.compensavel_kwh_mes = 0.0;
         }
     }
+    // uma UC tem um saldo só: a base às vezes mostra a mesma instalação com saldo 0 numa usina e o
+    // saldo real na outra; vale o maior, em todas as linhas dela (senão concessão e projeção divergem)
+    let mut saldo_uc: BTreeMap<String, f64> = BTreeMap::new();
+    for u in &ucs {
+        let s = saldo_uc.entry(u.instalacao.clone()).or_insert(0.0);
+        *s = s.max(u.saldo_kwh);
+    }
+    for u in ucs.iter_mut() {
+        u.saldo_kwh = saldo_uc[&u.instalacao];
+    }
 
     // ---------- 1. critérios de zerar, linha a linha (antes da duplicidade)
     let mut membros: BTreeMap<String, Vec<Membro>> =

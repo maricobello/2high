@@ -762,3 +762,22 @@ fn totais_e_ponte_da_concessao_com_grafias_diferentes_entre_usinas() {
     assert_eq!(validacao(&r, "V09").severidade, Severidade::Ok, "{}", validacao(&r, "V09").detalhe);
     assert_eq!(validacao(&r, "V08").severidade, Severidade::Ok, "{}", validacao(&r, "V08").detalhe);
 }
+
+#[test]
+fn uc_em_duas_usinas_com_saldo_diferente_usa_um_saldo_so() {
+    // a base às vezes mostra a mesma UC com saldo 0 numa usina e o saldo real na outra:
+    // a UC tem um saldo só (o maior), e a ponte da concessão fecha com a projeção
+    let r = calcular(&entrada(
+        vec![usina("1", "LIGHT", 1000.0, 1000.0), usina("2", "LIGHT", 1000.0, 1000.0)],
+        vec![
+            uc("A", Some("1"), 40.0, 0.0, 400.0, "LIGHT"),
+            uc("A", Some("2"), 60.0, 800.0, 400.0, "LIGHT"),
+            uc("B", Some("1"), 60.0, 0.0, 600.0, "LIGHT"),
+            uc("C", Some("2"), 40.0, 300.0, 600.0, "LIGHT"),
+        ],
+    ));
+    assert_eq!(validacao(&r, "V08").severidade, Severidade::Ok, "{}", validacao(&r, "V08").detalhe);
+    let c = &r.concessoes[0];
+    assert!((c.saldo_atual_kwh - 1100.0).abs() < 1e-6, "saldo da concessão {}", c.saldo_atual_kwh);
+    assert!(r.linhas.iter().filter(|l| l.instalacao == "A").all(|l| (l.saldo_kwh - 800.0).abs() < 1e-6));
+}
