@@ -34,7 +34,7 @@ export async function calcular(competencia: string | undefined, empresa: string 
   const dados = await entradaDoBanco(comp, empresaPedida(empresa));
   if (!dados.entrada || !dados.entrada.ucs.length) return { dados, r: null, alt: null };
   const m = await motor();
-  const params = { ...m.params(), ...(metodo ? { metodo } : {}), ...(reincluirSaldoMeses ? { reincluirSaldoMeses } : {}) } as Record<string, unknown>;
+  const params = { ...m.params(), ...(metodo ? { metodo } : {}), ...(reincluirSaldoMeses !== undefined ? { reincluirSaldoMeses } : {}) } as Record<string, unknown>;
   const r = m.calcular({ ...dados.entrada, params });
   const outro = r.params.metodo === "otimizado" ? "classico" : "otimizado";
   let alt = null;
@@ -102,7 +102,7 @@ export function registrarFerramentas(server: Servidor) {
       title: "Rateio da competência",
       description:
         "Calcula o rateio da competência com os dados guardados da base (regras ALFA: carga mínima 90%, performance < 80% limita a 90%, saldo > 12 meses zera, UC em 2 usinas fica em uma). Devolve indicadores atual × novo, validação, usinas, concessões e o outro método para comparar.",
-      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, reincluir_saldo_meses: z.number().min(0).max(12).optional().describe("Simulação: UC com 0% e saldo de até N meses volta para completar a carga mínima (contratos pela energia consumida). 0 ou vazio = desligado."), max_usinas: z.number().int().min(1).max(300).optional() }),
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO, reincluir_saldo_meses: z.number().min(0).max(12).optional().describe("Simulação: UC com 0% e saldo de até N meses volta para completar a carga mínima (contratos pela energia consumida). Padrão 3; 0 = desligado."), max_usinas: z.number().int().min(1).max(300).optional() }),
       annotations: leitura,
     },
     async ({ competencia, empresa, metodo, reincluir_saldo_meses, max_usinas }) => {
@@ -134,7 +134,7 @@ export function registrarFerramentas(server: Servidor) {
     {
       title: "Detalhe de uma usina",
       description: "Uma usina no rateio da competência: geração × contrato, carga, UCs com ação (Incluir/Manter/Zerar), motivo e percentual atual → novo, e a posição na curva de agressoras. Ache o id em rateio_da_competencia ou usinas_agressoras.",
-      inputSchema: z.object({ id_usina: z.union([z.string(), z.number()]).describe("Id da usina na base."), competencia: COMP, empresa: EMPRESA, metodo: METODO, reincluir_saldo_meses: z.number().min(0).max(12).optional().describe("Simulação: UC com 0% e saldo de até N meses volta para completar a carga mínima (contratos pela energia consumida). 0 ou vazio = desligado."), max_ucs: z.number().int().min(1).max(2000).optional() }),
+      inputSchema: z.object({ id_usina: z.union([z.string(), z.number()]).describe("Id da usina na base."), competencia: COMP, empresa: EMPRESA, metodo: METODO, reincluir_saldo_meses: z.number().min(0).max(12).optional().describe("Simulação: UC com 0% e saldo de até N meses volta para completar a carga mínima (contratos pela energia consumida). Padrão 3; 0 = desligado."), max_ucs: z.number().int().min(1).max(2000).optional() }),
       annotations: leitura,
     },
     async ({ id_usina, competencia, empresa, metodo, reincluir_saldo_meses, max_ucs }) => {
