@@ -155,16 +155,25 @@ pub struct Params {
     /// mínima (contratos pela energia consumida), depois das UCs sem saldo. 0 = desligado; padrão 3
     /// (piloto nov/2026: só o Pedra Lisa muda, 84,7% → 87,9% de carga, 0 erros).
     pub reincluir_saldo_meses: f64,
+    /// Meses do horizonte de otimização do método Personalizado, a partir da vigência.
+    /// 0 = o mesmo da projeção (`horizonte_meses`): o método otimiza o que a tela mostra. Na rolagem
+    /// mensal (pedido a cada 1–3 meses) horizontes de 3–6 meses foram os melhores; 12 fica míope no fim
+    /// do horizonte (planeja zerar o saldo no mês 12 e não reage antes).
+    pub horizonte_otimizacao_meses: u32,
 }
 
 /// Classico = fórmula da planilha (N = M/ΣM).
 /// Otimizado = water-filling: cobre a demanda M de todas; se sobrar crédito, distribui só para
 /// quem ainda tem consumo descoberto (H − M), limitado a H. Minimiza crédito parado.
+/// Personalizado = percentual por UC que minimiza o R$ pago à distribuidora no horizonte (consumo
+/// sazonal por UC, injeção mês a mês, saldo e tarifa de cada UC); ótimo exato no reticulado de 0,01%
+/// (ver `personalizado.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Metodo {
     Classico,
     Otimizado,
+    Personalizado,
 }
 
 impl Default for Params {
@@ -184,6 +193,7 @@ impl Default for Params {
             cv_estavel: 0.25,
             meses_ate_vigencia: 1,
             reincluir_saldo_meses: 3.0,
+            horizonte_otimizacao_meses: 0,
         }
     }
 }

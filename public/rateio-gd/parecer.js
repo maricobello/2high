@@ -94,7 +94,7 @@ export function parecerExecutivo(r, c) {
   if (c.metodoMelhor && t.recuperavelAltRs > t.recuperavelRs)
     recs.push({
       prioridade: 'media',
-      titulo: `Usar o método ${c.metodoMelhor === 'otimizado' ? 'otimizado' : 'da fórmula clássica'}`,
+      titulo: `Usar o método ${({ personalizado: 'personalizado', otimizado: 'otimizado' })[c.metodoMelhor] || 'da fórmula clássica'}`,
       detalhe: 'Mesmas UCs e regras',
       impactoRs: t.recuperavelAltRs - t.recuperavelRs,
       impacto: `+${brl(t.recuperavelAltRs - t.recuperavelRs)}/mês`,

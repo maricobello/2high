@@ -40,16 +40,21 @@ pub struct RefTarifa {
 
 impl RefTarifa {
     pub fn de(ctx: &Ctx, linhas: &[Linha]) -> Self {
+        Self::de_pares(ctx, linhas.iter().map(|l| (l.usina_id.as_str(), l.tarifa_rs_kwh)))
+    }
+
+    /// Mesma referência a partir de pares (usina, tarifa da linha).
+    pub fn de_pares<'b>(ctx: &Ctx, pares: impl Iterator<Item = (&'b str, f64)>) -> Self {
         let dist_usina: BTreeMap<&str, &str> =
             ctx.usinas.iter().map(|u| (u.id.as_str(), u.distribuidora.as_str())).collect();
         let ok = |t: f64| (TARIFA_MIN..=TARIFA_MAX).contains(&t);
         let mut por: BTreeMap<String, Vec<f64>> = BTreeMap::new();
         let mut todas = Vec::new();
-        for l in linhas.iter().filter(|l| ok(l.tarifa_rs_kwh)) {
-            todas.push(l.tarifa_rs_kwh);
-            let d = norm(dist_usina.get(l.usina_id.as_str()).copied().unwrap_or(""));
+        for (usina_id, t) in pares.filter(|(_, t)| ok(*t)) {
+            todas.push(t);
+            let d = norm(dist_usina.get(usina_id).copied().unwrap_or(""));
             if !d.is_empty() {
-                por.entry(d).or_default().push(l.tarifa_rs_kwh);
+                por.entry(d).or_default().push(t);
             }
         }
         let dist = por

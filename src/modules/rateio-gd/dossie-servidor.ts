@@ -33,7 +33,7 @@ export interface DossiePdf {
 }
 
 /** Monta o PDF da competência e empresa; null quando não há UCs guardadas. */
-export async function gerarDossiePdf(opcoes: { competencia?: string; empresa?: string; metodo?: "classico" | "otimizado" }): Promise<DossiePdf | null> {
+export async function gerarDossiePdf(opcoes: { competencia?: string; empresa?: string; metodo?: "classico" | "otimizado" | "personalizado" }): Promise<DossiePdf | null> {
   const { dados, r, alt } = await calcular(opcoes.competencia, opcoes.empresa, opcoes.metodo);
   if (!r) return null;
   const [{ jsPDF }, { autoTable }, f] = await Promise.all([import("jspdf"), import("jspdf-autotable"), carregarFontes()]);

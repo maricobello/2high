@@ -7,6 +7,7 @@ pub mod backtest;
 pub mod demo;
 pub mod engine;
 pub mod model;
+pub mod personalizado;
 pub mod projecao;
 pub mod validacao;
 

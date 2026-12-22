@@ -23,20 +23,21 @@ const COMP = z
   .optional()
   .describe("Competência AAAA-MM (padrão: o mês fechado anterior).");
 const EMPRESA = z.string().max(40).optional().describe('Empresa pelo cadastro da base (primeira palavra do nome da usina). Padrão "ALFA"; "*" = todas.');
-const METODO = z.enum(["classico", "otimizado"]).optional().describe("Método do percentual: classico (fórmula da ALFA, padrão) ou otimizado.");
+const METODO = z.enum(["classico", "otimizado", "personalizado"]).optional().describe("Método do percentual: classico (fórmula da ALFA), otimizado (water-filling) ou personalizado (ótimo por UC em R$: consumo sazonal, tarifa, saldo e injeção prevista).");
 
 const texto = (o: unknown) => ({ content: [{ type: "text" as const, text: typeof o === "string" ? o : JSON.stringify(o, null, 1) }] });
 const falha = (msg: string) => ({ ...texto(msg), isError: true });
 
 /** Roda o motor nos dois métodos com os dados guardados da competência e empresa. */
-export async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado", reincluirSaldoMeses?: number) {
+export async function calcular(competencia: string | undefined, empresa: string | undefined, metodo?: "classico" | "otimizado" | "personalizado", reincluirSaldoMeses?: number) {
   const comp = competencia ?? competenciaAnterior();
   const dados = await entradaDoBanco(comp, empresaPedida(empresa));
   if (!dados.entrada || !dados.entrada.ucs.length) return { dados, r: null, alt: null };
   const m = await motor();
   const params = { ...m.params(), ...(metodo ? { metodo } : {}), ...(reincluirSaldoMeses !== undefined ? { reincluirSaldoMeses } : {}) } as Record<string, unknown>;
   const r = m.calcular({ ...dados.entrada, params });
-  const outro = r.params.metodo === "otimizado" ? "classico" : "otimizado";
+  // comparação: a fórmula clássica contra o método otimizador (personalizado), ou o personalizado contra a fórmula
+  const outro = r.params.metodo === "classico" ? "personalizado" : "classico";
   let alt = null;
   try {
     alt = m.calcular({ ...dados.entrada, params: { ...r.params, metodo: outro } });

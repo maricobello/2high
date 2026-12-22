@@ -45,16 +45,25 @@ const state = {
 };
 const nomeEmpresa = (e) => (e === '*' ? 'todas as empresas' : e);
 
+const METODOS = ['personalizado', 'otimizado', 'classico'];
+/** R$/mês pago à distribuidora no novo rateio (consumo sem crédito × tarifa da UC). */
+const custoSemCredito = (res) => { try { return curvaAgressoras(res, null).total.semCreditoNovoRs ?? Infinity; } catch { return Infinity; } };
+const nomeMetodo = (m) => ({ personalizado: 'Personalizado', otimizado: 'Otimizado', classico: 'Fórmula clássica' })[m] || m;
+
 function recalcular(msg) {
   const t0 = performance.now();
   state.res = JSON.parse(calcularRateio(JSON.stringify(state.entrada)));
   const ms = performance.now() - t0;
   // mesma entrada no outro método: comparação lado a lado (trava de segurança da metodologia)
   try {
-    const outro = state.res.params.metodo === 'otimizado' ? 'classico' : 'otimizado';
-    const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: outro } })));
-    state.alt = { metodo: outro, kpis: res.kpis, res };
-  } catch { state.alt = null; }
+    state.alts = {};
+    for (const m of METODOS) {
+      if (m === state.res.params.metodo) continue;
+      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: m } })));
+      state.alts[m] = { metodo: m, kpis: res.kpis, res, custoRs: custoSemCredito(res) };
+    }
+    state.alt = Object.values(state.alts).sort((x, y) => x.custoRs - y.custoRs)[0] || null;
+  } catch { state.alt = null; state.alts = {}; }
   // cenário Estável × regra ALFA (mesmo método): só com o histórico de consumo das UCs (comparação em R$)
   state.est = null;
   if (state.res.backtest) {
@@ -253,7 +262,7 @@ function render() {
   const extras = TABS.filter(([k]) => !ABAS_PRINCIPAIS.includes(k));
   const extraAtiva = extras.find(([k]) => k === abaAtual);
   const pendencias = nErr + nDup;
-  const metodoTxt = r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica';
+  const metodoTxt = r.params.metodo === 'classico' ? 'Fórmula clássica' : `Método ${nomeMetodo(r.params.metodo).toLowerCase()}`;
   c.innerHTML = `
     <div class="page-head">
       <h1>${MODULO_NOVO}</h1>
@@ -390,37 +399,29 @@ function niceMax(v) {
 }
 
 // ---------------------------------------------------------------- telas
-const NOME_METODO = { classico: 'Clássica', otimizado: 'Otimizado' };
-/** Os dois métodos com os mesmos dados: eficiência, saldo parado, consumo descoberto e crédito convertido. */
+const NOME_METODO = { personalizado: 'Personalizado', otimizado: 'Otimizado', classico: 'Clássica' };
+/** Os três métodos com os mesmos dados e regras ALFA: R$ pago sem crédito, eficiência, saldo e crédito convertido. */
 function cardComparacao(r) {
   if (!state.alt) return '';
-  const a = { metodo: r.params.metodo, kpis: r.kpis }, b = state.alt;
-  const [cl, ot] = a.metodo === 'classico' ? [a, b] : [b, a];
+  const emUsoM = r.params.metodo;
+  const todos = { ...(state.alts || {}), [emUsoM]: { metodo: emUsoM, kpis: r.kpis, res: r, custoRs: custoSemCredito(r) } };
+  const ms = METODOS.filter((m) => todos[m]);
   const mwhC = (v) => nf0.format(Math.round(v / 1000));
   const linhas = [
-    ['Eficiência', (k) => pct(k.eficienciaNova), (k) => k.eficienciaNova, 1],
-    [`Saldo em ${r.params.horizonteMeses} meses · MWh`, (k) => mwhC(k.saldoFimUniversoNovoKwh), (k) => k.saldoFimUniversoNovoKwh, -1],
-    ['Sem crédito · MWh', (k) => mwhC(k.descobertoNovoKwh), (k) => k.descobertoNovoKwh, -1],
-    ['Saldo → desconto', (k) => brl.format(k.saldoConvertidoRs), (k) => k.saldoConvertidoRs, 1, `Saldo parado que passa a ser usado em ${r.params.horizonteMeses} meses. Não é economia nova: antecipa o uso do saldo. Tarifa de cada UC; tarifa implausível da base vale a mediana da distribuidora.`],
+    ['Pago sem crédito', (x) => `${brl.format(x.custoRs)}/mês`, (x) => x.custoRs, -1, 'Consumo das UCs sem crédito no horizonte × tarifa da UC: o que a ALFA paga à distribuidora. É o critério para escolher o método.'],
+    ['Eficiência', (x) => pct(x.kpis.eficienciaNova), (x) => x.kpis.eficienciaNova, 1, 'Crédito gerado que compensa consumo no mês (o resto vira saldo).'],
+    [`Saldo em ${r.params.horizonteMeses} meses · MWh`, (x) => mwhC(x.kpis.saldoFimUniversoNovoKwh), (x) => x.kpis.saldoFimUniversoNovoKwh, -1],
+    ['Saldo → desconto', (x) => brl.format(x.kpis.saldoConvertidoRs), (x) => x.kpis.saldoConvertidoRs, 1, `Saldo parado que passa a ser usado em ${r.params.horizonteMeses} meses. Antecipa o uso do saldo; não é economia nova.`],
   ];
-  const ganho = (ot.kpis.eficienciaNova - cl.kpis.eficienciaNova) * 100;
-  const melhor = (f, dir) => { const d = (f(ot.kpis) - f(cl.kpis)) * dir; return d > 1e-9 ? 'ot' : d < -1e-9 ? 'cl' : ''; };
-  const difSaldo = cl.kpis.saldoFimUniversoNovoKwh - ot.kpis.saldoFimUniversoNovoKwh;
-  const difDesc = cl.kpis.descobertoNovoKwh - ot.kpis.descobertoNovoKwh;
-  const leitura = Math.abs(ganho) < 0.05
-    ? (Math.abs(difSaldo) < 500 && Math.abs(difDesc) < 500
-      ? 'Os dois métodos dão o mesmo resultado nestes dados.'
-      : `Mesma eficiência nos dois. Diferença no detalhe: ${Math.abs(difDesc) >= 500 ? `${mwhC(Math.abs(difDesc))} MWh de consumo sem crédito a ${difDesc > 0 ? 'menos no otimizado' : 'menos na fórmula clássica'}` : `${mwhC(Math.abs(difSaldo))} MWh de saldo parado a ${difSaldo > 0 ? 'menos no otimizado' : 'menos na fórmula clássica'}`}.`)
-    : ganho > 0
-      ? `O otimizado aproveita ${nf1.format(ganho)} p.p. a mais do crédito gerado, com as mesmas UCs, ações e regras ALFA. A fórmula clássica continua o padrão da planilha.`
-      : `A fórmula clássica aproveita ${nf1.format(-ganho)} p.p. a mais nestes dados.`;
-  const outro = state.alt.metodo;
-  const selo = Math.abs(ganho) < 0.05 ? '' : `<span class="tag-ganho">${ganho > 0 ? 'Otimizado' : 'Clássica'} +${nf1.format(Math.abs(ganho))} p.p.</span>`;
-  const emUso = (m) => (a.metodo === m ? ' <span class="em-uso">em uso</span>' : '');
-  return `<div class="card comp"><div class="card-h"><h2>Métodos${ajuda(`Mesmos dados e regras ALFA; muda só o cálculo do percentual. Clássica = fórmula padrão ALFA (L/M/N); Otimizado = water-filling. ${leitura}`)}</h2>${selo}
-    <button class="btn sm right" id="btnTrocaMetodo" data-m="${outro}">Usar ${outro === 'otimizado' ? 'otimizado' : 'clássica'}</button></div>
-    <div class="grid-wrap"><table class="grid comp-tab"><thead><tr><th></th><th class="num">${NOME_METODO.classico}${emUso('classico')}</th><th class="num">${NOME_METODO.otimizado}${emUso('otimizado')}</th></tr></thead>
-    <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const m = melhor(f, dir); return `<tr><td>${n}${ajuda(t)}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+  const melhorDe = (f, dir) => { const vs = ms.map((m) => f(todos[m]) * dir); const max = Math.max(...vs); return vs.filter((v) => Math.abs(v - max) < 1e-6 * Math.max(1, Math.abs(max))).length === vs.length ? '' : ms[vs.indexOf(max)]; };
+  const best = ms.slice().sort((a, b) => todos[a].custoRs - todos[b].custoRs)[0];
+  const ganhoRs = todos[emUsoM].custoRs - todos[best].custoRs;
+  const selo = best !== emUsoM && ganhoRs >= 1 ? `<span class="tag-ganho">${NOME_METODO[best]} −${brl.format(ganhoRs)}/mês</span>` : '';
+  const botao = best !== emUsoM && ganhoRs >= 1 ? `<button class="btn sm right" id="btnTrocaMetodo" data-m="${best}">Usar ${nomeMetodo(best).toLowerCase()}</button>` : '';
+  const emUso = (m) => (emUsoM === m ? ' <span class="em-uso">em uso</span>' : '');
+  return `<div class="card comp"><div class="card-h"><h2>Métodos${ajuda('Mesmas UCs, ações e regras ALFA; muda só o cálculo do percentual. Personalizado = ótimo por UC (consumo sazonal, tarifa, saldo e injeção prevista). Otimizado = water-filling. Clássica = fórmula da planilha ALFA (L/M/N).')}</h2>${selo}${botao}</div>
+    <div class="grid-wrap"><table class="grid comp-tab"><thead><tr><th></th>${ms.map((m) => `<th class="num">${NOME_METODO[m]}${emUso(m)}</th>`).join('')}</tr></thead>
+    <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const mm = melhorDe(f, dir); return `<tr><td>${n}${ajuda(t)}</td>${ms.map((m) => `<td class="num ${mm === m ? 'melhor' : ''}">${fmt(todos[m])}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
 /** Cenário Estável × regra ALFA, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
 function cardEstavel(r) {
@@ -498,7 +499,7 @@ function visao(el) {
   barras($('#chTotal'), tot.pontos.map((x) => x.mes), tot.pontos.map((x) => x.saldoAtualKwh), tot.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', titulo: 'Saldo projetado' });
   bindUsinaRows(el);
   const bt = $('#btnTrocaMetodo', el);
-  if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
+  if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(nomeMetodo(bt.dataset.m)); };
   const be = $('#btnEstavel', el);
   if (be) be.onclick = () => { state.entrada.params = { ...state.entrada.params, prioridadeEstavel: be.dataset.v === '1' }; recalcular(be.dataset.v === '1' ? 'Cenário Estável' : 'Regra ALFA'); };
 }
@@ -582,7 +583,7 @@ function telaAgressoras(el) {
   const top = itens.filter((x) => x.perdaAtualRs > 0).slice(0, 15);
   const maxTop = Math.max(1, ...top.map((x) => Math.max(x.perdaAtualRs, x.perdaNovoRs)));
   const nA = k.usinasA;
-  const metodoTxt = (m) => (m === 'otimizado' ? 'otimizado (water-filling)' : 'fórmula clássica');
+  const metodoTxt = (m) => nomeMetodo(m).toLowerCase();
   const nota = `Perda evitável = consumo compensável pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa, medido em cada concessão com todas as UCs (a UC zerada ou liberada continua consumindo, então não vira economia). Redução = perda evitável a menos na usina. O consumo sem crédito acima da sobra é falta de geração (${nf0.format(total.faltaGeracaoAtualKwh / 1000)} MWh/mês hoje; ação: cobrar a geradora ou buscar mais GD) e o crédito que sobra vira saldo da própria ALFA; nenhum dos dois entra na perda. É estimativa, não garantia. * tarifa estimada. † UC com tarifa fora da faixa plausível na base (R$ ${nf2.format(TARIFA_MIN)}–${nf2.format(TARIFA_MAX)}/kWh ou mais de ${TARIFA_FATOR}× a mediana da distribuidora): no cálculo vale a mediana da distribuidora${total.ucsTarifaCorrigida ? ` (${nf0.format(total.ucsTarifaCorrigida)} UCs nesta competência)` : ''}; nada muda na base.`;
   el.innerHTML = `
     <div class="kpis">
@@ -592,8 +593,8 @@ function telaAgressoras(el) {
       ${kpi('Concentração', `${nA} <small>usina${nA === 1 ? '' : 's'}</small>`, `${pct(k.fracaoPerda)} da perda`, null, '', `${pct(k.fracaoUsinas)} das usinas = ${pct(k.fracaoPerda)} da perda (classe A).`)}
       ${kpi('Saldo ocioso', brl.format(total.saldoOciosoRs), `${mwhm(total.saldoOciosoKwh)} MWh`, null, '', `Estoque: saldo acima de ${r.params.saldoMesesMax ?? 12} meses de consumo.`)}
     </div>
-    ${c.metodoMelhor ? `<div class="card comp faixa-acao"><div class="card-b"><span class="tag-ganho">+${brl.format(total.recuperavelAltRs - total.recuperavelRs)}/mês</span> <b>Método ${c.metodoMelhor === 'otimizado' ? 'otimizado' : 'clássico'}</b>${ajuda(`Mais economia com o método ${metodoTxt(c.metodoMelhor)}: ${brl.format(total.recuperavelAltRs)}/mês, contra ${brl.format(total.recuperavelRs)}/mês do método em uso (mesma entrada, menos consumo pago sem crédito).`)}
-      <button class="btn sm right" id="btnMetodoAgr" data-m="${c.metodoMelhor}">Usar ${c.metodoMelhor === 'otimizado' ? 'otimizado' : 'clássica'}</button></div></div>` : ''}
+    ${c.metodoMelhor ? `<div class="card comp faixa-acao"><div class="card-b"><span class="tag-ganho">+${brl.format(total.recuperavelAltRs - total.recuperavelRs)}/mês</span> <b>Método ${nomeMetodo(c.metodoMelhor).toLowerCase()}</b>${ajuda(`Mais economia com o método ${metodoTxt(c.metodoMelhor)}: ${brl.format(total.recuperavelAltRs)}/mês, contra ${brl.format(total.recuperavelRs)}/mês do método em uso (mesma entrada, menos consumo pago sem crédito).`)}
+      <button class="btn sm right" id="btnMetodoAgr" data-m="${c.metodoMelhor}">Usar ${nomeMetodo(c.metodoMelhor).toLowerCase()}</button></div></div>` : ''}
     <div class="agr-grid">
       <div class="card"><div class="card-h"><h2>Curva ABC${ajuda('Curva ABC das agressoras: % acumulado da perda. A = até 80% da perda; B = até 95%.')}</h2></div><div class="card-b"><div class="chart" id="chAbc">${curvaAbcSvg(itens)}</div>
         <details class="tableview"><summary>Ver tabela</summary><table class="grid"><thead><tr><th>#</th><th>Usina</th><th class="num">Perda (R$/mês)</th><th class="num">Acumulado</th><th>Classe</th></tr></thead><tbody>${itens.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.nome)}</td><td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${pct(it.acumulado)}</td><td>${it.classe}</td></tr>`).join('')}</tbody></table></details></div></div>
@@ -623,7 +624,7 @@ function telaAgressoras(el) {
   });
   bindUsinaRows(el);
   const bt = $('#btnMetodoAgr', el);
-  if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(bt.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); };
+  if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(nomeMetodo(bt.dataset.m)); };
 }
 /** Selo da injeção: meses do período com a fatura da própria usina lida na base (só "validada" se todos). */
 function seloInjecao(id) {
@@ -900,6 +901,7 @@ function dados(el) {
   el.innerHTML = `<div class="stack">
   ${state.aferi ? cardAferi() : ''}
   <div class="card"><div class="card-h"><h2>Método</h2></div><div class="card-b metodo-box">
+    <button class="metodo ${p.metodo === 'personalizado' ? 'sel' : ''}" data-m="personalizado" aria-pressed="${p.metodo === 'personalizado'}" title="Otimização por UC: escolhe o % de cada UC (em passos de 0,01%) que minimiza o consumo pago à distribuidora em R$ no horizonte, mês a mês, com o consumo sazonal da UC, a tarifa, o saldo dela e a injeção prevista da usina. Ótimo exato na grade de 0,01%."><b>Personalizado</b><span>ótimo por UC</span></button>
     <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado" aria-pressed="${p.metodo === 'otimizado'}" title="Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta."><b>Otimizado</b><span>water-filling</span></button>
     <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico" aria-pressed="${p.metodo === 'classico'}" title="N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio."><b>Fórmula clássica</b><span>padrão ALFA</span></button>
   </div></div>
@@ -920,7 +922,7 @@ function dados(el) {
     <div class="drop" id="drop"><b>Arraste o arquivo</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel ou JSON</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="btnModelo" title="${esc(MODELO)}">⇩ Modelo Excel</button><button class="btn" id="btnDemo" title="Recarregar dados fictícios">↻ Fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
   </div></div></div>`;
-  $$('.metodo', el).forEach((b) => (b.onclick = () => { state.entrada.params.metodo = b.dataset.m; recalcular(b.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); }));
+  $$('.metodo', el).forEach((b) => (b.onclick = () => { state.entrada.params.metodo = b.dataset.m; recalcular(nomeMetodo(b.dataset.m)); }));
   $('#btnRecalc').onclick = () => {
     $$('[data-p]', el).forEach((i) => (state.entrada.params[i.dataset.p] = +i.value / +i.dataset.f));
     const pr = state.entrada.params;
@@ -1087,7 +1089,7 @@ async function exportarDossie() {
     await new Promise((ok) => setTimeout(ok, 30)); // deixa a tela mostrar o "Gerando"
     const empresa = state.fonte === 'base' ? state.banco?.empresa || state.empresa : state.entrada.usinas[0]?.cliente || '';
     const origem = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Importado: ${state.fonte}`;
-    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: state.alt?.res || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date(), avisos: state.fonte === 'base' ? state.banco?.avisos || [] : [] });
+    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: (state.res.params.metodo === 'classico' ? state.alt?.res : state.alts?.classico?.res) || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date(), avisos: state.fonte === 'base' ? state.banco?.avisos || [] : [] });
     doc.save(mod.nomeArquivoDossie(empresa, state.res.competencia));
     toast(`Dossiê em PDF pronto · ${doc.getNumberOfPages()} folhas`);
   } catch (e) {
@@ -1228,7 +1230,7 @@ function cardAferi() {
   const b = state.banco || {};
   const av = (b.avisos || []).slice(0, 30);
   const ciclos = Array.isArray(state.ciclos) ? state.ciclos : [];
-  const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${c.metodo === 'otimizado' ? 'Otimizado' : 'Clássica'}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis?.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis?.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
+  const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${nomeMetodo(c.metodo)}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis?.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis?.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
   return `<div class="card"><div class="card-h"><h2>Dados da base${ajuda('O robô lê a base em modo somente leitura e guarda no banco da Aferi. UCs novas vêm da base de faturas do mês, que o robô não traz: importe a planilha em Importar para incluir UCs novas.')}</h2></div><div class="card-b stack">
     ${b.erro ? `<p class="note"><b>Banco indisponível:</b> ${esc(b.erro)}</p>` : ''}
     ${state.fonte === 'base'

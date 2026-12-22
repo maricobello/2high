@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::*;
+use crate::personalizado;
 use crate::projecao;
 use crate::validacao;
 
@@ -846,6 +847,17 @@ pub fn calcular(e: &Entrada) -> Resultado {
     }
 
     // ---------- 6. rateio N = M / ΣM, por usina
+    // Personalizado: tarifa de referência (mesmo conjunto de linhas da projeção), histórico por
+    // instalação e crédito do rateio atual até a vigência
+    let pers = (p.metodo == Metodo::Personalizado).then(|| {
+        let pares = membros
+            .iter()
+            .flat_map(|(id, ms)| ms.iter().map(move |m| (id.as_str(), m.uc.tarifa_rs_kwh)))
+            .chain(zeradas.iter().map(|z| (z.usina_id.as_str(), z.uc.tarifa_rs_kwh)));
+        let refs = projecao::RefTarifa::de_pares(&ctx, pares);
+        let (vig, _) = personalizado::janela(p);
+        (refs, personalizado::uc_por_instalacao(&e.ucs), personalizado::credito_atual(&ctx, &e.ucs, vig))
+    });
     let mut linhas: Vec<Linha> = vec![];
     for usina in e.usinas.iter() {
         let inj = ctx.injetada(usina);
@@ -880,8 +892,25 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 let lm = pesos.iter().zip(&hs).map(|(w, h)| ((h - w).max(0.0), *w)).collect::<Vec<_>>();
                 (lm, pesos)
             }
+            Metodo::Personalizado => {
+                let (refs, por_inst, pre) = pers.as_ref().expect("dados do Personalizado");
+                let (vig, n) = personalizado::janela(p);
+                let inj_mes: Vec<f64> = (vig..vig + n).map(|k| ctx.injetada_mes(usina, k)).collect();
+                let otim: Vec<personalizado::UcOtim> = lista
+                    .iter()
+                    .map(|m| {
+                        let t = refs.tarifa(m.uc.tarifa_rs_kwh, &usina.distribuidora);
+                        personalizado::preparar(p, &m.uc, por_inst.get(m.uc.instalacao.as_str()).copied(), t, pre.get(&m.uc.instalacao))
+                    })
+                    .collect();
+                let pesos = personalizado::otimizar(&otim, &inj_mes, p.pct_minimo);
+                // exibição: M = crédito médio previsto; L = parte do consumo que fica com o próprio saldo
+                let lm = pesos.iter().zip(&hs).map(|(w, h)| { let c = w / 100.0 * inj; ((h - c).max(0.0), c) }).collect::<Vec<_>>();
+                (lm, pesos)
+            }
         };
-        let pcts = arredondar_100(&pesos, p.pct_minimo);
+        // Personalizado já sai em 2 casas, soma 100,00 e mínimo (o ótimo é no próprio reticulado de 0,01%)
+        let pcts = if p.metodo == Metodo::Personalizado { pesos } else { arredondar_100(&pesos, p.pct_minimo) };
         for ((m, (l, mm)), pct) in lista.iter().zip(lm).zip(pcts) {
             let (acao, motivo, texto) = match &m.origem {
                 Origem::Permanece => (Acao::Manter, Motivo::Permanece, "Permanece na usina".to_string()),

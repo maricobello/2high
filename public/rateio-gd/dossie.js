@@ -19,6 +19,8 @@ const hex = (h) => [0, 2, 4].map((i) => parseInt(h.replace('#', '').slice(i, i +
 // paleta validada (3 primeiras posições da paleta categórica de referência)
 const SERIE = { atual: hex('#257de0'), classico: hex('#f47230'), otimizado: hex('#00b894') };
 const NOME_SERIE = { atual: 'Rateio atual', classico: 'Novo · fórmula clássica', otimizado: 'Novo · otimizado' };
+// o slot "otimizado" mostra o método otimizador em uso ou comparado (otimizado ou personalizado)
+const rotuloOt = (m) => (m === 'personalizado' ? 'Novo · personalizado' : 'Novo · otimizado');
 const C = {
   tinta: [25, 25, 25],
   mudo: [102, 102, 102],
@@ -73,8 +75,10 @@ export function numeroProntuario(res, empresa) {
 
 /** Os dois métodos, cada um no seu lugar, a partir do resultado em uso e do outro método. */
 export function cenarios(res, alt) {
-  const emUso = res.params?.metodo === 'otimizado' ? 'otimizado' : 'classico';
-  return { emUso, cl: emUso === 'classico' ? res : alt || null, ot: emUso === 'otimizado' ? res : alt || null };
+  const emUso = res.params?.metodo === 'classico' ? 'classico' : 'otimizado';
+  const ot = emUso === 'otimizado' ? res : alt || null;
+  NOME_SERIE.otimizado = rotuloOt(ot?.params?.metodo);
+  return { emUso, cl: emUso === 'classico' ? res : alt || null, ot };
 }
 
 /** Classificação de risco da usina (cores de triagem) a partir da curva de agressoras e das regras ALFA. */
@@ -504,7 +508,7 @@ function folhaRosto(doc, d) {
     ['Carteira', d.empresa === '*' ? 'Todas as empresas' : d.empresa || '—'],
     ['Competência', comp(d.res.competencia)],
     ['Origem dos dados', d.origem || '—'],
-    ['Método em uso', emUso === 'otimizado' ? 'Otimizado' : 'Fórmula clássica'],
+    ['Método em uso', emUso === 'otimizado' ? (d.res.params?.metodo === 'personalizado' ? 'Personalizado (ótimo por UC)' : 'Otimizado') : 'Fórmula clássica'],
     ['Usinas · UCs (atual)', `${f0(d.res.usinas.length)} · ${f0(ka.ucsAtual)}`],
     ['Contratada · injetada', `${mwh(ka.contratadaKwhMes)} · ${mwh(ka.injetadaKwhMes)} MWh/mês`],
     ['Regras ALFA', `carga ≥ ${pct0(p.cargaMinima ?? 0.9)} · perf. ≥ ${pct0(p.performanceMinima ?? 0.8)} · saldo ≤ ${p.saldoMesesMax ?? 12} m`],
