@@ -473,21 +473,34 @@ function cardParecer(r) {
   </section>`;
 }
 const STATUS_ACOMP = { refazer: ['erro', 'Refazer'], atencao: ['alerta', 'Atenção'], no_plano: ['ok', 'No plano'], aguardando: ['', 'Aguardando'] };
-/** Saldo real × planejado por usina desde o último rateio salvo (re-rateio agendado de cada uma). */
+/** Ganho mínimo (R$/mês) para pedir re-rateio de uma usina: R$ 300 ou 1% do valor mensal do crédito dela. */
+const limiarRerateio = (it) => Math.max(300, 0.01 * (it.injetadaKwh || 0) * (it.tarifa || 0));
+/**
+ * Acompanhamento por usina: ganho de refazer o rateio AGORA (perda evitável do rateio em vigor − do ótimo,
+ * calculada UC a UC com o saldo de cada uma na foto) e, se há rateio salvo, o saldo real × planejado.
+ */
 async function carregarAcompanhamento(box) {
-  if (!box || state.fonte !== 'base') return;
-  try {
-    const j = await (await fetch('/api/admin/rateio-gd/acompanhamento', { cache: 'no-store' })).json();
-    if (!j.ok || !j.plano || !j.linhas?.length || !box.isConnected) return;
-    const n = (st) => j.linhas.filter((l) => l.status === st).length;
-    const top = j.linhas.filter((l) => l.status !== 'aguardando').slice(0, 8);
-    box.innerHTML = `<div class="card"><div class="card-h"><h2>Acompanhamento${ajuda(`Saldo real da base × saldo planejado de cada usina desde o rateio salvo de ${compBR(j.plano.competencia)} (última foto ${compBR(j.atual)}). Desvio = diferença ÷ saldo inicial planejado. Refazer: desvio acima de 20%, saldo zerado antes do previsto ou prazo do re-rateio chegou.`)}</h2>
-      ${['refazer', 'atencao', 'no_plano', 'aguardando'].map((st) => n(st) ? `<span class="pill ${STATUS_ACOMP[st][0]}">${n(st)} ${STATUS_ACOMP[st][1].toLowerCase()}</span>` : '').join(' ')}</div>
-      ${top.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Status</th><th class="num">Desvio</th><th class="num" title="Saldo planejado × real, MWh">Plan. · real</th><th>Próx. rateio</th></tr></thead><tbody>
-      ${top.map((l) => `<tr class="clickable" data-usina="${esc(l.id)}"><td><b>${esc(l.nome)}</b></td><td><span class="pill ${STATUS_ACOMP[l.status][0]}" title="${esc(l.motivo)}">${STATUS_ACOMP[l.status][1]}</span></td><td class="num">${l.desvio == null ? '—' : `${l.desvio > 0 ? '+' : ''}${nf0.format(l.desvio * 100)}%`}</td><td class="num">${l.planejadoKwh == null ? '—' : `${mwh(l.planejadoKwh)} · ${mwh(l.realKwh)}`}</td><td>${l.proximoRateio ? compBR(l.proximoRateio) : '—'}</td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="card-b muted">Rateio de ${compBR(j.plano.competencia)} ainda não vigente.</div>`}</div>`;
-    bindUsinaRows(box);
-  } catch { /* acompanhamento é opcional */ }
+  if (!box || state.fonte !== 'base' || !state.res) return;
+  const itens = curvaAgressoras(state.res, null).itens;
+  const usinaPor = new Map(state.res.usinas.map((u) => [u.id, u]));
+  let srv = null;
+  try { const j = await (await fetch('/api/admin/rateio-gd/acompanhamento', { cache: 'no-store' })).json(); if (j.ok && j.plano) srv = j; } catch { /* opcional */ }
+  if (!box.isConnected) return;
+  const doSrv = new Map((srv?.linhas || []).map((l) => [l.id, l]));
+  const linhas = itens.map((it) => {
+    const g = it.recuperavelRs, lim = limiarRerateio(it), l = doSrv.get(it.id), u = usinaPor.get(it.id);
+    const status = g >= lim ? 'refazer' : l && l.status !== 'aguardando' ? l.status : 'no_plano';
+    const motivo = g >= lim ? `Refazer agora rende ${brl.format(g)}/mês (limite ${brl.format(lim)})` : l?.motivo || 'Rateio em vigor perto do ótimo';
+    return { id: it.id, nome: it.nome, status, motivo, ganho: g, proximo: u?.proximoRateio || l?.proximoRateio || null, desvio: l?.desvio ?? null };
+  }).sort((a, b) => ({ refazer: 0, atencao: 1, no_plano: 2, aguardando: 3 })[a.status] - ({ refazer: 0, atencao: 1, no_plano: 2, aguardando: 3 })[b.status] || b.ganho - a.ganho);
+  const n = (st) => linhas.filter((l) => l.status === st).length;
+  const ganhoTot = linhas.filter((l) => l.status === 'refazer').reduce((a, l) => a + l.ganho, 0);
+  box.innerHTML = `<div class="card"><div class="card-h"><h2>Acompanhamento${ajuda(`Ganho de refazer = perda evitável do rateio em vigor na base − a do rateio ótimo, UC a UC, com o saldo de cada UC na foto ${compBR(state.banco?.competenciaDados || state.res.competencia)}. Refazer quando passa de R$ 300/mês ou 1% do valor mensal do crédito da usina.${srv ? ` Desvio = saldo real × planejado do rateio salvo de ${compBR(srv.plano.competencia)}.` : ''} Próximo rateio = mês previsto em que manter o rateio passa a custar mais que o limite.`)}</h2>
+    ${['refazer', 'atencao', 'no_plano'].map((st) => n(st) ? `<span class="pill ${STATUS_ACOMP[st][0]}">${n(st)} ${STATUS_ACOMP[st][1].toLowerCase()}</span>` : '').join(' ')}${ganhoTot > 0 ? ` <span class="tag-ganho">+${brl.format(ganhoTot)}/mês</span>` : ''}</div>
+    <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Status</th><th class="num" title="R$/mês líquidos de refazer o rateio agora">Ganho</th>${srv ? '<th class="num" title="Saldo real − planejado, sobre o saldo inicial">Desvio</th>' : ''}<th title="Re-rateio previsto">Próx. rateio</th></tr></thead><tbody>
+    ${linhas.slice(0, 10).map((l) => `<tr class="clickable" data-usina="${esc(l.id)}"><td><b>${esc(l.nome)}</b></td><td><span class="pill ${STATUS_ACOMP[l.status][0]}" title="${esc(l.motivo)}">${STATUS_ACOMP[l.status][1]}</span></td><td class="num">${l.ganho >= 1 ? brl.format(l.ganho) : '—'}</td>${srv ? `<td class="num">${l.desvio == null ? '—' : `${l.desvio > 0 ? '+' : ''}${nf0.format(l.desvio * 100)}%`}</td>` : ''}<td>${l.proximo ? compBR(l.proximo) : '—'}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  bindUsinaRows(box);
 }
 
 function visao(el) {
