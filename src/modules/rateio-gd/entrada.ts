@@ -332,7 +332,8 @@ export function montarEntrada(
         if (estGer > 0) avisos.push({ usina: nome, texto: `sem o bloco Energia na Gestão de Usinas: contratada = energia estimada do Relatório Gerencial da base (${periodoGer}).` });
         else avisos.push({ usina: nome, texto: "sem energia contratada na tabela de contratos nem na base: o motor aponta contrato zerado." });
       }
-      if (!m.meses) {
+      // sem injeção no ano: sem linha na base ou só meses zerados
+      if (!m.meses || !(m.injetada > 0)) {
         const comp = media(ger.filter((g) => n(g.compensado_kwh) > 0).map((g) => n(g.compensado_kwh)));
         if (comp > 0) {
           // sem injeção na base: gerada = energia compensada (o que chegou às UCs); o motor usa 100% da gerada e sinaliza o proxy

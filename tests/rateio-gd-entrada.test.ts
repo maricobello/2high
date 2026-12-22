@@ -143,6 +143,23 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(avisos.some((a) => /rode a coleta/.test(a.texto))).toBe(true);
   });
 
+  it("injeção zerada o ano todo e sem Relatório Gerencial: gerada pelo compensado nas faturas das UCs", () => {
+    const zeros = ["01", "02", "03", "04", "05", "06", "07", "08", "09"].map((m) => ({ id_usina: 374, competencia: `2026-${m}-01`, injetada_kwh: 0, estimada_kwh: 288000 }));
+    const { entrada, avisos } = montarEntrada(
+      "2026-09",
+      [{ id_usina: 374, nome: "ALFA X CELESC CGH C", apelido: "ALF061_CGH - C", distribuidora: "CELESC" }],
+      zeros,
+      [uc(374, "1", 100)],
+      [],
+      new Map(),
+      undefined,
+      [],
+      new Map([[374, { kwh: 278000, periodo: "06/26–09/26" }]]),
+    );
+    expect(entrada.usinas[0]).toMatchObject({ geradaMediaKwh: 278000, injetadaMediaKwh: 0, periodoMedia: "06/26–09/26" });
+    expect(avisos.some((a) => /compensada nas faturas das UCs/.test(a.texto))).toBe(true);
+  });
+
   it("consumo compensável médio implausível na base vale o do mês, com aviso; dado plausível fica igual", () => {
     const ruim = { ...uc(5, "12340042", 50, 0, 1_774_571), consumo_compensavel_mes_kwh: 8847, energia_total_consumida_kwh: 8947, consumo_compensado_medio_kwh: 4076 };
     expect(compensavelDaUc(ruim)).toEqual({ kwh: 8847, corrigido: true, motivo: "implausivel" });
