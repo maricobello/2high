@@ -238,3 +238,20 @@ describe("tipo inferido pelo perfil (usina sem sigla no nome)", () => {
     expect(inferirTipoPeloPerfil(serie(Array(12).fill(1)), "SE", "MG")).toBeNull();
   });
 });
+
+describe("tipo pelo apelido da base quando o nome não tem sigla", () => {
+  it("Morro Verde (apelido UFV) vira solar e Parque Dos Lagos (apelido UTE) vira térmica", () => {
+    const linhas = Array.from({ length: 12 }, (_, k) => [
+      { id_usina: 1, competencia: `2026-${String(k + 1).padStart(2, "0")}-01`, injetada_kwh: 1000, estimada_kwh: null },
+      { id_usina: 2, competencia: `2026-${String(k + 1).padStart(2, "0")}-01`, injetada_kwh: 1000, estimada_kwh: null },
+    ]).flat();
+    const cad = [
+      { id_usina: 1, nome: "ALFA NORTE ENEL CE MORRO VERDE III", apelido: "ALF092_UFV - Morro Verde 3", distribuidora: "ENEL CE" },
+      { id_usina: 2, nome: "ALFA GTW ESE PCT PARQUE DOS LAGOS II e IV", apelido: "ALF010_UTE - Parque Dos Lagos 2", distribuidora: "ESE" },
+    ];
+    const r = preverInjecaoPorTipo(linhas as never, "2026-12", 6, cad);
+    expect(r.get(1)?.tipo).toBe("solar");
+    expect(r.get(2)?.tipo).toBe("termica");
+    expect(r.get(1)?.fonteClimatologia).toContain("apelido");
+  });
+});

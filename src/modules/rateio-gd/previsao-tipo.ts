@@ -50,6 +50,8 @@ export interface CadastroUsina {
   fonte?: string | null;
   /** UF, se conhecida (tem prioridade sobre a distribuidora). */
   uf?: string | null;
+  /** Apelido da usina na base ("ALF092_UFV - Morro Verde 3"): sigla do tipo quando o nome não tem. */
+  apelido?: string | null;
 }
 
 /** z de 80% bicaudal (quantis 10% e 90% da normal). */
@@ -161,6 +163,10 @@ function contextoDa(cad: CadastroUsina | undefined, serie: PontoSerie[] = []): C
   const uf = cad?.uf?.trim().toUpperCase() || ufDaUsina(cad?.distribuidora, cad?.nome);
   const regiao = regiaoDaUf(uf);
   let nota = "";
+  if (tipo === "desconhecido" && cad?.apelido) {
+    tipo = tipoDaUsina(cad.apelido, null).tipo;
+    if (tipo !== "desconhecido") nota = "; tipo pela sigla do apelido na base";
+  }
   if (tipo === "desconhecido") {
     const inf = inferirTipoPeloPerfil(serie, regiao, uf);
     if (inf) { tipo = inf.tipo; nota = `; tipo inferido pelo perfil mensal de geração (correlação ${inf.correlacao.toFixed(2)})`; }
