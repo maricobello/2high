@@ -10,6 +10,7 @@ import type { PrevisaoUsina } from "./previsao";
 import { preverInjecaoPorTipo } from "./previsao-tipo";
 import { fatorLiquido, type SomaFaturasUsina } from "./fator-liquido";
 import { detectarFaturasParadas, reporSaldo, type FaturaMes } from "./faturas-paradas";
+import { fotoPosterior, saldoDasFaturas, type SaldoFatura } from "./competencia-fechada";
 import { acompanhar, type LinhaAcomp, type PlanoSalvo, type PlanoUsina, type SaldoReal } from "./acompanhamento";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
 import { fotoVigente, type FotoVigente } from "./foto";
@@ -77,7 +78,9 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   }
   const disponiveis = [...cobertura.keys()].sort().reverse();
   const foto = escolherFoto(cobertura, competenciaPedida);
-  const base = foto.base;
+  // competência fechada antes da primeira foto (ex.: 09/2026): percentuais da foto seguinte, saldo das faturas do mês
+  const fechada = !foto.base ? fotoPosterior(cobertura, competenciaPedida) : null;
+  const base = foto.base ?? fechada;
   if (!base)
     return { entrada: null, competencia: competenciaPedida, competenciaDados: null, disponiveis, avisos: [], atualizadoEm: null, previsao: [], empresa, empresas: [] };
   const avisosFoto: AvisoEntrada[] = [];
@@ -92,7 +95,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     });
   // O rateio é sempre o da foto: competência pedida sem foto própria (ex.: mês futuro) usa a foto mais recente,
   // inclusive para a média de injeção (senão a média de um ano sem dados daria injetada 0).
-  const competencia = base;
+  const competencia = fechada ? competenciaPedida : base;
   const dia = `${competencia}-01`;
 
   // usinas com UCs na foto; o rateio é de uma empresa por vez (cadastro da base, padrão ALFA)
@@ -184,6 +187,18 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     }
   }
   const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
+  if (fechada && entrada && ids.length) {
+    try {
+      const saldos = await sql<SaldoFatura[]>`
+        select id_usina, instalacao, saldo_mensal_kwh::float8 as saldo_kwh from base_faturas where competencia = ${dia} and id_usina in ${sql(ids)}`;
+      const t = saldoDasFaturas(entrada.ucs, saldos);
+      avisos0.push({
+        texto: `Competência ${mmaa(competenciaPedida)} já fechada e anterior à primeira foto guardada: percentuais vigentes da foto de ${mmaa(fechada)}, saldo das faturas de ${mmaa(competenciaPedida)} (${t.trocadas.toLocaleString("pt-BR")} UCs; ${t.semFatura.toLocaleString("pt-BR")} sem fatura no mês ficam com o saldo da foto).`,
+      });
+    } catch (e) {
+      avisosFoto.push({ texto: `Saldo das faturas de ${mmaa(competenciaPedida)} indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): saldo da foto de ${mmaa(fechada)}.` });
+    }
+  }
   // faturas paradas na base (fatura repetida e saldo zerado): vale o último saldo conhecido de cada UC
   const desdeParada = new Map<number, string>();
   if (entrada && ids.length) {
@@ -267,7 +282,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     previsao.push({ ...p, nome: u.nome });
     if (p.meses.length) u.injetadaPrevistaKwh = p.meses.slice(0, HORIZONTE_PREVISAO).map((m) => Math.round(m.previstaKwh));
   }
-  if (base !== competenciaPedida)
+  if (base !== competenciaPedida && !fechada)
     avisos.unshift({ texto: `Sem UCs guardadas para ${competenciaPedida.slice(5)}/${competenciaPedida.slice(0, 4)}: rateio, média de injeção e previsão calculados com a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
   const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
   const vigente = fotoVigente(usinas, ucs);
