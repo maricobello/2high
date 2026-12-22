@@ -10,7 +10,7 @@ import type { PrevisaoUsina } from "./previsao";
 import { preverInjecaoPorTipo } from "./previsao-tipo";
 import { fatorLiquido, type SomaFaturasUsina } from "./fator-liquido";
 import { detectarFaturasParadas, reporSaldo, type FaturaMes } from "./faturas-paradas";
-import { fotoPosterior, saldoDasFaturas, type SaldoFatura } from "./competencia-fechada";
+import { fotoPosterior, mediaCompensado, saldoDasFaturas, type SaldoFatura } from "./competencia-fechada";
 import { acompanhar, type LinhaAcomp, type PlanoSalvo, type PlanoUsina, type SaldoReal } from "./acompanhamento";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
 import { fotoVigente, type FotoVigente } from "./foto";
@@ -186,7 +186,20 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
       avisosFoto.push({ texto: `Faturas por UC indisponíveis (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): sem a conferência UC a UC.` });
     }
   }
-  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
+  // compensado nas faturas das UCs por usina e mês (ano até a competência): geração das usinas sem injeção na base
+  const compensadoFaturas = new Map<number, { kwh: number; periodo: string }>();
+  if (ids.length) {
+    try {
+      const cs = await sql<{ id_usina: number; c: string; kwh: number }[]>`
+        select id_usina, to_char(competencia, 'YYYY-MM') as c, sum(compensado_kwh)::float8 as kwh
+          from base_faturas where competencia between ${`${competencia.slice(0, 4)}-01-01`} and ${dia} and id_usina in ${sql(ids)}
+         group by 1, 2 having sum(compensado_kwh) > 0`;
+      for (const [id, v] of mediaCompensado(cs)) compensadoFaturas.set(id, v);
+    } catch {
+      // sem as faturas, segue sem esse proxy
+    }
+  }
+  const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas, compensadoFaturas);
   if (fechada && entrada && ids.length) {
     try {
       const saldos = await sql<SaldoFatura[]>`

@@ -37,3 +37,19 @@ export function saldoDasFaturas(
   }
   return { trocadas, semFatura };
 }
+
+const mmaa = (c: string) => `${c.slice(5)}/${c.slice(2, 4)}`;
+
+/** Média mensal do compensado nas faturas das UCs, por usina, nos meses com compensação cheia (e o período). */
+export function mediaCompensado(linhas: { id_usina: number; c: string; kwh: number }[]): Map<number, { kwh: number; periodo: string }> {
+  const por = new Map<number, { c: string; kwh: number }[]>();
+  for (const l of linhas) if (l.kwh > 0) por.set(Number(l.id_usina), [...(por.get(Number(l.id_usina)) ?? []), l]);
+  const out = new Map<number, { kwh: number; periodo: string }>();
+  for (const [id, ls] of por) {
+    // mês com menos de 20% do maior é fatura parada ou parcial: fora da média
+    const max = Math.max(...ls.map((l) => l.kwh));
+    const ord = ls.filter((l) => l.kwh >= 0.2 * max).sort((a, b) => a.c.localeCompare(b.c));
+    out.set(id, { kwh: Math.round(ord.reduce((a, l) => a + l.kwh, 0) / ord.length), periodo: `${mmaa(ord[0].c)}–${mmaa(ord[ord.length - 1].c)}` });
+  }
+  return out;
+}

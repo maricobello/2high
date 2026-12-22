@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fotoPosterior, saldoDasFaturas } from "@/modules/rateio-gd/competencia-fechada";
+import { fotoPosterior, mediaCompensado, saldoDasFaturas } from "@/modules/rateio-gd/competencia-fechada";
 
 describe("competência fechada antes da primeira foto", () => {
   it("usa a foto seguinte mais antiga", () => {
@@ -20,5 +20,17 @@ describe("competência fechada antes da primeira foto", () => {
     ]);
     expect(ucs.map((u) => u.saldoKwh)).toEqual([900, 0, 40]);
     expect(r).toEqual({ trocadas: 2, semFatura: 1 });
+  });
+});
+
+describe("geração pelo compensado nas faturas das UCs", () => {
+  it("média dos meses com compensação, com o período", () => {
+    const m = mediaCompensado([
+      { id_usina: 374, c: "2026-06", kwh: 300000 },
+      { id_usina: 374, c: "2026-09", kwh: 260000 },
+      { id_usina: 374, c: "2026-07", kwh: 280000 },
+      { id_usina: 374, c: "2026-11", kwh: 1205 },
+    ]);
+    expect(m.get(374)).toEqual({ kwh: 280000, periodo: "06/26–09/26" });
   });
 });

@@ -287,6 +287,8 @@ export function montarEntrada(
   candidatas: { linhas: LinhaCandidata[]; rotulo: string } = { linhas: [], rotulo: "" },
   /** Faturas por UC da competência da foto (base_faturas). */
   faturas: LinhaFatura[] = [],
+  /** Energia compensada nas faturas das UCs da usina, média dos meses com compensação no ano (kWh/mês e período). */
+  compensadoFaturas: Map<number, { kwh: number; periodo: string }> = new Map(),
 ): { entrada: EntradaMotor; avisos: AvisoEntrada[] } {
   const avisos: AvisoEntrada[] = [];
   const comUcs = new Set(ucs.map((u) => u.id_usina));
@@ -338,6 +340,13 @@ export function montarEntrada(
           injetada = 0;
           periodo = periodoGer;
           avisos.push({ usina: nome, texto: `sem injeção no bloco Energia da base: gerada estimada pela energia compensada do Relatório Gerencial (${periodoGer}), injetada = proxy 100% da gerada.` });
+        } else if ((compensadoFaturas.get(u.id_usina)?.kwh ?? 0) > 0) {
+          // nem Relatório Gerencial: gerada = soma do compensado nas faturas das UCs (piso da geração; o excedente vira saldo)
+          const cf = compensadoFaturas.get(u.id_usina)!;
+          gerada = cf.kwh;
+          injetada = 0;
+          periodo = cf.periodo;
+          avisos.push({ usina: nome, texto: `sem injeção na base no ano: gerada estimada pela energia compensada nas faturas das UCs (${cf.periodo}), injetada = proxy 100% da gerada. Confira a geração com a distribuidora.` });
         } else avisos.push({ usina: nome, texto: "sem injeção registrada na base no ano: rode a coleta ou confira a Gestão de Usinas." });
       }
       if (m.semLeitura > 0)
