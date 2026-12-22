@@ -320,7 +320,7 @@ function previsao(el) {
       <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(METODO_PREV[u.metodo] || u.metodo)}</td><td class="num">${u.fatorPerformance == null ? '—' : pct(u.fatorPerformance)}</td><td class="num">${u.mesesUsados}</td>
         ${u.meses.map((m) => `<td class="num" title="faixa ${mwh(m.p10Kwh)}–${mwh(m.p90Kwh)} MWh">${mwh(m.previstaKwh)}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div></div></div>
-    ${alertas.length ? `<div class="card"><div class="card-h"><h2>Alertas</h2><span class="count alerta">${alertas.length}</span></div><div class="card-b"><ul class="note">${alertas.map(([n, a]) => `<li><b>${esc(n)}</b>: ${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
+    ${alertas.length ? `<div class="card"><div class="card-b"><details><summary><b>Alertas</b> <span class="count alerta">${alertas.length}</span></summary><ul class="note">${alertas.map(([n, a]) => `<li><b>${esc(n)}</b>: ${esc(a)}</li>`).join('')}</ul></details></div></div>` : ''}
 `;
 }
 
