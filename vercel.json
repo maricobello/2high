@@ -7,26 +7,6 @@
     {
       "path": "/api/cron/follow-ups",
       "schedule": "0 12 * * *"
-    },
-    {
-      "path": "/api/cron/base",
-      "schedule": "15 9 * * *"
-    },
-    {
-      "path": "/api/cron/base?turno=noite",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/cron/base?turno=madrugada",
-      "schedule": "30 4 * * *"
-    },
-    {
-      "path": "/api/cron/base?turno=alvorada",
-      "schedule": "0 6 * * *"
-    },
-    {
-      "path": "/api/cron/base?turno=manha",
-      "schedule": "0 7 * * *"
     }
   ]
 }
