@@ -185,6 +185,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   }
   const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
   // faturas paradas na base (fatura repetida e saldo zerado): vale o último saldo conhecido de cada UC
+  const desdeParada = new Map<number, string>();
   if (entrada && ids.length) {
     try {
       const meses = mesesAte(competencia);
@@ -192,6 +193,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
         select id_usina, instalacao, to_char(competencia, 'YYYY-MM') as competencia, consumo_kwh::float8 as consumo_kwh, saldo_mensal_kwh::float8 as saldo_kwh
           from base_faturas where competencia between ${`${meses[0]}-01`} and ${dia} and id_usina in ${sql(ids)}`;
       const paradas = detectarFaturasParadas(hist, competencia);
+      for (const p of paradas) desdeParada.set(p.idUsina, p.desde);
       const repostos = reporSaldo(entrada.ucs, paradas);
       const nome = new Map(entrada.usinas.map((u) => [Number(u.id), u.nome]));
       const mesBR = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
@@ -213,11 +215,13 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   if (entrada && ids.length) {
     const meses = mesesAte(competencia);
     try {
-      const consumos = await sql<ConsumoMes[]>`
-        select ltrim(instalacao, '0') as k, to_char(competencia, 'YYYY-MM') as c, max(consumo_kwh)::float8 as v
+      const brutos = await sql<(ConsumoMes & { u: number })[]>`
+        select ltrim(instalacao, '0') as k, to_char(competencia, 'YYYY-MM') as c, max(consumo_kwh)::float8 as v, id_usina as u
           from base_faturas
          where competencia between ${`${meses[0]}-01`} and ${dia} and id_usina in ${sql(ids)} and consumo_kwh is not null
-         group by 1, 2`;
+         group by 1, 2, 4`;
+      // meses de fatura repetida (paradas na base) não entram no consumo histórico
+      const consumos: ConsumoMes[] = brutos.filter((x) => !(desdeParada.has(x.u) && x.c >= desdeParada.get(x.u)!)).map(({ k, c, v }) => ({ k, c, v }));
       const { comHistorico } = anexarHistorico(entrada.ucs, consumos, meses);
       const nMeses = new Set(consumos.map((x) => x.c)).size;
       avisosFoto.push({
