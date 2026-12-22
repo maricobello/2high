@@ -13,6 +13,7 @@ import { acompanhamentoDoUltimoRateio, entradaDoBanco, listarCiclos } from "./ba
 import { cicloDaEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
 import { listarDuplicados } from "./duplicados-banco";
 import { motor, type CenarioBacktest } from "./motor";
+import { getSql } from "@/modules/db/postgres";
 import { detalheUsina, resumoAgressoras, resumoRateio } from "./resumo-mcp";
 
 type Servidor = Parameters<Parameters<typeof createMcpHandler>[0]>[0];
@@ -192,6 +193,37 @@ export function registrarFerramentas(server: Servidor) {
         resumo: { refazer: cont("refazer"), atencao: cont("atencao"), no_plano: cont("no_plano"), aguardando: cont("aguardando") },
         usinas: a.linhas.slice(0, 200).map((l) => ({ ...l, desvio_pct: l.desvio == null ? null : Math.round(l.desvio * 1000) / 10, desvio: undefined })),
       });
+    },
+  );
+
+  server.registerTool(
+    "serie_real_usinas",
+    {
+      title: "Série real por UC (faturas) para backtest",
+      description:
+        "Para validar a metodologia com dados reais: entrada do motor da competência (sem apelidos nem CNPJ) só das usinas pedidas, mais a série mensal de cada UC nas faturas (percentual, consumo, compensado, saldo acumulado, tarifa) e a injeção mensal de cada usina. Paginado por usina (offset/limite).",
+      inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, offset: z.number().int().min(0).default(0), limite: z.number().int().min(1).max(15).default(8) }),
+      annotations: leitura,
+    },
+    async ({ competencia, empresa, offset, limite }) => {
+      const comp = competencia ?? competenciaAnterior();
+      const dados = await entradaDoBanco(comp, empresaPedida(empresa));
+      const e = dados.entrada;
+      if (!e) return falha("sem entrada");
+      const ids = e.usinas.map((u) => u.id).sort((a, b) => Number(a) - Number(b));
+      const pagina = new Set(ids.slice(offset, offset + limite));
+      const ucs = e.ucs.filter((u) => u.usinaId && pagina.has(u.usinaId)).map((u) => ({ ...u, apelido: "", titularCnpjRaiz: "" }));
+      const sql = env.databaseUrl ? getSql(env.databaseUrl) : null;
+      if (!sql) return falha("sem banco");
+      const idsNum = [...pagina].map(Number);
+      const faturas = await sql<{ i: string; u: number; c: string; p: number; k: number; m: number; s: number; t: number }[]>`
+        select instalacao i, id_usina u, to_char(competencia, 'YYYY-MM') c, percentual::float8 p, consumo_kwh::float8 k,
+               compensado_kwh::float8 m, saldo_mensal_kwh::float8 s, tarifa_cativo::float8 t
+          from base_faturas where id_usina = any(${idsNum}) order by 1, 3`;
+      const energia = await sql<{ u: number; c: string; inj: number | null; est: number | null }[]>`
+        select id_usina u, to_char(competencia, 'YYYY-MM') c, injetada_kwh::float8 inj, estimada_kwh::float8 est
+          from base_energia_mensal where id_usina = any(${idsNum}) order by 1, 2`;
+      return texto(JSON.stringify({ total_usinas: ids.length, offset, entrada: { ...e, usinas: e.usinas.filter((u) => pagina.has(u.id)), ucs }, faturas, energia }));
     },
   );
 
