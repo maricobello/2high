@@ -59,6 +59,8 @@ const cabecalho = (d: Awaited<ReturnType<typeof entradaDoBanco>>) => ({
   // avisos gerais (UCs novas, foto usada) primeiro; depois os de cada usina
   avisos_dos_dados: [...d.avisos.filter((a) => !a.usina), ...d.avisos.filter((a) => a.usina)].slice(0, 15).map((a) => (a.usina ? `${a.usina}: ${a.texto}` : a.texto)),
   total_avisos: d.avisos.length,
+  // valores em R$ líquidos: tarifa × fração que cada kWh compensado tira da fatura (Fio B, ICMS e encargos medidos)
+  fator_economia_liquida: d.fatorLiquido == null ? null : Math.round(d.fatorLiquido * 1000) / 1000,
   // a foto vigente como a base mostra (Unidade Rateio GD): para conferir com o export
   foto_vigente: d.foto
     ? {

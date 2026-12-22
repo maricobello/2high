@@ -40,7 +40,7 @@ export function parecerExecutivo(r, c) {
       valor: `${brl(t.recuperavelRs)}`,
       unidade: '/mês',
       apoio: `média ${p.horizonteMeses ?? 6} meses`,
-      ajuda: `Economia bruta do novo rateio: consumo pago à distribuidora sem crédito a menos, média dos ${p.horizonteMeses ?? 6} meses projetados (parte é saldo acumulado sendo usado).`,
+      ajuda: `Economia líquida do novo rateio: consumo pago à distribuidora sem crédito a menos, média dos ${p.horizonteMeses ?? 6} meses projetados (parte é saldo acumulado sendo usado). Cada kWh vale o que ele tira de fato da fatura (Fio B, ICMS e encargos descontados, medido nas faturas da base).`,
       tom: t.recuperavelRs > 0 ? 'bom' : 'neutro',
     },
     {

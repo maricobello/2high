@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
 import type { PrevisaoUsina } from "./previsao";
 import { preverInjecaoPorTipo } from "./previsao-tipo";
+import { fatorLiquido, type SomaFaturasUsina } from "./fator-liquido";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
 import { fotoVigente, type FotoVigente } from "./foto";
 import { escolherFoto, montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
@@ -38,6 +39,8 @@ export interface EntradaDoBanco {
   empresas: { nome: string; usinas: number }[];
   /** Rateio em vigor na base, com os números como o relatório Unidade Rateio GD mostra (sem correção). */
   foto?: FotoVigente | null;
+  /** Fração da tarifa que cada kWh compensado tira da fatura (carteira); null = economia pela tarifa cheia. */
+  fatorLiquido?: number | null;
 }
 
 /** Meses de previsão enviados ao motor (horizonte da projeção de saldo). */
@@ -197,6 +200,32 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
       avisosFoto.push({ texto: `Histórico de consumo por UC indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): sem o cenário Estável.` });
     }
   }
+  // economia líquida: tarifa × fração que cada kWh compensado tira de fato da fatura (Fio B, ICMS e encargos
+  // medidos nas faturas dos 6 meses até a foto; ver fator-liquido.ts). Mesmo fator para todas as UCs da usina,
+  // então não muda quem recebe crédito, só o valor em R$.
+  let fatorLiq: number | null = null;
+  if (entrada && ids.length) {
+    const meses = mesesAte(competencia);
+    try {
+      const somas = await sql<SomaFaturasUsina[]>`
+        select id_usina, count(*)::int as faturas,
+               sum(custo_cativo_rs - fatura_recebida_rs)::float8 as reducao_rs, sum(tarifa_cativo * compensado_kwh)::float8 as bruto_rs
+          from base_faturas
+         where competencia between ${`${meses[0]}-01`} and ${dia} and id_usina in ${sql(ids)}
+           and compensado_kwh > 0 and custo_cativo_rs > 0 and fatura_recebida_rs >= 0 and tarifa_cativo between 0.3 and 2.5
+         group by 1`;
+      const f = fatorLiquido(somas);
+      if (f.geral != null) {
+        fatorLiq = f.geral;
+        for (const u of entrada.ucs) if (u.tarifaRsKwh > 0) u.tarifaRsKwh = Math.round(u.tarifaRsKwh * (f.porUsina.get(Number(u.usinaId)) ?? f.geral) * 1e5) / 1e5;
+        avisosFoto.push({
+          texto: `Economia líquida: cada kWh compensado tira ${(f.geral * 100).toFixed(0)}% da tarifa da fatura (${f.faturas.toLocaleString("pt-BR")} faturas de ${meses[0].slice(5)}/${meses[0].slice(0, 4)} a ${competencia.slice(5)}/${competencia.slice(0, 4)}); o resto é Fio B, ICMS e encargos que ficam na conta.`,
+        });
+      }
+    } catch (e) {
+      avisosFoto.push({ texto: `Fator da economia líquida indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}): economia pela tarifa cheia.` });
+    }
+  }
   avisos.unshift(...avisosFoto, ...avisos0);
   // previsão por tipo (sigla no nome) × local (UF da distribuidora); ver previsao-tipo.ts
   const prev = preverInjecaoPorTipo(linhas, competencia, HORIZONTE_PREVISAO_TELA, usinas);
@@ -211,7 +240,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     avisos.unshift({ texto: `Sem UCs guardadas para ${competenciaPedida.slice(5)}/${competenciaPedida.slice(0, 4)}: rateio, média de injeção e previsão calculados com a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });
   const ultima = ucs.reduce<Date | null>((m, u) => (!m || u.atualizado_em > m ? u.atualizado_em : m), null);
   const vigente = fotoVigente(usinas, ucs);
-  return { entrada, competencia: competenciaPedida, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas, foto: vigente };
+  return { entrada, competencia: competenciaPedida, competenciaDados: base, disponiveis, avisos, atualizadoEm: ultima ? ultima.toISOString() : null, previsao, empresa, empresas, foto: vigente, fatorLiquido: fatorLiq };
 }
 
 export interface CicloSalvo {
