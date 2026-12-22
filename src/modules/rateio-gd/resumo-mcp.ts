@@ -49,6 +49,9 @@ export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: numb
     zeradas: u.zeradas,
     liberadas: u.liberadas,
     soma_pct_novo: r1(u.somaPctNovo),
+    meses_para_zerar: u.mesesParaZerar ?? null,
+    horizonte_meses: u.horizonteMeses,
+    proximo_rateio: u.proximoRateio,
     alertas: (u.alertas ?? []).slice(0, 5),
   }));
   const max = opcoes.maxUsinas ?? 200;

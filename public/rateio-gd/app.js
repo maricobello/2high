@@ -472,6 +472,24 @@ function cardParecer(r) {
       <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><a class="rec-txt" href="#/rateio/${x.aba}" title="${esc(x.detalhe)}"><b>${esc(x.titulo)}</b></a><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('')}</ol></div>` : ''}
   </section>`;
 }
+const STATUS_ACOMP = { refazer: ['erro', 'Refazer'], atencao: ['alerta', 'Atenção'], no_plano: ['ok', 'No plano'], aguardando: ['', 'Aguardando'] };
+/** Saldo real × planejado por usina desde o último rateio salvo (re-rateio agendado de cada uma). */
+async function carregarAcompanhamento(box) {
+  if (!box || state.fonte !== 'base') return;
+  try {
+    const j = await (await fetch('/api/admin/rateio-gd/acompanhamento', { cache: 'no-store' })).json();
+    if (!j.ok || !j.plano || !j.linhas?.length || !box.isConnected) return;
+    const n = (st) => j.linhas.filter((l) => l.status === st).length;
+    const top = j.linhas.filter((l) => l.status !== 'aguardando').slice(0, 8);
+    box.innerHTML = `<div class="card"><div class="card-h"><h2>Acompanhamento${ajuda(`Saldo real da base × saldo planejado de cada usina desde o rateio salvo de ${compBR(j.plano.competencia)} (última foto ${compBR(j.atual)}). Desvio = diferença ÷ saldo inicial planejado. Refazer: desvio acima de 20%, saldo zerado antes do previsto ou prazo do re-rateio chegou.`)}</h2>
+      ${['refazer', 'atencao', 'no_plano', 'aguardando'].map((st) => n(st) ? `<span class="pill ${STATUS_ACOMP[st][0]}">${n(st)} ${STATUS_ACOMP[st][1].toLowerCase()}</span>` : '').join(' ')}</div>
+      ${top.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Status</th><th class="num">Desvio</th><th class="num" title="Saldo planejado × real, MWh">Plan. · real</th><th>Próx. rateio</th></tr></thead><tbody>
+      ${top.map((l) => `<tr class="clickable" data-usina="${esc(l.id)}"><td><b>${esc(l.nome)}</b></td><td><span class="pill ${STATUS_ACOMP[l.status][0]}" title="${esc(l.motivo)}">${STATUS_ACOMP[l.status][1]}</span></td><td class="num">${l.desvio == null ? '—' : `${l.desvio > 0 ? '+' : ''}${nf0.format(l.desvio * 100)}%`}</td><td class="num">${l.planejadoKwh == null ? '—' : `${mwh(l.planejadoKwh)} · ${mwh(l.realKwh)}`}</td><td>${l.proximoRateio ? compBR(l.proximoRateio) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="card-b muted">Rateio de ${compBR(j.plano.competencia)} ainda não vigente.</div>`}</div>`;
+    bindUsinaRows(box);
+  } catch { /* acompanhamento é opcional */ }
+}
+
 function visao(el) {
   const r = state.res, k = r.kpis, p = r.params;
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
@@ -495,7 +513,9 @@ function visao(el) {
       <div class="card"><div class="card-h"><h2>Atenção</h2>${alertas.length ? `<span class="count alerta">${alertas.length}</span>` : ''}</div><div class="card-b alerts" style="max-height:260px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}" title="${esc(a.d)}"><div><div class="t">${esc(a.t)}</div><div class="alert-d">${esc(a.d)}</div></div></div>`).join('') || '<div class="muted">Nada pendente</div>'}</div></div>
     </div>
   </div>
-  ${cardEstavel(r)}`;
+  ${cardEstavel(r)}
+  <div id="acomp"></div>`;
+  carregarAcompanhamento($('#acomp', el));
   barras($('#chTotal'), tot.pontos.map((x) => x.mes), tot.pontos.map((x) => x.saldoAtualKwh), tot.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', titulo: 'Saldo projetado' });
   bindUsinaRows(el);
   const bt = $('#btnTrocaMetodo', el);
@@ -636,8 +656,8 @@ function seloInjecao(id) {
 }
 function tabelaUsinas(us) {
   const p = state.res.params;
-  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada média, MWh/mês">Injetada</th><th title="Meses com a fatura da usina lida na base / meses do período">Fatura</th><th class="num" title="Performance: gerada ÷ contratada">Perf.</th><th title="Carga do contrato: atual → nova">Carga</th><th class="num" title="UCs: atual → nova">UCs</th><th class="num" title="Incluir">+</th><th class="num" title="Zerar">−</th><th class="num" title="Saldo novo, MWh">Saldo</th><th>Status</th></tr></thead><tbody>${us
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td>${seloInjecao(u.id)}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${(() => { const al = u.alertas.filter((a) => !a.startsWith('Rateio atual')); return al.length ? `<span class="pill alerta" title="${esc(al.join(' · '))}" aria-label="Atenção: ${esc(al.join(' · '))}">⚠</span>` : '<span class="pill ok" title="Sem pendências" aria-label="OK">✓</span>'; })()}</td></tr>`)
+  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada média, MWh/mês">Injetada</th><th title="Meses com a fatura da usina lida na base / meses do período">Fatura</th><th class="num" title="Performance: gerada ÷ contratada">Perf.</th><th title="Carga do contrato: atual → nova">Carga</th><th class="num" title="UCs: atual → nova">UCs</th><th class="num" title="Incluir">+</th><th class="num" title="Zerar">−</th><th class="num" title="Saldo novo, MWh">Saldo</th><th class="num" title="Meses para zerar o saldo da usina com o novo rateio">Zera em</th><th title="Re-rateio agendado da usina">Próx. rateio</th><th>Status</th></tr></thead><tbody>${us
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td>${seloInjecao(u.id)}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td class="num">${u.mesesParaZerar == null ? (u.horizonteMeses ? `<span title="Não zera em ${u.horizonteMeses} meses">&gt; ${u.horizonteMeses} m</span>` : '—') : `${u.mesesParaZerar} m`}</td><td>${u.proximoRateio ? compBR(u.proximoRateio) : '—'}</td><td>${(() => { const al = u.alertas.filter((a) => !a.startsWith('Rateio atual')); return al.length ? `<span class="pill alerta" title="${esc(al.join(' · '))}" aria-label="Atenção: ${esc(al.join(' · '))}">⚠</span>` : '<span class="pill ok" title="Sem pendências" aria-label="OK">✓</span>'; })()}</td></tr>`)
     .join('')}</tbody></table>`;
 }
 /** Linha de usina abre a tela da usina: clique, Enter ou espaço (tabindex para o teclado). */

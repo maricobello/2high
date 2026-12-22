@@ -9,6 +9,7 @@ import { getSql } from "@/modules/db/postgres";
 import type { PrevisaoUsina } from "./previsao";
 import { preverInjecaoPorTipo } from "./previsao-tipo";
 import { fatorLiquido, type SomaFaturasUsina } from "./fator-liquido";
+import { acompanhar, type LinhaAcomp, type PlanoSalvo, type PlanoUsina, type SaldoReal } from "./acompanhamento";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
 import { fotoVigente, type FotoVigente } from "./foto";
 import { escolherFoto, montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
@@ -43,8 +44,8 @@ export interface EntradaDoBanco {
   fatorLiquido?: number | null;
 }
 
-/** Meses de previsão enviados ao motor (horizonte da projeção de saldo). */
-export const HORIZONTE_PREVISAO = 6;
+/** Meses de previsão enviados ao motor (projeção de saldo e plano por usina até 12 meses para zerar). */
+export const HORIZONTE_PREVISAO = 12;
 /** Meses de previsão de injeção mostrados na tela/dossiê (o motor usa os HORIZONTE_PREVISAO primeiros). */
 export const HORIZONTE_PREVISAO_TELA = 12;
 const somaMeses = (c: string, k: number) => {
@@ -363,4 +364,37 @@ export async function resumoCandidatas() {
            sum(compensavel_kwh_mes)::float8 as compensavel_kwh_mes
       from rateio_ucs_candidatas group by empresa, competencia, distribuidora order by empresa, competencia desc, ucs desc`;
   return rows.map((r) => ({ ...r, competencia: mes(r.competencia) }));
+}
+
+/**
+ * Acompanhamento do último rateio salvo: o plano de saldo de cada usina contra o saldo real das fotos
+ * da base guardadas depois dele (sem o sinal, como o export Unidade Rateio GD).
+ */
+export async function acompanhamentoDoUltimoRateio(): Promise<{ plano: PlanoSalvo | null; linhas: LinhaAcomp[]; atual: string | null }> {
+  const sql = banco();
+  if (!sql) throw new SemBanco();
+  const [c] = await sql<{ id: number; competencia: Date; params: Record<string, unknown> | null; usinas: PlanoUsina[] | null }[]>`
+    select id, competencia, resultado->'params' as params,
+           (select jsonb_agg(jsonb_build_object('id', u->'id', 'nome', u->'nome', 'saldoPlanejadoKwh', u->'saldoPlanejadoKwh',
+                                                'proximoRateio', u->'proximoRateio', 'mesesParaZerar', u->'mesesParaZerar', 'horizonteMeses', u->'horizonteMeses'))
+              from jsonb_array_elements(resultado->'usinas') u) as usinas
+      from rateio_gd_ciclos order by criado_em desc limit 1`;
+  if (!c) return { plano: null, linhas: [], atual: null };
+  const plano: PlanoSalvo = {
+    id: Number(c.id),
+    competencia: mes(c.competencia),
+    mesesAteVigencia: Number(c.params?.mesesAteVigencia ?? 1) || 0,
+    usinas: (c.usinas ?? []).map((u) => ({ ...u, id: String(u.id) })),
+  };
+  const ids = plano.usinas.map((u) => Number(u.id)).filter((n) => Number.isFinite(n));
+  const reais = ids.length
+    ? await sql<SaldoReal[]>`
+        select id_usina, to_char(competencia, 'YYYY-MM') as competencia, sum(abs(saldo_kwh))::float8 as saldo_kwh
+          from base_rateio_uc
+         where competencia > ${`${plano.competencia}-01`} and id_usina in ${sql(ids)}
+         group by 1, 2`
+    : [];
+  const [{ ultima } = { ultima: null }] = await sql<{ ultima: Date | null }[]>`select max(competencia) as ultima from base_rateio_uc`;
+  const atual = ultima ? mes(ultima) : plano.competencia;
+  return { plano, linhas: acompanhar(plano, reais, atual), atual };
 }

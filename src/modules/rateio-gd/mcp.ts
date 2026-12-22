@@ -9,7 +9,7 @@ import type { createMcpHandler } from "mcp-handler";
 import { env } from "@/lib/env";
 import { coletar, coletarHistoricoFaturas, competenciaAnterior, lerConfig, mesesAntes, ultimaColeta } from "@/modules/base/coleta";
 import { rateioDoDia } from "./automatico";
-import { entradaDoBanco, listarCiclos } from "./banco";
+import { acompanhamentoDoUltimoRateio, entradaDoBanco, listarCiclos } from "./banco";
 import { cicloDaEmpresa, EMPRESA_PADRAO, empresaPedida } from "./empresa";
 import { listarDuplicados } from "./duplicados-banco";
 import { motor, type CenarioBacktest } from "./motor";
@@ -172,6 +172,27 @@ export function registrarFerramentas(server: Servidor) {
       annotations: leitura,
     },
     async ({ limite }) => texto(await listarCiclos(limite ?? 20)),
+  );
+
+  server.registerTool(
+    "acompanhamento_rateio",
+    {
+      title: "Acompanhamento do rateio por usina",
+      description:
+        "Saldo real da base × saldo planejado de cada usina desde o último rateio salvo: meses para zerar, re-rateio agendado e desvio (fração do saldo inicial planejado). Status: refazer (desvio > 20%, saldo zerou antes ou prazo chegou), atencao (10–20%), no_plano, aguardando (rateio ainda não vigente).",
+      inputSchema: z.object({}),
+      annotations: leitura,
+    },
+    async () => {
+      const a = await acompanhamentoDoUltimoRateio();
+      const cont = (st: string) => a.linhas.filter((l) => l.status === st).length;
+      return texto({
+        rateio_salvo: a.plano ? { id: a.plano.id, competencia: a.plano.competencia } : null,
+        ultima_foto: a.atual,
+        resumo: { refazer: cont("refazer"), atencao: cont("atencao"), no_plano: cont("no_plano"), aguardando: cont("aguardando") },
+        usinas: a.linhas.slice(0, 200).map((l) => ({ ...l, desvio_pct: l.desvio == null ? null : Math.round(l.desvio * 1000) / 10, desvio: undefined })),
+      });
+    },
   );
 
   server.registerTool(

@@ -160,6 +160,12 @@ pub struct Params {
     /// mensal (pedido a cada 1–3 meses) horizontes de 3–6 meses foram os melhores; 12 fica míope no fim
     /// do horizonte (planeja zerar o saldo no mês 12 e não reage antes).
     pub horizonte_otimizacao_meses: u32,
+    /// Personalizado: horizonte de cada usina pelos "meses para zerar" o saldo das UCs (o menor H em
+    /// [mín, máx] cujo plano ótimo termina com saldo ≤ 1 mês de consumo), com re-rateio agendado no fim.
+    /// Usina sem saldo relevante usa o horizonte padrão. false = horizonte fixo para todas.
+    pub horizonte_por_usina: bool,
+    pub horizonte_min_meses: u32,
+    pub horizonte_max_meses: u32,
 }
 
 /// Classico = fórmula da planilha (N = M/ΣM).
@@ -194,6 +200,9 @@ impl Default for Params {
             meses_ate_vigencia: 1,
             reincluir_saldo_meses: 3.0,
             horizonte_otimizacao_meses: 0,
+            horizonte_por_usina: true,
+            horizonte_min_meses: 3,
+            horizonte_max_meses: 12,
         }
     }
 }
@@ -290,6 +299,18 @@ pub struct UsinaResultado {
     pub soma_pct_atual: f64,
     pub soma_pct_novo: f64,
     pub alertas: Vec<String>,
+    /// Meses (a partir da vigência) até o saldo somado das UCs da usina ficar ≤ 1 mês de consumo
+    /// com o novo rateio; None = não zera até `horizonte_max_meses`.
+    pub meses_para_zerar: Option<u32>,
+    /// Horizonte do plano (meses a partir da vigência).
+    pub horizonte_meses: u32,
+    /// Competência (AAAA-MM) do próximo pedido de rateio = competência + horizonte (ou + meses para
+    /// zerar, se antes, nunca antes do horizonte mínimo): com `meses_ate_vigencia`, a lista desse
+    /// pedido entra no primeiro mês depois do plano, sem mês descoberto pelo rateio velho.
+    pub proximo_rateio: String,
+    /// Saldo planejado somado das UCs da usina no fim de cada mês, do 1º mês de vigência ao fim do
+    /// horizonte: referência do acompanhamento do desvio.
+    pub saldo_planejado_kwh: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

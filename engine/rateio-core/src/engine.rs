@@ -849,7 +849,8 @@ pub fn calcular(e: &Entrada) -> Resultado {
     // ---------- 6. rateio N = M / ΣM, por usina
     // Personalizado: tarifa de referência (mesmo conjunto de linhas da projeção), histórico por
     // instalação e crédito do rateio atual até a vigência
-    let pers = (p.metodo == Metodo::Personalizado).then(|| {
+    // (também nos outros métodos: o plano por usina — meses para zerar, próximo rateio — sai sempre)
+    let pers = {
         let pares = membros
             .iter()
             .flat_map(|(id, ms)| ms.iter().map(move |m| (id.as_str(), m.uc.tarifa_rs_kwh)))
@@ -857,11 +858,27 @@ pub fn calcular(e: &Entrada) -> Resultado {
         let refs = projecao::RefTarifa::de_pares(&ctx, pares);
         let (vig, _) = personalizado::janela(p);
         (refs, personalizado::uc_por_instalacao(&e.ucs), personalizado::credito_atual(&ctx, &e.ucs, vig))
-    });
+    };
+    let mut planos: BTreeMap<String, personalizado::PlanoUsina> = BTreeMap::new();
     let mut linhas: Vec<Linha> = vec![];
     for usina in e.usinas.iter() {
         let inj = ctx.injetada(usina);
         let lista = &membros[&usina.id];
+        // UCs e injeção do plano (vigência .. vigência + meses_plano)
+        let (vig, _) = personalizado::janela(p);
+        let meses = personalizado::meses_plano(p);
+        let inj_plano: Vec<f64> = (vig..vig + meses).map(|k| ctx.injetada_mes(usina, k)).collect();
+        let otim: Vec<personalizado::UcOtim> = {
+            let (refs, por_inst, pre) = &pers;
+            lista
+                .iter()
+                .map(|m| {
+                    let t = refs.tarifa(m.uc.tarifa_rs_kwh, &usina.distribuidora);
+                    let h = por_inst.get(m.uc.instalacao.as_str()).copied();
+                    personalizado::preparar_meses(p, &m.uc, h, t, pre.get(&m.uc.instalacao), meses)
+                })
+                .collect()
+        };
         let excede = soma_h(lista) > inj + EPS;
         let hs: Vec<f64> = lista.iter().map(|m| m.uc.compensavel_kwh_mes).collect();
         // reincluída com saldo: M = máx(piso × H, H − G/N), para o saldo antigo baixar em N meses
@@ -893,17 +910,9 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 (lm, pesos)
             }
             Metodo::Personalizado => {
-                let (refs, por_inst, pre) = pers.as_ref().expect("dados do Personalizado");
-                let (vig, n) = personalizado::janela(p);
-                let inj_mes: Vec<f64> = (vig..vig + n).map(|k| ctx.injetada_mes(usina, k)).collect();
-                let otim: Vec<personalizado::UcOtim> = lista
-                    .iter()
-                    .map(|m| {
-                        let t = refs.tarifa(m.uc.tarifa_rs_kwh, &usina.distribuidora);
-                        personalizado::preparar(p, &m.uc, por_inst.get(m.uc.instalacao.as_str()).copied(), t, pre.get(&m.uc.instalacao))
-                    })
-                    .collect();
-                let pesos = personalizado::otimizar(&otim, &inj_mes, p.pct_minimo);
+                let plano = personalizado::planejar(p, &otim, &inj_plano, None);
+                let pesos = plano.pcts.clone();
+                planos.insert(usina.id.clone(), plano);
                 // exibição: M = crédito médio previsto; L = parte do consumo que fica com o próprio saldo
                 let lm = pesos.iter().zip(&hs).map(|(w, h)| { let c = w / 100.0 * inj; ((h - c).max(0.0), c) }).collect::<Vec<_>>();
                 (lm, pesos)
@@ -911,6 +920,10 @@ pub fn calcular(e: &Entrada) -> Resultado {
         };
         // Personalizado já sai em 2 casas, soma 100,00 e mínimo (o ótimo é no próprio reticulado de 0,01%)
         let pcts = if p.metodo == Metodo::Personalizado { pesos } else { arredondar_100(&pesos, p.pct_minimo) };
+        if p.metodo != Metodo::Personalizado {
+            // Clássico/Otimizado: só descreve o plano com os percentuais já decididos
+            planos.insert(usina.id.clone(), personalizado::planejar(p, &otim, &inj_plano, Some(pcts.clone())));
+        }
         for ((m, (l, mm)), pct) in lista.iter().zip(lm).zip(pcts) {
             let (acao, motivo, texto) = match &m.origem {
                 Origem::Permanece => (Acao::Manter, Motivo::Permanece, "Permanece na usina".to_string()),
@@ -979,7 +992,20 @@ pub fn calcular(e: &Entrada) -> Resultado {
     }
 
     // ---------- 7. resumos
-    let usinas_res = resumir_usinas(&ctx, &linhas);
+    let mut usinas_res = resumir_usinas(&ctx, &linhas);
+    for u in usinas_res.iter_mut() {
+        let Some(pl) = planos.remove(&u.id) else { continue };
+        u.meses_para_zerar = pl.meses_para_zerar;
+        u.horizonte_meses = pl.horizonte;
+        u.proximo_rateio = personalizado::competencia_mais(&e.competencia, pl.meses_proximo_rateio as i64);
+        u.saldo_planejado_kwh = pl.saldo_planejado;
+        if pl.nao_zera {
+            u.alertas.push(format!(
+                "Saldo das UCs não zera em {} meses com o novo rateio: plano limitado a {} meses",
+                pl.horizonte, pl.horizonte
+            ));
+        }
+    }
     let projecoes = projecao::projetar(&ctx, &e.competencia, &linhas);
     let concessoes = resumir_concessoes(&ctx, &usinas_res, &linhas, &pool);
     let kpis = kpis(&ctx, &usinas_res, &linhas, &projecoes);
@@ -1075,6 +1101,7 @@ fn resumir_usinas(ctx: &Ctx, linhas: &[Linha]) -> Vec<UsinaResultado> {
                 soma_pct_atual: atual.iter().map(|l| l.pct_atual).sum(),
                 soma_pct_novo: novo.iter().map(|l| l.pct_novo).sum(),
                 alertas: vec![],
+                ..Default::default()
             };
             if !tem_contrato {
                 r.alertas.push("Sem energia contratada cadastrada: carga e performance indefinidas".into());

@@ -207,7 +207,8 @@ struct Avaliador<'a> {
 impl Avaliador<'_> {
     fn custo(&self, uc: &UcOtim, r: f64, k: i64) -> f64 {
         let p = k as f64 / UNIDADES as f64;
-        let n = uc.consumo.len();
+        // horizonte = meses da injeção (o consumo pode vir mais longo: o zip corta)
+        let n = uc.consumo.len().min(self.inj.len());
         let mut s = Sim::default();
         let mut g = uc.saldo.max(0.0);
         // descoberto antecipado: peso extra decrescente no tempo (1 no 1º mês → 0 no último)
@@ -258,7 +259,7 @@ pub fn otimizar(ucs: &[UcOtim], inj: &[f64], pct_min: f64) -> Vec<f64> {
     let ref_bruta: Vec<f64> = ucs
         .iter()
         .map(|u| {
-            let tot: f64 = u.consumo.iter().sum();
+            let tot: f64 = u.consumo.iter().take(inj.len()).sum();
             (tot - u.saldo).max(0.1 * tot).max(EPS)
         })
         .collect();
@@ -284,6 +285,123 @@ pub fn otimizar(ucs: &[UcOtim], inj: &[f64], pct_min: f64) -> Vec<f64> {
     k.into_iter().map(|u| u as f64 / 100.0).collect()
 }
 
+/// Saldo somado das UCs no fim de cada mês do plano (meses de `inj`), com os percentuais `pcts`.
+pub fn trajetoria(ucs: &[UcOtim], inj: &[f64], pcts: &[f64]) -> Vec<f64> {
+    let mut traj = vec![0.0; inj.len()];
+    for (u, pct) in ucs.iter().zip(pcts) {
+        let mut g = u.saldo.max(0.0);
+        let mut s = Sim::default();
+        for (m, (h, i)) in u.consumo.iter().zip(inj).enumerate() {
+            passo(&mut g, pct / 100.0 * i, *h, &mut s);
+            traj[m] += g;
+        }
+    }
+    traj
+}
+
+/// Primeiro mês do plano (1 = primeiro mês de vigência) com o saldo somado ≤ `limiar`.
+pub fn meses_para_zerar(traj: &[f64], limiar: f64) -> Option<u32> {
+    traj.iter().position(|s| *s <= limiar + EPS).map(|m| m as u32 + 1)
+}
+
+/// Plano de uma usina: percentuais, horizonte usado e trajetória planejada do saldo.
+#[derive(Debug, Clone, Default)]
+pub struct PlanoUsina {
+    pub pcts: Vec<f64>,
+    /// Horizonte usado (meses a partir da vigência).
+    pub horizonte: u32,
+    /// Meses até o saldo somado das UCs ficar ≤ 1 mês de consumo, até `horizonte_max_meses`.
+    pub meses_para_zerar: Option<u32>,
+    /// A usina tem saldo relevante (> 1 mês de consumo) na vigência.
+    pub saldo_relevante: bool,
+    /// Saldo relevante que não zera nem no horizonte máximo.
+    pub nao_zera: bool,
+    /// Saldo somado no fim de cada mês do plano (vigência .. vigência + horizonte − 1).
+    pub saldo_planejado: Vec<f64>,
+    /// Meses até o próximo pedido de rateio (a partir da competência).
+    pub meses_proximo_rateio: u32,
+}
+
+/// Limites do horizonte por usina e o horizonte padrão.
+pub fn limites(p: &Params) -> (usize, usize, usize) {
+    let min = p.horizonte_min_meses.max(1) as usize;
+    let max = (p.horizonte_max_meses as usize).max(min);
+    (min, max, janela(p).1)
+}
+
+/// Meses de consumo e injeção que o plano precisa preparar (depois da vigência).
+pub fn meses_plano(p: &Params) -> usize {
+    let (_, max, padrao) = limites(p);
+    max.max(padrao)
+}
+
+/// Monta o plano da usina. `ucs` e `inj` cobrem `meses_plano(p)` meses a partir da vigência.
+/// `pcts_fixos` = percentuais já decididos (Clássico/Otimizado: só descreve o plano); None = otimiza.
+///
+/// Horizonte por usina ("meses para zerar"): sem saldo relevante (≤ 1 mês do consumo da usina),
+/// vale o padrão. Com saldo, o menor H em [mín, máx] cujo plano ótimo termina o mês H com o saldo
+/// somado ≤ 1 mês de consumo; se nenhum zera, H = máx e a usina é sinalizada. Assim o crédito
+/// antigo nunca envelhece além de H (substitui o controle dos 60 meses, sem a idade do saldo).
+pub fn planejar(p: &Params, ucs: &[UcOtim], inj: &[f64], pcts_fixos: Option<Vec<f64>>) -> PlanoUsina {
+    let (min, max, padrao) = limites(p);
+    let limiar: f64 = ucs.iter().map(|u| u.h_media).sum();
+    let saldo0: f64 = ucs.iter().map(|u| u.saldo.max(0.0)).sum();
+    let relevante = saldo0 > limiar + EPS;
+    let otim = |h: usize| otimizar(ucs, &inj[..h.min(inj.len())], p.pct_minimo);
+    let (h, pcts, nao_zera) = match pcts_fixos {
+        Some(pc) => {
+            let traj = trajetoria(ucs, &inj[..max.min(inj.len())], &pc);
+            let h = if p.horizonte_por_usina && relevante {
+                meses_para_zerar(&traj, limiar).map_or(max, |m| (m as usize).clamp(min, max))
+            } else {
+                padrao
+            };
+            let nz = relevante && meses_para_zerar(&traj, limiar).is_none();
+            (h, pc, nz)
+        }
+        None if p.horizonte_por_usina && relevante => {
+            let mut escolha = None;
+            for h in min..=max {
+                let pc = otim(h);
+                let traj = trajetoria(ucs, &inj[..h], &pc);
+                if traj.last().is_some_and(|s| *s <= limiar + EPS) {
+                    escolha = Some((h, pc));
+                    break;
+                }
+            }
+            match escolha {
+                Some((h, pc)) => (h, pc, false),
+                None => (max, otim(max), true),
+            }
+        }
+        None => (padrao, otim(padrao), false),
+    };
+    let traj_max = trajetoria(ucs, &inj[..max.max(h).min(inj.len())], &pcts);
+    let mz = meses_para_zerar(&traj_max[..max.min(traj_max.len())], limiar);
+    // re-rateio: no fim do plano, ou antes se o saldo zera antes (só quando havia saldo a zerar)
+    // (nunca antes do horizonte mínimo: evita pedidos em sequência)
+    let fim = if relevante { mz.map_or(h, |m| (m as usize).clamp(min.min(h), h)) } else { h };
+    PlanoUsina {
+        pcts,
+        horizonte: h as u32,
+        meses_para_zerar: mz,
+        saldo_relevante: relevante,
+        nao_zera,
+        saldo_planejado: traj_max[..h.min(traj_max.len())].to_vec(),
+        meses_proximo_rateio: fim as u32,
+    }
+}
+
+/// Competência AAAA-MM somada de `k` meses.
+pub fn competencia_mais(c: &str, k: i64) -> String {
+    let (a, m) = c
+        .split_once('-')
+        .and_then(|(a, m)| Some((a.parse::<i64>().ok()?, m.parse::<i64>().ok()?)))
+        .unwrap_or((2026, 12));
+    let t = a * 12 + (m - 1) + k;
+    format!("{}-{:02}", t.div_euclid(12), t.rem_euclid(12) + 1)
+}
+
 /// Meses do horizonte de otimização e da vigência.
 pub fn janela(p: &Params) -> (usize, usize) {
     let vig = p.meses_ate_vigencia as usize;
@@ -299,7 +417,19 @@ pub fn preparar(
     tarifa: f64,
     credito_pre: Option<&Vec<f64>>,
 ) -> UcOtim {
-    let (vig, n) = janela(p);
+    preparar_meses(p, uc, hist, tarifa, credito_pre, janela(p).1)
+}
+
+/// Como `preparar`, com `n` meses de consumo depois da vigência.
+pub fn preparar_meses(
+    p: &Params,
+    uc: &Uc,
+    hist: Option<&Uc>,
+    tarifa: f64,
+    credito_pre: Option<&Vec<f64>>,
+    n: usize,
+) -> UcOtim {
+    let vig = janela(p).0;
     let base = match hist {
         Some(h) => Uc { compensavel_kwh_mes: uc.compensavel_kwh_mes, ..h.clone() },
         None => uc.clone(),
