@@ -69,7 +69,8 @@ const RUIDO_PADRAO: Record<TipoUsina, number> = { solar: 0.07, hidro: 0.25, eoli
 const PESO_RUIDO_PADRAO = 6;
 const JANELA_NIVEL = 12;
 const MAX_HISTORICO = 36;
-const DERIVA_MES = 0.015;
+/** Deriva do nível por mês à frente (log): calibrada no backtest real para a faixa p10–p90 cobrir ≈ 80% em 3, 6 e 12 meses (83/82/80%; com 0,015 caía a 76% em 12). */
+const DERIVA_MES = 0.03;
 
 // ---------- utilidades ----------
 
