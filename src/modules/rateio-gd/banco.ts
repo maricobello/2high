@@ -6,7 +6,8 @@ import "server-only";
 import { anexarHistorico, mesesAte, type ConsumoMes } from "./estabilidade";
 import { env } from "@/lib/env";
 import { getSql } from "@/modules/db/postgres";
-import { preverInjecao, type PrevisaoUsina } from "./previsao";
+import type { PrevisaoUsina } from "./previsao";
+import { preverInjecaoPorTipo } from "./previsao-tipo";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
 import { fotoVigente, type FotoVigente } from "./foto";
 import { escolherFoto, montarEntrada, type AvisoEntrada, type EntradaMotor, type LinhaEnergia, type LinhaCandidata, type LinhaFatura, type LinhaGerencial, type LinhaUc, type LinhaUsina } from "./entrada";
@@ -41,6 +42,8 @@ export interface EntradaDoBanco {
 
 /** Meses de previsão enviados ao motor (horizonte da projeção de saldo). */
 export const HORIZONTE_PREVISAO = 6;
+/** Meses de previsão de injeção mostrados na tela/dossiê (o motor usa os HORIZONTE_PREVISAO primeiros). */
+export const HORIZONTE_PREVISAO_TELA = 12;
 const somaMeses = (c: string, k: number) => {
   const [a, m] = c.split("-").map(Number);
   const t = a * 12 + (m - 1) + k;
@@ -110,7 +113,7 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
         select id_usina, competencia, injetada_kwh::float8 as injetada_kwh, estimada_kwh::float8 as estimada_kwh
           from base_energia_mensal
          where id_usina in ${sql(ids)}
-           and competencia between ${`${somaMeses(competencia, -24)}-01`} and ${`${somaMeses(competencia, HORIZONTE_PREVISAO)}-01`}`
+           and competencia between ${`${somaMeses(competencia, -24)}-01`} and ${`${somaMeses(competencia, HORIZONTE_PREVISAO_TELA)}-01`}`
     : [];
   const linhas: LinhaEnergia[] = energia.map((e) => ({ ...e, competencia: `${mes(e.competencia)}-01` }));
   // média (Jan..competência) como no rateio; histórico de 24 meses para a previsão sazonal
@@ -195,13 +198,14 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     }
   }
   avisos.unshift(...avisosFoto, ...avisos0);
-  const prev = preverInjecao(linhas, competencia, HORIZONTE_PREVISAO);
+  // previsão por tipo (sigla no nome) × local (UF da distribuidora); ver previsao-tipo.ts
+  const prev = preverInjecaoPorTipo(linhas, competencia, HORIZONTE_PREVISAO_TELA, usinas);
   const previsao: EntradaDoBanco["previsao"] = [];
   for (const u of entrada?.usinas ?? []) {
     const p = prev.get(Number(u.id));
     if (!p) continue;
     previsao.push({ ...p, nome: u.nome });
-    if (p.meses.length) u.injetadaPrevistaKwh = p.meses.map((m) => Math.round(m.previstaKwh));
+    if (p.meses.length) u.injetadaPrevistaKwh = p.meses.slice(0, HORIZONTE_PREVISAO).map((m) => Math.round(m.previstaKwh));
   }
   if (base !== competenciaPedida)
     avisos.unshift({ texto: `Sem UCs guardadas para ${competenciaPedida.slice(5)}/${competenciaPedida.slice(0, 4)}: rateio, média de injeção e previsão calculados com a foto de ${base.slice(5)}/${base.slice(0, 4)}.` });

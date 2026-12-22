@@ -17,7 +17,15 @@
  */
 import type { LinhaEnergia } from "./entrada";
 
-export type MetodoPrevisao = "perfil_estimado" | "mesmo_mes_ano_anterior" | "indice_sazonal" | "sem_dados";
+export type MetodoPrevisao =
+  | "perfil_estimado"
+  | "mesmo_mes_ano_anterior"
+  | "indice_sazonal"
+  | "sem_dados"
+  // modelo por tipo × local (previsao-tipo.ts)
+  | "perfil_proprio"
+  | "climatologia_tipo_uf"
+  | "misto";
 
 export interface MesPrevisto {
   /** AAAA-MM */
@@ -35,6 +43,14 @@ export interface PrevisaoUsina {
   mesesUsados: number;
   meses: MesPrevisto[];
   alertas: string[];
+  /** Campos do modelo por tipo × local (previsao-tipo.ts); ausentes no método clássico. */
+  tipo?: "solar" | "hidro" | "eolica" | "termica" | "desconhecido";
+  uf?: string | null;
+  regiao?: string | null;
+  /** Peso médio do perfil sazonal próprio (0 = só climatologia; 1 = só histórico). */
+  pesoHistorico?: number;
+  /** Origem do perfil sazonal a priori (climatologia de referência, não dado medido). */
+  fonteClimatologia?: string;
 }
 
 export interface PontoSerie {
@@ -72,11 +88,11 @@ export function somarMeses(mes: string, k: number): string {
   return `${ano}-${String(mm).padStart(2, "0")}`;
 }
 
-function mesDoAno(mes: string): number {
+export function mesDoAno(mes: string): number {
   return Number(mes.slice(5, 7)) - 1;
 }
 
-function rotulo(mes: string): string {
+export function rotulo(mes: string): string {
   return `${mes.slice(5, 7)}/${mes.slice(0, 4)}`;
 }
 
@@ -162,7 +178,7 @@ export function normalizarAcumuladas(serie: PontoSerie[]): { serie: PontoSerie[]
 }
 
 /** Agrupa as linhas por usina numa série mensal consecutiva até a base (meses faltantes = vazio). */
-function montarSeries(linhas: LinhaEnergia[], base: string) {
+export function montarSeries(linhas: LinhaEnergia[], base: string) {
   const porUsina = new Map<number, Map<string, PontoSerie>>();
   const estimadaFutura = new Map<number, Map<string, number>>();
   for (const l of linhas) {
@@ -204,7 +220,7 @@ function arred(x: number): number {
 }
 
 /** Estimada para um mês futuro: a do próprio mês, senão a mais recente do mesmo mês do ano. */
-function estimadaPara(mes: string, historico: PontoSerie[], futura: Map<string, number>): number | null {
+export function estimadaPara(mes: string, historico: PontoSerie[], futura: Map<string, number>): number | null {
   const direta = futura.get(mes);
   if (direta != null) return direta;
   const alvo = mesDoAno(mes);
@@ -216,7 +232,7 @@ function estimadaPara(mes: string, historico: PontoSerie[], futura: Map<string, 
 }
 
 /** Queda: mediana dos 3 últimos valores < 85% da mediana dos anteriores (exige ≥ 6 valores). */
-function houveQueda(valores: number[]): boolean {
+export function houveQueda(valores: number[]): boolean {
   if (valores.length < 6) return false;
   const recentes = valores.slice(-3);
   const anteriores = valores.slice(0, -3);
@@ -229,17 +245,12 @@ function semRecentes(fora: Set<number>, n: number, queda: boolean): Set<number> 
   return fora;
 }
 
-function preverUsina(
-  idUsina: number,
-  serieBruta: PontoSerie[],
-  futura: Map<string, number>,
-  base: string,
-  horizonte: number,
-  indice: readonly number[],
-): PrevisaoUsina {
+/**
+ * Limpeza comum aos dois modelos: tira o início sem operação, divide o par zerado + acumulado
+ * e marca zeros isolados como vazios (com os alertas na mesma ordem de sempre).
+ */
+export function limparSerie(serieBruta: PontoSerie[]): { limpa: PontoSerie[]; alertas: string[] } {
   const alertas: string[] = [];
-  const mesesAlvo = Array.from({ length: horizonte }, (_, k) => somarMeses(base, k + 1));
-
   const operando = removerInicioSemOperacao(serieBruta);
   const teveZerosIniciais = serieBruta.some((p, i) => i < serieBruta.length - operando.length && p.injetadaKwh === 0);
   if (teveZerosIniciais && operando.length) alertas.push(`início de operação em ${rotulo(operando[0].competencia)}`);
@@ -254,6 +265,19 @@ function preverUsina(
     }
     return p;
   });
+  return { limpa, alertas };
+}
+
+function preverUsina(
+  idUsina: number,
+  serieBruta: PontoSerie[],
+  futura: Map<string, number>,
+  base: string,
+  horizonte: number,
+  indice: readonly number[],
+): PrevisaoUsina {
+  const mesesAlvo = Array.from({ length: horizonte }, (_, k) => somarMeses(base, k + 1));
+  const { limpa, alertas } = limparSerie(serieBruta);
 
   const validos = limpa.filter((p) => p.injetadaKwh != null && p.injetadaKwh > 0).slice(-JANELA_MESES);
   const estimadasAlvo = mesesAlvo.map((m) => estimadaPara(m, limpa.length ? limpa : serieBruta, futura));
