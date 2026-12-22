@@ -9,6 +9,7 @@ import { getSql } from "@/modules/db/postgres";
 import type { PrevisaoUsina } from "./previsao";
 import { preverInjecaoPorTipo } from "./previsao-tipo";
 import { fatorLiquido, type SomaFaturasUsina } from "./fator-liquido";
+import { detectarFaturasParadas, reporSaldo, type FaturaMes } from "./faturas-paradas";
 import { acompanhar, type LinhaAcomp, type PlanoSalvo, type PlanoUsina, type SaldoReal } from "./acompanhamento";
 import { contarEmpresas, daEmpresa, EMPRESA_PADRAO, empresaPedida, TODAS_EMPRESAS } from "./empresa";
 import { fotoVigente, type FotoVigente } from "./foto";
@@ -183,6 +184,26 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
     }
   }
   const { entrada, avisos } = montarEntrada(competencia, usinas, doAno, ucs, ger, contratos, candidatas, faturas);
+  // faturas paradas na base (fatura repetida e saldo zerado): vale o último saldo conhecido de cada UC
+  if (entrada && ids.length) {
+    try {
+      const meses = mesesAte(competencia);
+      const hist = await sql<FaturaMes[]>`
+        select id_usina, instalacao, to_char(competencia, 'YYYY-MM') as competencia, consumo_kwh::float8 as consumo_kwh, saldo_mensal_kwh::float8 as saldo_kwh
+          from base_faturas where competencia between ${`${meses[0]}-01`} and ${dia} and id_usina in ${sql(ids)}`;
+      const paradas = detectarFaturasParadas(hist, competencia);
+      const repostos = reporSaldo(entrada.ucs, paradas);
+      const nome = new Map(entrada.usinas.map((u) => [Number(u.id), u.nome]));
+      const mesBR = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
+      for (const p of paradas)
+        avisos0.push({
+          usina: nome.get(p.idUsina) ?? String(p.idUsina),
+          texto: `Faturas paradas na base desde ${mesBR(p.desde)} (a mesma fatura repetida, saldo zerado): usado o saldo de ${mesBR(p.ultimoBom)} das UCs (+${Math.round((repostos.get(p.idUsina) ?? 0) / 1000).toLocaleString("pt-BR")} MWh). Confirme com a distribuidora antes de pedir o rateio.`,
+        });
+    } catch (e) {
+      avisosFoto.push({ texto: `Checagem de faturas paradas indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}).` });
+    }
+  }
   // histórico de consumo por UC (6 meses até a foto): cenário Estável e comparação em R$ no motor
   if (entrada && ids.length) {
     const meses = mesesAte(competencia);
