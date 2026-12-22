@@ -508,9 +508,11 @@ function visao(el) {
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
   const dEf = k.eficienciaNova - k.eficienciaAtual;
   const alertas = [
-    ...r.validacoes.filter((v) => v.severidade === 'erro').map((v) => ({ c: 'err', t: v.descricao, d: v.detalhe })),
-    ...r.usinas.flatMap((u) => u.alertas.filter((a) => !a.startsWith('Rateio atual')).map((a) => ({ c: '', t: u.nome, d: a }))),
-    ...r.validacoes.filter((v) => v.severidade === 'alerta' && !['V11', 'V12'].includes(v.codigo)).map((v) => ({ c: '', t: v.descricao, d: v.detalhe })),
+    ...r.validacoes.filter((v) => v.severidade === 'erro').map((v) => ({ c: 'err', t: `✗ ${v.descricao}`, d: v.detalhe })),
+    // mesmo alerta em várias usinas vira uma linha só ("3 usinas"), com os nomes no detalhe
+    ...[...r.usinas.reduce((m, u) => { for (const a of u.alertas.filter((x) => !x.startsWith('Rateio atual'))) m.set(a, [...(m.get(a) || []), u.nome]); return m; }, new Map())]
+      .map(([a, nomes]) => (nomes.length === 1 ? { c: '', t: nomes[0], d: a } : { c: '', t: `${a} · ${nomes.length} usinas`, d: nomes.join(' · ') })),
+    ...r.validacoes.filter((v) => v.severidade === 'alerta' && !['V11', 'V12'].includes(v.codigo)).map((v) => ({ c: '', t: `✗ ${v.descricao}`, d: v.detalhe })),
   ];
   el.innerHTML = `
   ${cardParecer(r)}
@@ -772,7 +774,7 @@ const COLS = [
   ['delta', 'Δ p.p.', (l) => { const d = l.pctNovo - l.pctAtual; return `<span class="delta-pp ${d > 0.004 ? 'pos' : d < -0.004 ? 'neg' : ''}">${d > 0 ? '+' : ''}${nf2.format(d)}</span>`; }, 'num'],
   ['creditoNovoKwh', 'Crédito', (l) => kwh(l.creditoNovoKwh), 'num', 'Crédito novo, kWh/mês'],
   ['acao', 'Ação', (l) => pill(l.acao)],
-  ['motivoTexto', 'Motivo', (l) => esc(l.motivoTexto), 'wrap'],
+  ['motivoTexto', 'Motivo', (l) => (l.motivo === 'permanece' ? '' : esc(l.motivoTexto)), 'wrap'],
 ];
 function linhasFiltradas() {
   const f = state.analise, q = f.q.trim().toLowerCase();
