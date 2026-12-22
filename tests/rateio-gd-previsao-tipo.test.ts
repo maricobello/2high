@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DIAS_MES, perfilClimatologico } from "@/modules/rateio-gd/clima";
-import { preverInjecaoPorTipo, type CadastroUsina } from "@/modules/rateio-gd/previsao-tipo";
+import { inferirTipoPeloPerfil, preverInjecaoPorTipo, type CadastroUsina } from "@/modules/rateio-gd/previsao-tipo";
 import { regiaoDaUf, tipoDaUsina, ufDaUsina } from "@/modules/rateio-gd/tipo-usina";
 import type { PrevisaoUsina } from "@/modules/rateio-gd/previsao";
 
@@ -197,11 +197,11 @@ describe("preverInjecaoPorTipo", () => {
     expect(r.meses[0].previstaKwh).toBeGreaterThan(r.meses[5].previstaKwh);
   });
 
-  it("tipo e UF desconhecidos: perfil solar do Sudeste, com alertas", () => {
+  it("tipo e UF desconhecidos: tipo inferido pelo perfil (solar), UF do Sudeste, com alerta", () => {
     const linhas = serie(7, perfilClimatologico("solar", "SE").perfil, 10000);
     const r = unica(preverInjecaoPorTipo(linhas, "2026-12", 6, [{ id_usina: 7, nome: "Usina 7", distribuidora: null }]), 7);
-    expect(r.tipo).toBe("desconhecido");
-    expect(r.alertas).toContain("tipo de geração não identificado no nome; usado perfil solar");
+    expect(r.tipo).toBe("solar");
+    expect(r.fonteClimatologia).toContain("tipo inferido pelo perfil mensal de geração");
     expect(r.alertas).toContain("UF não identificada pela distribuidora; usada climatologia do Sudeste");
     expect(r.meses).toHaveLength(6);
   });
@@ -219,5 +219,22 @@ describe("preverInjecaoPorTipo", () => {
     const media = r.meses.reduce((a, m) => a + m.previstaKwh, 0) / 12;
     expect(media).toBeGreaterThan(40000 * 0.96);
     expect(media).toBeLessThan(40000 * 1.03);
+  });
+});
+
+describe("tipo inferido pelo perfil (usina sem sigla no nome)", () => {
+  const serie = (perfil: number[], meses = 12) =>
+    Array.from({ length: meses }, (_, k) => ({ competencia: `2026-${String(k + 1).padStart(2, "0")}`, injetadaKwh: 1000 * perfil[k], estimadaKwh: null }));
+  it("perfil igual ao da hidro da região vira hidro", () => {
+    const ref = perfilClimatologico("hidro", "SE", "MG").perfil;
+    expect(inferirTipoPeloPerfil(serie(ref), "SE", "MG")?.tipo).toBe("hidro");
+  });
+  it("perfil igual ao solar vira solar", () => {
+    const ref = perfilClimatologico("solar", "S", "RS").perfil;
+    expect(inferirTipoPeloPerfil(serie(ref), "S", "RS")?.tipo).toBe("solar");
+  });
+  it("menos de 10 meses ou perfil plano: não infere", () => {
+    expect(inferirTipoPeloPerfil(serie(perfilClimatologico("hidro", "SE", "MG").perfil, 8), "SE", "MG")).toBeNull();
+    expect(inferirTipoPeloPerfil(serie(Array(12).fill(1)), "SE", "MG")).toBeNull();
   });
 });

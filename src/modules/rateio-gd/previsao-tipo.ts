@@ -40,7 +40,7 @@ import {
   type PontoSerie,
   type PrevisaoUsina,
 } from "./previsao";
-import { regiaoDaUf, tipoDaUsina, ufDaUsina, type TipoUsina } from "./tipo-usina";
+import { regiaoDaUf, tipoDaUsina, ufDaUsina, type Regiao, type TipoUsina } from "./tipo-usina";
 
 export interface CadastroUsina {
   id_usina: number;
@@ -125,12 +125,47 @@ interface Contexto {
   fonte: string;
 }
 
-function contextoDa(cad: CadastroUsina | undefined): Contexto {
-  const { tipo } = tipoDaUsina(cad?.nome, cad?.fonte);
+/** Correlação de Pearson (vetores do mesmo tamanho). */
+function correlacao(a: number[], b: number[]): number {
+  const ma = a.reduce((x, y) => x + y, 0) / a.length, mb = b.reduce((x, y) => x + y, 0) / b.length;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < a.length; i++) { num += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; }
+  return da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0;
+}
+
+/** Correlação mínima do perfil observado com a climatologia para aceitar o tipo inferido. */
+export const CORRELACAO_TIPO_MINIMA = 0.6;
+
+/**
+ * Tipo pela forma da geração, para a usina sem sigla no nome: com ≥ 10 meses do ano observados, o
+ * tipo cuja climatologia da região mais se parece com o perfil mensal da usina (correlação ≥ 0,6).
+ */
+export function inferirTipoPeloPerfil(serie: PontoSerie[], regiao: Regiao | null, uf: string | null): { tipo: TipoUsina; correlacao: number } | null {
+  const porMes: number[][] = Array.from({ length: 12 }, () => []);
+  for (const p of serie) if (p.injetadaKwh != null && p.injetadaKwh > 0 && !p.acumulada) porMes[Number(p.competencia.slice(5, 7)) - 1].push(p.injetadaKwh);
+  const idx = porMes.map((v, i) => (v.length ? i : -1)).filter((i) => i >= 0);
+  if (idx.length < 10) return null;
+  const obs = idx.map((i) => Math.log(porMes[i].reduce((a, b) => a + b, 0) / porMes[i].length));
+  let melhor: { tipo: TipoUsina; correlacao: number } | null = null;
+  for (const tipo of ["solar", "hidro", "eolica"] as TipoUsina[]) {
+    const ref = perfilClimatologico(tipo, regiao, uf).perfil;
+    const r = correlacao(obs, idx.map((i) => Math.log(ref[i])));
+    if (!melhor || r > melhor.correlacao) melhor = { tipo, correlacao: r };
+  }
+  return melhor && melhor.correlacao >= CORRELACAO_TIPO_MINIMA ? melhor : null;
+}
+
+function contextoDa(cad: CadastroUsina | undefined, serie: PontoSerie[] = []): Contexto {
+  let { tipo } = tipoDaUsina(cad?.nome, cad?.fonte);
   const uf = cad?.uf?.trim().toUpperCase() || ufDaUsina(cad?.distribuidora, cad?.nome);
   const regiao = regiaoDaUf(uf);
+  let nota = "";
+  if (tipo === "desconhecido") {
+    const inf = inferirTipoPeloPerfil(serie, regiao, uf);
+    if (inf) { tipo = inf.tipo; nota = `; tipo inferido pelo perfil mensal de geração (correlação ${inf.correlacao.toFixed(2)})`; }
+  }
   const c = perfilClimatologico(tipo, regiao, uf);
-  return { tipo, uf, regiao, perfilClima: c.perfil, incerteza: c.incerteza, fonte: c.fonte };
+  return { tipo, uf, regiao, perfilClima: c.perfil, incerteza: c.incerteza, fonte: c.fonte + nota };
 }
 
 function faixa(prev: number, sigma: number): { p10: number; p90: number } {
@@ -331,7 +366,7 @@ export function preverInjecaoPorTipo(
   const cad = new Map(cadastro.map((c) => [Number(c.id_usina), c]));
   const resultado = new Map<number, PrevisaoUsina>();
   for (const id of [...series.keys()].sort((a, b) => a - b)) {
-    resultado.set(id, preverUsinaTipo(id, series.get(id)!, estimadaFutura.get(id)!, base, horizonte, contextoDa(cad.get(id))));
+    resultado.set(id, preverUsinaTipo(id, series.get(id)!, estimadaFutura.get(id)!, base, horizonte, contextoDa(cad.get(id), series.get(id)!)));
   }
   return resultado;
 }
