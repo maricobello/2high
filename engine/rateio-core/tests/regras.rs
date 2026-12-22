@@ -659,7 +659,7 @@ fn base_estavel() -> Entrada {
 fn cenario_estavel_completa_a_carga_com_as_ucs_estaveis() {
     let classico = calcular(&base_estavel());
     let inc = |r: &Resultado| -> Vec<String> { r.linhas.iter().filter(|l| l.acao == Acao::Incluir).map(|l| l.instalacao.clone()).collect() };
-    assert_eq!(inc(&classico), vec!["instavel"], "regra ALFA: a maior que cabe na falta");
+    assert_eq!(inc(&classico), vec!["instavel"], "regra padrão: a maior que cabe na falta");
     let mut e = base_estavel();
     e.params.prioridade_estavel = true;
     let estavel = calcular(&e);
@@ -723,9 +723,9 @@ fn uc_em_duas_usinas_compensa_uma_vez_so_no_backtest() {
 }
 
 #[test]
-fn cenario_estavel_mantem_liberadas_da_tim_antes_das_novas() {
+fn cenario_estavel_mantem_liberadas_da_empresa_antes_das_novas() {
     // U1 libera 3 UCs instáveis (performance 70%); U2 precisa de 3.000 kWh; há 3 UCs novas estáveis na base.
-    // Regra ALFA: a liberada (transferência interna) vem antes da nova; o Estável só desempata dentro do mesmo tipo.
+    // Regra padrão: a liberada (transferência interna) vem antes da nova; o Estável só desempata dentro do mesmo tipo.
     let instavel = [500.0, 1_500.0, 500.0, 1_500.0, 1_000.0, 1_000.0];
     let mut ucs = vec![];
     for i in 0..12 { ucs.push(com_historico(uc(&format!("a{i}"), Some("1"), 100.0 / 12.0, 0.0, 1_000.0, "D"), &instavel)); }
@@ -785,7 +785,7 @@ fn uc_em_duas_usinas_com_saldo_diferente_usa_um_saldo_so() {
 }
 
 #[test]
-fn saldo_negativo_do_base_e_credito_sem_o_sinal() {
+fn saldo_negativo_da_base_e_credito_sem_o_sinal() {
     // a distribuidora grava o crédito com sinal negativo ("36,65-"): é crédito a favor da UC,
     // não dívida (não existe saldo devedor em kWh no SCEE). Vale o valor sem o sinal.
     let r = calcular(&entrada(

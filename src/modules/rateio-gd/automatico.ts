@@ -1,6 +1,6 @@
 import "server-only";
 /**
- * Rateio automático da rotina diária: depois que a coleta da base (somente leitura) termina,
+ * Rateio automático: com a carteira simulada,
  * monta a entrada com os dados guardados, roda o motor e salva o ciclo do dia.
  */
 import { env } from "@/lib/env";
@@ -31,7 +31,7 @@ export async function rateioDoDia(competencia: string, empresaPedida: string = E
     criadoPor: "rotina",
   });
   // um rateio automático por competência e dia: o novo substitui os anteriores do mesmo dia. Apaga só depois de
-  // gravar o novo (se a gravação falhar, o anterior fica). Por empresa: o de outra empresa não apaga o da ALFA.
+  // gravar o novo (se a gravação falhar, o anterior fica). Por empresa: o de outra empresa não apaga o da empresa.
   if (env.databaseUrl) {
     const sql = getSql(env.databaseUrl);
     await sql`delete from rateio_gd_ciclos where criado_por = 'rotina' and id <> ${id} and competencia = ${`${competencia}-01`} and criado_em::date = (now() at time zone 'America/Sao_Paulo')::date and coalesce(params->>'empresa', ${EMPRESA_PADRAO}) = ${empresa}`;

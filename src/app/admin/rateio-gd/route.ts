@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * Módulo Rateio GD no visual do sistema de origem (tela inteira, fora do layout do painel).
  * A página é estática (public/rateio-gd); os dados vêm de /api/admin/rateio-gd, só para admin.
  */
-const V = "65"; // muda junto com os arquivos de public/rateio-gd para furar o cache
+const V = "66"; // muda junto com os arquivos de public/rateio-gd para furar o cache
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -23,7 +23,7 @@ const HTML = `<!DOCTYPE html>
 <div class="app collapsed" id="app">
   <header class="oh" id="oh">
     <button class="oh-menu" id="toggleSidebar" aria-label="Abrir menu">☰</button>
-    <a class="oh-logo" href="#/home" aria-label="Início"><span class="wm">base</span><small>Sistema de Gestão de Energia</small></a>
+    <a class="oh-logo" href="#/home" aria-label="Início"><span class="wm">gd·lab</span><small>Sistema de Gestão de Energia</small></a>
     <ol class="oh-bc" id="bc"></ol>
     <div class="oh-tools" id="ohTools"></div>
   </header>

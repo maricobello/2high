@@ -81,7 +81,7 @@ export function cenarios(res, alt) {
   return { emUso, cl: emUso === 'classico' ? res : alt || null, ot };
 }
 
-/** Classificação de risco da usina (cores de triagem) a partir da curva de agressoras e das regras ALFA. */
+/** Classificação de risco da usina (cores de triagem) a partir da curva de agressoras e das regras do rateio. */
 export function triagemDaUsina(it, p) {
   const perf = it.contratadaKwh > 0 && it.performance < (p.performanceMinima ?? 0.8);
   const carga = it.contratadaKwh > 0 && it.cargaNova < (p.cargaMinima ?? 0.9) - TOL_CARGA;
@@ -142,7 +142,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', prev
   const naoEntregue = soma(itens, (x) => x.naoEntregueKwh);
   const problemas = [
     { cod: 'GD-01', nome: 'Subperformance da geradora', criterio: `performance < ${pct(p.performanceMinima ?? 0.8)}`, n: perfBaixa, un: 'usinas', triagem: perfBaixa ? 'laranja' : 'azul', conduta: `Carga limitada a ${pct(p.cargaMinima ?? 0.9)} do contrato; cobrar da geradora ${mwh(naoEntregue)} MWh/mês não entregues.` },
-    { cod: 'GD-02', nome: 'Carga abaixo do mínimo', criterio: `carga nova < ${pct(p.cargaMinima ?? 0.9)}`, n: abaixo(res, 'cargaNova'), un: 'usinas', triagem: abaixo(res, 'cargaNova') ? 'amarelo' : 'azul', conduta: 'Receber UCs sem saldo de outras usinas ALFA da mesma concessão ou da base de faturas.' },
+    { cod: 'GD-02', nome: 'Carga abaixo do mínimo', criterio: `carga nova < ${pct(p.cargaMinima ?? 0.9)}`, n: abaixo(res, 'cargaNova'), un: 'usinas', triagem: abaixo(res, 'cargaNova') ? 'amarelo' : 'azul', conduta: 'Receber UCs sem saldo de outras usinas da empresa da mesma concessão ou da base de faturas.' },
     { cod: 'GD-03', nome: 'Saldo acumulado acima do limite', criterio: `saldo > ${p.saldoMesesMax ?? 12} meses de consumo`, n: motivosZerar.saldoAcimaLimite?.ucs || 0, un: 'UCs', triagem: motivosZerar.saldoAcimaLimite ? 'amarelo' : 'azul', conduta: `Zerar as UCs para consumirem o próprio saldo (${mwh(motivosZerar.saldoAcimaLimite?.saldoKwh || 0)} MWh em estoque).` },
     { cod: 'GD-04', nome: 'UC em duas usinas', criterio: 'mesma instalação com rateio em 2 usinas', n: motivosZerar.duplicidade?.ucs || 0, un: 'UCs', triagem: motivosZerar.duplicidade ? 'amarelo' : 'azul', conduta: 'Manter a UC só em uma usina; a outra linha vai a zero com o motivo.' },
     { cod: 'GD-05', nome: 'Crédito sobrando no novo rateio', criterio: 'sobra > 5% da injetada', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'sobra')).length, un: 'usinas', triagem: 'verde', conduta: 'Incluir UCs sem saldo da base de faturas do mês.' },
@@ -470,13 +470,13 @@ export function exames(d) {
   e(`Crédito parado convertido em desconto (${hz} meses)`, null, kc?.saldoConvertidoRs, ko?.saldoConvertidoRs, 'já faz parte da economia: não somar', brl, () => '', 1);
   g('UCs');
   e('UCs no rateio', ka.ucsAtual, kc?.ucsNovo, ko?.ucsNovo, '—', f0);
-  e('Incluir · Zerar · Transferidas', null, kc ? `${f0(kc.incluidas)} · ${f0(kc.zeradas)} · ${f0(kc.realocadas)}` : null, ko ? `${f0(ko.incluidas)} · ${f0(ko.zeradas)} · ${f0(ko.realocadas)}` : null, 'regras ALFA', (v) => v ?? '—');
+  e('Incluir · Zerar · Transferidas', null, kc ? `${f0(kc.incluidas)} · ${f0(kc.zeradas)} · ${f0(kc.realocadas)}` : null, ko ? `${f0(ko.incluidas)} · ${f0(ko.zeradas)} · ${f0(ko.realocadas)}` : null, 'regras do rateio', (v) => v ?? '—');
   g('Estimativa financeira (R$/mês, tarifa das UCs)');
   e('Consumo pago sem crédito (custo na fatura)', curva.total.semCreditoAtualRs, curvaCl?.total.semCreditoNovoRs, curvaOt?.total.semCreditoNovoRs, 'quanto menor, melhor', brl, () => '', -1);
   e('Economia do novo rateio (sem crédito a menos na concessão)', null, curvaCl?.total.recuperavelRs, curvaOt?.total.recuperavelRs, 'quanto maior, melhor', brl, () => '', 1);
   e('Perda evitável (pago com crédito sobrando na usina)', curva.total.perdaAtualRs, curvaCl?.total.perdaNovoRs, curvaOt?.total.perdaNovoRs, 'o que o rateio resolve', brl, () => '', -1);
   e('Falta de geração (MWh/mês, sem crédito acima da sobra)', curva.total.faltaGeracaoAtualKwh, curvaCl?.total.faltaGeracaoNovoKwh, curvaOt?.total.faltaGeracaoNovoKwh, 'cobrar a geradora / mais GD', mwh);
-  e('Crédito parado (vira saldo da ALFA)', curva.total.creditoParadoAtualRs, curvaCl?.total.creditoParadoNovoRs, curvaOt?.total.creditoParadoNovoRs, 'quanto menor, melhor', brl, () => '', -1);
+  e('Crédito parado (vira saldo da empresa)', curva.total.creditoParadoAtualRs, curvaCl?.total.creditoParadoNovoRs, curvaOt?.total.creditoParadoNovoRs, 'quanto menor, melhor', brl, () => '', -1);
   e('Saldo ocioso acima do limite (R$, estoque)', curva.total.saldoOciosoRs, curvaCl?.total.saldoOciosoRs, curvaOt?.total.saldoOciosoRs, '0', brl, (v) => (v > 0 ? 'A' : ''));
   g('Qualidade do lote');
   e('Erros de validação', null, d.errosCl, d.errosOt, '0', f0, (v) => (v > 0 ? 'A' : ''), -1);
@@ -492,7 +492,7 @@ function folhaRosto(doc, d) {
   doc.setFillColor(...C.cabeca);
   doc.rect(0, 0, W, 30, 'F');
   texto(doc, 'PRONTUÁRIO DO RATEIO GD', M, 12, { t: 15, b: true, cor: [255, 255, 255] });
-  texto(doc, 'Dossiê executivo · rateio atual × novo rateio (fórmula clássica e otimizado) · regras ALFA', M, 18.5, { t: 7.6, cor: [205, 225, 230] });
+  texto(doc, 'Dossiê executivo · rateio atual × novo rateio (fórmula clássica e otimizado) · regras do rateio', M, 18.5, { t: 7.6, cor: [205, 225, 230] });
   texto(doc, 'Nº DO PRONTUÁRIO', W - M, 10, { t: 5.8, b: true, cor: [205, 225, 230], align: 'right' });
   doc.setFont('courier', 'bold');
   doc.setFontSize(10.5);
@@ -511,7 +511,7 @@ function folhaRosto(doc, d) {
     ['Método em uso', emUso === 'otimizado' ? (d.res.params?.metodo === 'personalizado' ? 'Personalizado (ótimo por UC)' : 'Otimizado') : 'Fórmula clássica'],
     ['Usinas · UCs (atual)', `${f0(d.res.usinas.length)} · ${f0(ka.ucsAtual)}`],
     ['Contratada · injetada', `${mwh(ka.contratadaKwhMes)} · ${mwh(ka.injetadaKwhMes)} MWh/mês`],
-    ['Regras ALFA', `carga ≥ ${pct0(p.cargaMinima ?? 0.9)} · perf. ≥ ${pct0(p.performanceMinima ?? 0.8)} · saldo ≤ ${p.saldoMesesMax ?? 12} m`],
+    ['Regras do rateio', `carga ≥ ${pct0(p.cargaMinima ?? 0.9)} · perf. ≥ ${pct0(p.performanceMinima ?? 0.8)} · saldo ≤ ${p.saldoMesesMax ?? 12} m`],
     ['Horizonte da projeção', `${p.horizonteMeses ?? 6} meses${d.pjA ? ` (${d.pjA.pontos[0].mes} a ${d.pjA.pontos.at(-1).mes})` : ''}`],
   ];
   const cw = CW / 4;
@@ -528,7 +528,7 @@ function folhaRosto(doc, d) {
   y += 30;
 
   // 2. classificação de risco
-  y = titulo(doc, 2, 'Classificação de risco', y, 'cores de triagem por usina, pela perda evitável e pelas regras ALFA');
+  y = titulo(doc, 2, 'Classificação de risco', y, 'cores de triagem por usina, pela perda evitável e pelas regras do rateio');
   const total = d.itens.length || 1;
   let bx = M;
   for (const t of TRIAGEM) {
@@ -632,7 +632,7 @@ export function prognostico(d) {
     const rec = Math.abs(dif) < 1e-4
       ? 'Os dois métodos aproveitam o crédito igualmente: a fórmula clássica, padrão da planilha ALFA, basta.'
       : dif > 0
-        ? `Recomendado: método otimizado, ${N1.format(dif * 100)} p.p. a mais de crédito aproveitado com as mesmas UCs, ações e regras ALFA${kc.descobertoNovoKwh - ko.descobertoNovoKwh >= 500 ? ` (${mwh(kc.descobertoNovoKwh - ko.descobertoNovoKwh)} MWh a menos de consumo sem crédito)` : ''}${kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh >= 500 ? `; ${mwh(kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh)} MWh a menos de saldo parado` : ''}.`
+        ? `Recomendado: método otimizado, ${N1.format(dif * 100)} p.p. a mais de crédito aproveitado com as mesmas UCs, ações e regras do rateio${kc.descobertoNovoKwh - ko.descobertoNovoKwh >= 500 ? ` (${mwh(kc.descobertoNovoKwh - ko.descobertoNovoKwh)} MWh a menos de consumo sem crédito)` : ''}${kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh >= 500 ? `; ${mwh(kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh)} MWh a menos de saldo parado` : ''}.`
         : `Recomendado: fórmula clássica, ${N1.format(-dif * 100)} p.p. a mais de crédito aproveitado nestes dados.`;
     out.push({ k: null, s: rec });
   }
@@ -807,7 +807,7 @@ function folhaImagens3(doc, autoTable, d) {
     },
   });
   y += 3;
-  y = paragrafo(doc, 'R$/mês. † tarifa implausível na base: no cálculo vale a mediana da distribuidora. Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa das UCs. O consumo sem crédito acima da sobra é falta de geração e o crédito que sobra vira saldo da ALFA: nenhum dos dois entra na perda.', M, y + 1, CW, { t: 6.2, cor: C.mudo }) + 4;
+  y = paragrafo(doc, 'R$/mês. † tarifa implausível na base: no cálculo vale a mediana da distribuidora. Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa das UCs. O consumo sem crédito acima da sobra é falta de geração e o crédito que sobra vira saldo da empresa: nenhum dos dois entra na perda.', M, y + 1, CW, { t: 6.2, cor: C.mudo }) + 4;
   const lista = d.previsao;
   if (!lista.length) {
     paragrafo(doc, 'Previsão de injeção: aparece quando houver histórico de injeção da base guardado (dados fictícios usam a média em todos os meses).', M, y, CW, { t: 7, cor: C.mudo });
@@ -977,10 +977,10 @@ function folhaTermo(doc, d) {
   y = titulo(doc, 16, 'Método, fontes e responsabilidade', y);
   const notas = [
     'Fontes: foto do rateio, saldos, consumo compensável e tarifa por UC lidos da base em modo somente leitura (nenhum dado foi alterado na base); contratada pela tabela do contrato; injetada pela média mensal da base, com o período informado em cada usina.',
-    'Rateio novo: fórmula clássica da planilha ALFA (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
-    'Regras ALFA aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo da base é crédito e vale sem o sinal; UCs novas só da base de faturas e só sem saldo.',
+    'Rateio novo: fórmula clássica da planilha empresa (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
+    'Regras do rateio aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo da base é crédito e vale sem o sinal; UCs novas só da base de faturas e só sem saldo.',
     'Projeção mês a mês por UC: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Os créditos novos são os mesmos nos três cenários.',
-    'Financeiro: consumo sem crédito × tarifa é o que a ALFA paga à distribuidora; economia do novo rateio = consumo sem crédito a menos; perda evitável = parte paga enquanto sobrava crédito na mesma usina. Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',
+    'Financeiro: consumo sem crédito × tarifa é o que a empresa paga à distribuidora; economia do novo rateio = consumo sem crédito a menos; perda evitável = parte paga enquanto sobrava crédito na mesma usina. Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',
   ];
   for (const s of notas) y = paragrafo(doc, s, M, y, CW, { t: 6.8, cor: C.mudo }) + 1.6;
   y += 14;

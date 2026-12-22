@@ -31,7 +31,7 @@ describe("distribuidora pelo nome da usina", () => {
   ])("%s → %s", (nome, d) => expect(distribuidoraDoNome(nome)).toBe(d));
 
   it("sem padrão conhecido devolve vazio (usina fica sozinha na concessão)", () => {
-    expect(distribuidoraDoNome("GAMA ATHON LIGHT AGUAS DO RIO")).toBe("");
+    expect(distribuidoraDoNome("GAMA HOLDING AGUAS DO NORTE")).toBe("");
     expect(distribuidoraDoNome("ALFA FULANO UFV QUALQUER")).toBe("");
   });
 });

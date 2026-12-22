@@ -1,6 +1,6 @@
 /**
  * Histórico de consumo por UC para o cenário Estável e a comparação em R$ (backtest no motor).
- * Fonte: faturas UC a UC dos últimos meses (base_faturas, lidas da base só com consulta).
+ * Fonte: faturas UC a UC dos últimos meses (faturas da carteira simulada).
  * O consumo de cada mês é escalado para que a média bata com o compensável usado no rateio: a comparação
  * muda só pela variação mês a mês, não por uma média diferente. Funções puras; a leitura do banco fica em banco.ts.
  */

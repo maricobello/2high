@@ -62,7 +62,7 @@ geração distribuída e entregar o estudo em Excel.
      **registro do cálculo** (importações, otimização, máximo compensável escolhido, resultado).
    - **Recalcular**: refaz otimização, refino, máximo compensável e validação.
    - **Energia consumida no período**: com o início e o fim do período preenchidos, abre um campo
-     por competência. Para cada uma: base → Relatório Gerencial GD → competência → última aba →
+     por competência. Para cada uma: Base → Relatório Gerencial GD → competência → última aba →
      total. Dá para colar a coluna do Excel no primeiro mês. Total e média aparecem na hora; a
      média entra no balanço (consumida ÷ contratada) e na planilha modelo (S4:T12). É a soma do
      consumo de todas as UCs; sem valores digitados, o sistema usa sozinho uma estimativa (soma do

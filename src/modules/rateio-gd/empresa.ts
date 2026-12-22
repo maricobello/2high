@@ -1,8 +1,7 @@
 /**
- * Empresa (cliente) de cada usina, pelo cadastro da base: o nome da usina começa pela empresa
- * ("ALFA NORTE CPFL PAULISTA UFV ILHA SERENA XI", "GAMA …", "CGX01_UFV_…"). O login do robô
- * pode enxergar usinas de várias empresas; o rateio é sempre de uma empresa por vez (padrão: ALFA).
- * O filtro é só do lado da Aferi: nada muda na base.
+ * Empresa (cliente) de cada usina, pelo cadastro: o nome da usina começa pela empresa
+ * ("ALFA SOLARIS CEMIG UFV SERRA AZUL II", "BETA …"). A carteira pode ter usinas de várias empresas;
+ * o rateio é sempre de uma empresa por vez (padrão: ALFA, a empresa fictícia do protótipo).
  */
 export const EMPRESA_PADRAO = "ALFA";
 /** Valor do filtro que mostra todas as empresas. */

@@ -101,7 +101,7 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     const { entrada, avisos } = montarEntrada(
       "2026-03",
       [
-        { id_usina: 1, nome: "UFV ALFA Alfa", apelido: null, distribuidora: "CEMIG" },
+        { id_usina: 1, nome: "ALFA UFV Alfa", apelido: null, distribuidora: "CEMIG" },
         { id_usina: 9, nome: "Sem UCs", apelido: null, distribuidora: "LIGHT" },
       ],
       [{ id_usina: 1, competencia: "2026-03-01", injetada_kwh: 10000, estimada_kwh: 11000 }],
@@ -110,7 +110,7 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(entrada.competencia).toBe("2026-03");
     expect(entrada.usinas.map((u) => u.id)).toEqual(["1", "2"]); // ordem por nome; usina 2 criada (sem cadastro); 9 fora (sem UCs)
     const alfa = entrada.usinas.find((u) => u.id === "1")!;
-    expect(alfa).toMatchObject({ nome: "UFV ALFA Alfa", distribuidora: "CEMIG", cliente: "ALFA", contratadaKwhMes: 11000, injetadaMediaKwh: 10000, periodoMedia: "mar/26" });
+    expect(alfa).toMatchObject({ nome: "ALFA UFV Alfa", distribuidora: "CEMIG", cliente: "ALFA", contratadaKwhMes: 11000, injetadaMediaKwh: 10000, periodoMedia: "mar/26" });
     const u111 = entrada.ucs.find((u) => u.instalacao === "111")!;
     expect(u111).toMatchObject({ usinaId: "1", pctAtual: 70, saldoKwh: 50, compensavelKwhMes: 100, distribuidora: "CEMIG", ativa: true, temFatura: true });
     expect(avisos.some((a) => a.usina === "Usina 2" && /distribuidora/.test(a.texto))).toBe(true);

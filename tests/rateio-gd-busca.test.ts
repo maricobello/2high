@@ -5,7 +5,7 @@ import { buscar, indiceBusca, normalizar } from "../public/rateio-gd/busca.js";
 const r: any = {
   usinas: [
     { id: "323", nome: "UFV SERRA AZUL I", distribuidora: "NEOENERGIA PE", cargaNova: 0.94 },
-    { id: "77", nome: "UFV Pedra Lisa", distribuidora: "CEMIG", cargaNova: 0.88 },
+    { id: "77", nome: "UFV Pedrão", distribuidora: "CEMIG", cargaNova: 0.88 },
   ],
   linhas: [
     { usinaId: "323", instalacao: "9.291.523.717-99", apelido: "PEDD_0068", acao: "Manter" },
@@ -17,8 +17,8 @@ const tipos = (q: string) => buscar(idx, q).map((g: any) => g.grupo);
 
 describe("busca do módulo", () => {
   it("ignora acento e caixa", () => {
-    expect(normalizar("Pedra Lisa")).toBe("pedra lisa");
-    expect(buscar(idx, "pedra lisa")[0].itens[0].titulo).toBe("UFV Pedra Lisa");
+    expect(normalizar("Pedrão")).toBe("pedrao");
+    expect(buscar(idx, "pedrao")[0].itens[0].titulo).toBe("UFV Pedrão");
     expect(buscar(idx, "serra azul")[0].itens[0].id).toBe("323");
   });
   it("acha UC pela instalação sem pontos nem traço, e pelo apelido", () => {

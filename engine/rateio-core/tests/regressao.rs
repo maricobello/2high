@@ -2,7 +2,7 @@
 //! fica gravado em `tests/golden/regressao.txt`. Qualquer mudança de número quebra o teste.
 //! Mudança intencional na metodologia: rode `ATUALIZAR_GOLDEN=1 cargo test --test regressao`
 //! e revise o diff do arquivo antes de publicar.
-//! Também confere as invariantes do rateio ALFA em todas as bases.
+//! Também confere as invariantes do rateio em todas as bases.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;

@@ -1,19 +1,19 @@
 /**
  * Monta a entrada do motor de rateio (Rust/wasm, engine/rateio-core) a partir do que o robô
- * guardou da base no Supabase (tabelas base_*, migration 0007). Função pura: testável sem banco.
+ * guardou da base no Supabase (carteira simulada). Função pura: testável sem banco.
  *
- * Regras (skill de rateio ALFA):
+ * Regras (skill de rateio):
  *  - gerada/injetada = média mensal da injeção na base, de janeiro até a competência base,
  *    mostrando o período; mês zerado seguido de mês acumulado conta como fatura acumulada
  *    (entra no denominador). Sem injeção registrada: 0 (o motor sinaliza).
- *  - contratada = tabela de contratos da ALFA (rateio_contratos, "tabela do Analista"); sem
+ *  - contratada = tabela de contratos da empresa (contratos da carteira); sem
  *    contrato na tabela, a média da energia estimada da base no mesmo período. Divergência
  *    > 5% entre a tabela e a base vira aviso para conferir o cadastro na base.
  *  - saldo = foto da tela Unidade Rateio GD na competência; negativo é crédito com o sinal da distribuidora e vale sem o sinal (no motor).
- *  - UCs novas só da base de faturas do mês (rateio_ucs_candidatas, importada na Aferi): entram
+ *  - UCs novas só da base de faturas do mês (candidatas da carteira): entram
  *    sem usina; o motor só aloca as sem saldo, na usina da mesma concessão que precisa de carga.
  *    Candidata que já está no rateio da base (qualquer usina) fica de fora: nenhuma UC em 2 usinas.
- *  - Faturas por UC (base_faturas, linhas do Relatório Gerencial da foto): UC sem média na base
+ *  - Faturas por UC (faturas por UC, linhas do Relatório Gerencial da foto): UC sem média na base
  *    (UC nova) usa o compensável do mês ou o compensado da fatura, em vez de sair como "sem consumo";
  *    UC com rateio fora do relatório do mês, sem consumo no mês e sem histórico = sem fatura (zera);
  *    com histórico fica (fatura atrasada?), com aviso;
@@ -40,7 +40,7 @@ export interface LinhaEnergia {
   estimada_kwh: number | null;
 }
 
-/** Totais do Relatório Gerencial da usina na competência (base_relatorio_gerencial). */
+/** Totais do Relatório Gerencial da usina na competência (relatório gerencial). */
 export interface LinhaGerencial {
   id_usina: number;
   /** AAAA-MM-01 */
@@ -55,7 +55,7 @@ export interface LinhaGerencial {
 /** Σ compensável das UCs da usina mais de 3× acima (ou abaixo) do consumo das faturas do mês: conferir na base. */
 export const FATOR_DIVERGENCIA_FATURAS = 3;
 
-/** UC candidata da base de faturas (rateio_ucs_candidatas). */
+/** UC candidata da base de faturas do mês. */
 export interface LinhaCandidata {
   instalacao: string;
   apelido: string | null;
@@ -81,7 +81,7 @@ export interface LinhaUc {
   consumo_compensado_medio_kwh?: number | null;
 }
 
-/** Fatura da UC na competência da foto (base_faturas: linha do Relatório Gerencial da base). */
+/** Fatura da UC na competência da foto (faturas por UC: linha do Relatório Gerencial da base). */
 export interface LinhaFatura {
   id_usina: number;
   instalacao: string;
@@ -285,7 +285,7 @@ export function montarEntrada(
   contratos: Map<number, number> = new Map(),
   /** Base de UCs candidatas (faturas do mês) e o rótulo dela, para as UCs novas. */
   candidatas: { linhas: LinhaCandidata[]; rotulo: string } = { linhas: [], rotulo: "" },
-  /** Faturas por UC da competência da foto (base_faturas). */
+  /** Faturas por UC da competência da foto (faturas por UC). */
   faturas: LinhaFatura[] = [],
   /** Energia compensada nas faturas das UCs da usina, média dos meses com compensação no ano (kWh/mês e período). */
   compensadoFaturas: Map<number, { kwh: number; periodo: string }> = new Map(),
@@ -357,7 +357,7 @@ export function montarEntrada(
         id: String(u.id_usina),
         nome,
         distribuidora: d,
-        cliente: /\bTIM\b/i.test(`${u.nome} ${u.apelido}`) ? "ALFA" : empresaDoNome(u.nome),
+        cliente: empresaDoNome(u.nome),
         contratadaKwhMes: r2(contratada),
         geradaMediaKwh: r2(gerada),
         injetadaMediaKwh: r2(injetada),

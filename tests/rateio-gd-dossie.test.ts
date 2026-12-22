@@ -50,7 +50,7 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(exames(d2).filter((l: any) => !l.grupo).find((l: any) => l.nome.startsWith("Eficiência")).v).toEqual(ef.v);
   });
 
-  it("classificação de risco segue a curva e as regras ALFA", () => {
+  it("classificação de risco segue a curva e as regras do rateio", () => {
     const p = { cargaMinima: 0.9, performanceMinima: 0.8 };
     const base = { contratadaKwh: 1000, performance: 0.95, cargaNova: 0.95, saldoOciosoKwh: 0, acoes: [] as unknown[], classe: "C" };
     expect(triagemDaUsina({ ...base, classe: "A", performance: 0.7 }, p)).toBe("vermelho");
@@ -79,7 +79,7 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(numeroProntuario(cl, "ALFA")).toBe(numeroProntuario(cl, "ALFA"));
     expect(numeroProntuario(cl, "ALFA")).toMatch(/^RGD-ALFA-202611-[0-9A-Z]{7}$/);
     expect(numeroProntuario(cl, "ALFA")).not.toBe(numeroProntuario(ot, "ALFA"));
-    expect(nomeArquivoDossie("ALFA", "2026-11")).toBe("prontuario_rateio_tim_2026-11.pdf");
+    expect(nomeArquivoDossie("ALFA", "2026-11")).toBe("prontuario_rateio_alfa_2026-11.pdf");
     expect(nomeArquivoDossie("*", "2026-11")).toBe("prontuario_rateio_todas_2026-11.pdf");
     expect(limpa("Σ novo rateio ✓")).toBe("soma do novo rateio ok");
   });

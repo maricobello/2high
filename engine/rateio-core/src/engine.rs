@@ -165,7 +165,7 @@ impl<'a> Ctx<'a> {
 }
 
 /// Ordem do cenário Estável: 0 = consumo estável, 1 = sem histórico, 2 = instável. Sem o cenário, todas iguais
-/// (a regra ALFA decide sozinha).
+/// (a regra padrão decide sozinha).
 pub(crate) fn classe_estabilidade(uc: &Uc, p: &Params) -> u8 {
     if !p.prioridade_estavel {
         return 0;
@@ -626,7 +626,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
             }
             let c = usina.contratada_kwh_mes;
             let baixa_perf = performance(usina) + EPS < p.performance_minima;
-            // regra ALFA: só completar a carga mínima; performance baixa nunca passa dela
+            // regra padrão: só completar a carga mínima; performance baixa nunca passa dela
             let alvo = p.carga_minima;
             let teto = if baixa_perf { p.carga_minima } else { p.carga_alvo_max };
             let atual = soma_h(&membros[&usina.id]);
@@ -645,7 +645,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
                         Some(b) => {
                             let pk = cands[k].origem.is_some();
                             let pb = cands[b].origem.is_some();
-                            // regra ALFA primeiro (liberadas antes de novas); a estabilidade só desempata dentro do mesmo tipo
+                            // regra padrão primeiro (liberadas antes de novas); a estabilidade só desempata dentro do mesmo tipo
                             let (ck, cb) = (classe_estabilidade(&cands[k].uc, p), classe_estabilidade(&cands[b].uc, p));
                             if pk != pb {
                                 if pk {
@@ -708,7 +708,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
     }
 
     // ---------- 5b. carteira da concessão: usina ainda abaixo da carga mínima recebe UCs sem
-    // saldo do excedente de outra usina ALFA da mesma concessão (doadora fica >= max(mínimo, injetada))
+    // saldo do excedente de outra usina da empresa da mesma concessão (doadora fica >= max(mínimo, injetada))
     loop {
         let mut moveu = false;
         let mut abaixo: Vec<(usize, f64)> = e

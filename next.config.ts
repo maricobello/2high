@@ -10,13 +10,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  // Otimizador (HiGHS em WebAssembly) usado no servidor pelo rateio automático do robô da base
   // jsPDF no servidor (dossiê em PDF pela rota e pelo MCP): fica fora do bundle
   serverExternalPackages: ["highs", "jspdf", "jspdf-autotable"],
   outputFileTracingIncludes: {
-    "/api/admin/base/coleta": ["./node_modules/highs/build/**"],
-    "/api/admin/base/rateio": ["./node_modules/highs/build/**"],
-    "/api/cron/base": ["./node_modules/highs/build/**", "./public/rateio-gd/pkg/**"],
     "/api/admin/rateio-gd/automatico": ["./public/rateio-gd/pkg/**"],
     // dossiê em PDF no servidor: motor + fontes Geist
     "/api/rateio-gd/dossie": ["./public/rateio-gd/pkg/**", "./public/rateio-gd/vendor/fontes/**"],

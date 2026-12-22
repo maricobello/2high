@@ -1,12 +1,11 @@
 // sistema de origem · módulo Rateio GD (Aferi)
 // Motor de cálculo: Rust compilado para WebAssembly (pkg/, fonte em engine/rateio-core). Este arquivo só cuida da tela.
-// Na Aferi (body[data-aferi]) os dados vêm do Supabase (o robô lê a base, só leitura) e o rateio é salvo por competência.
+// Na Aferi (body[data-aferi]) os dados vêm da carteira simulada do servidor e o rateio é salvo por competência.
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
-import { deveParar, linhasDaRodada, progressoColeta } from './progresso.js';
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { parecerExecutivo } from './parecer.js';
 import { buscar, indiceBusca } from './busca.js';
-import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './base.js';
+import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -64,13 +63,13 @@ function recalcular(msg) {
     }
     state.alt = Object.values(state.alts).sort((x, y) => x.custoRs - y.custoRs)[0] || null;
   } catch { state.alt = null; state.alts = {}; }
-  // cenário Estável × regra ALFA (mesmo método): só com o histórico de consumo das UCs (comparação em R$)
+  // cenário Estável × regra padrão (mesmo método): só com o histórico de consumo das UCs (comparação em R$)
   state.est = null;
   if (state.res.backtest) {
     try {
       const emUso = !!state.res.params.prioridadeEstavel;
       const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso, agendaRerateio: false } })));
-      state.est = { emUso, tim: emUso ? res : state.res, estavel: emUso ? state.res : res };
+      state.est = { emUso, padrao: emUso ? res : state.res, estavel: emUso ? state.res : res };
     } catch { state.est = null; }
   }
   if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
@@ -121,7 +120,7 @@ async function comCarga(el, texto, fn) {
   }
 }
 async function atualizarTudo() {
-  if (coletando) return toast('A coleta está em andamento: ela atualiza a tela ao terminar.');
+  if (coletando) return toast('O rateio está sendo gerado: a tela atualiza ao terminar.');
   const bt = $('#btnAtualizar');
   bt.disabled = true;
   try {
@@ -181,7 +180,7 @@ function renderTopo() {
     <button class="oh-btn sec" title="Gerenciar Funcionalidades">${ICO.usuarioEngrenagem}</button>
     <button class="oh-ico cal1" title="Abrir Calendário">${ICO.calendarioGrade}</button>
     <button class="oh-ico cal2" title="Abrir Calendário">${ICO.calendario}</button>
-    <div class="oh-emp"><div><small>empresa padrão</small><strong>ALFA</strong></div><button aria-label="Trocar empresa">${ICO.lupa}</button></div>
+    <div class="oh-emp"><div><small>empresa padrão</small><strong>ALFA (fictícia)</strong></div><button aria-label="Trocar empresa">${ICO.lupa}</button></div>
     <button class="oh-ico sino" title="Notificações">${ICO.sino}</button>
     <button class="oh-ico avatar" title="Usuário">${ICO.avatar}<span class="caret">▾</span></button>`;
 }
@@ -300,7 +299,7 @@ const METODO_PREV = { perfil_estimado: 'Estimada × performance', mesmo_mes_ano_
 function previsao(el) {
   const lista = state.fonte === 'base' ? state.banco?.previsao || [] : [];
   if (!lista.length) {
-    el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem histórico de injeção</b>${ajuda('A previsão usa o histórico de injeção guardado da base (até 24 meses) e aparece assim que houver dados coletados. Com dados fictícios a projeção de saldo usa a média em todos os meses.')}</div></div>`;
+    el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem histórico de injeção</b>${ajuda('A previsão usa o histórico de injeção da carteira (até 24 meses). Sem histórico, a projeção de saldo usa a média em todos os meses.')}</div></div>`;
     return;
   }
   const meses = lista[0].meses.map((m) => m.competencia);
@@ -400,7 +399,7 @@ function niceMax(v) {
 
 // ---------------------------------------------------------------- telas
 const NOME_METODO = { personalizado: 'Personalizado', otimizado: 'Otimizado', classico: 'Clássica' };
-/** Os três métodos com os mesmos dados e regras ALFA: R$ pago sem crédito, eficiência, saldo e crédito convertido. */
+/** Os três métodos com os mesmos dados e regras do rateio: R$ pago sem crédito, eficiência, saldo e crédito convertido. */
 function cardComparacao(r) {
   if (!state.alt) return '';
   const emUsoM = r.params.metodo;
@@ -408,7 +407,7 @@ function cardComparacao(r) {
   const ms = METODOS.filter((m) => todos[m]);
   const mwhC = (v) => nf0.format(Math.round(v / 1000));
   const linhas = [
-    ['Pago sem crédito', (x) => `${brl.format(x.custoRs)}/mês`, (x) => x.custoRs, -1, 'Consumo das UCs sem crédito no horizonte × tarifa da UC: o que a ALFA paga à distribuidora. É o critério para escolher o método.'],
+    ['Pago sem crédito', (x) => `${brl.format(x.custoRs)}/mês`, (x) => x.custoRs, -1, 'Consumo das UCs sem crédito no horizonte × tarifa da UC: o que a empresa paga à distribuidora. É o critério para escolher o método.'],
     ['Eficiência', (x) => pct(x.kpis.eficienciaNova), (x) => x.kpis.eficienciaNova, 1, 'Crédito gerado que compensa consumo no mês (o resto vira saldo).'],
     [`Saldo em ${r.params.horizonteMeses} meses · MWh`, (x) => mwhC(x.kpis.saldoFimUniversoNovoKwh), (x) => x.kpis.saldoFimUniversoNovoKwh, -1],
     ['Saldo → desconto', (x) => brl.format(x.kpis.saldoConvertidoRs), (x) => x.kpis.saldoConvertidoRs, 1, `Saldo parado que passa a ser usado em ${r.params.horizonteMeses} meses. Antecipa o uso do saldo; não é economia nova.`],
@@ -419,22 +418,22 @@ function cardComparacao(r) {
   const selo = best !== emUsoM && ganhoRs >= 1 ? `<span class="tag-ganho">${NOME_METODO[best]} −${brl.format(ganhoRs)}/mês</span>` : '';
   const botao = best !== emUsoM && ganhoRs >= 1 ? `<button class="btn sm right" id="btnTrocaMetodo" data-m="${best}">Usar ${nomeMetodo(best).toLowerCase()}</button>` : '';
   const emUso = (m) => (emUsoM === m ? ' <span class="em-uso">em uso</span>' : '');
-  return `<div class="card comp"><div class="card-h"><h2>Métodos${ajuda('Mesmas UCs, ações e regras ALFA; muda só o cálculo do percentual. Personalizado = ótimo por UC (consumo sazonal, tarifa, saldo e injeção prevista). Otimizado = water-filling. Clássica = fórmula da planilha ALFA (L/M/N).')}</h2>${selo}${botao}</div>
+  return `<div class="card comp"><div class="card-h"><h2>Métodos${ajuda('Mesmas UCs, ações e regras do rateio; muda só o cálculo do percentual. Personalizado = ótimo por UC (consumo sazonal, tarifa, saldo e injeção prevista). Otimizado = water-filling. Clássica = fórmula da planilha empresa (L/M/N).')}</h2>${selo}${botao}</div>
     <div class="grid-wrap"><table class="grid comp-tab"><thead><tr><th></th>${ms.map((m) => `<th class="num">${NOME_METODO[m]}${emUso(m)}</th>`).join('')}</tr></thead>
     <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const mm = melhorDe(f, dir); return `<tr><td>${n}${ajuda(t)}</td>${ms.map((m) => `<td class="num ${mm === m ? 'melhor' : ''}">${fmt(todos[m])}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
-/** Cenário Estável × regra ALFA, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
+/** Cenário Estável × regra padrão, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
 function cardEstavel(r) {
   const e = state.est;
   if (!e) return '';
-  const bt = e.tim.backtest, be = e.estavel.backtest;
+  const bt = e.padrao.backtest, be = e.estavel.backtest;
   const fim = state.banco?.competenciaDados || state.entrada.competencia;
   const [a, m] = fim.split('-').map(Number);
   const ini = new Date(Date.UTC(a, m - bt.meses, 1));
   const periodo = `${String(ini.getUTCMonth() + 1).padStart(2, '0')}/${ini.getUTCFullYear()} a ${compBR(fim)}`;
   const mwhC = (v) => nf1.format(v / 1000);
   const col = (c, k, n) => ({ c, k, n });
-  const cols = [col(bt.atual, null, 'Atual'), col(bt.novo, e.tim.kpis, `Regra ALFA${e.emUso ? '' : ' <span class="em-uso">em uso</span>'}`), col(be.novo, e.estavel.kpis, `Estável${e.emUso ? ' <span class="em-uso">em uso</span>' : ''}`)];
+  const cols = [col(bt.atual, null, 'Atual'), col(bt.novo, e.padrao.kpis, `Regra padrão${e.emUso ? '' : ' <span class="em-uso">em uso</span>'}`), col(be.novo, e.estavel.kpis, `Estável${e.emUso ? ' <span class="em-uso">em uso</span>' : ''}`)];
   const linhas = [
     ['Desconto · R$/mês', (x) => brl.format(x.c.economiaRsMes), (x) => x.c.economiaRsMes, 1, 'Crédito convertido em desconto no mês'],
     ['Pior mês · R$', (x) => brl.format(x.c.economiaRsPiorMes), (x) => x.c.economiaRsPiorMes, 1, 'Pior mês do período'],
@@ -451,13 +450,13 @@ function cardEstavel(r) {
   };
   const dif = be.novo.economiaRsMes - bt.novo.economiaRsMes;
   const leitura = Math.abs(dif) < 1
-    ? 'Nos dados do período, o cenário Estável e a regra ALFA dão o mesmo resultado: as UCs que completam a carga são as mesmas.'
+    ? 'Nos dados do período, o cenário Estável e a regra padrão dão o mesmo resultado: as UCs que completam a carga são as mesmas.'
     : dif > 0
-      ? `No consumo real de ${periodo}, o Estável converteria ${brl.format(dif)}/mês a mais em desconto (${brl.format(dif * bt.meses)} no período) que a regra ALFA, com as mesmas regras e a mesma carga mínima: muda só a ordem de escolha das UCs que completam a carga (as de consumo estável primeiro).`
-      : `No consumo real de ${periodo}, a regra ALFA converte ${brl.format(-dif)}/mês a mais que o Estável: mantenha a regra ALFA.`;
-  const selo = Math.abs(dif) < 1 ? '' : `<span class="tag-ganho">${dif > 0 ? 'Estável' : 'Regra ALFA'} +${brl.format(Math.abs(dif))}/mês</span>`;
+      ? `No consumo real de ${periodo}, o Estável converteria ${brl.format(dif)}/mês a mais em desconto (${brl.format(dif * bt.meses)} no período) que a regra padrão, com as mesmas regras e a mesma carga mínima: muda só a ordem de escolha das UCs que completam a carga (as de consumo estável primeiro).`
+      : `No consumo real de ${periodo}, a regra padrão converte ${brl.format(-dif)}/mês a mais que o Estável: mantenha a regra padrão.`;
+  const selo = Math.abs(dif) < 1 ? '' : `<span class="tag-ganho">${dif > 0 ? 'Estável' : 'Regra padrão'} +${brl.format(Math.abs(dif))}/mês</span>`;
   return `<div class="card comp"><div class="card-h"><h2>Cenário Estável${ajuda(`Rateio aplicado ao consumo real de ${periodo}; ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável (variação ≤ ${pct(r.params.cvEstavel)}). ${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.`)}</h2>${selo}
-    <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra ALFA' : 'Usar Estável'}</button></div>
+    <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra padrão' : 'Usar Estável'}</button></div>
     <div class="table-wrap"><table class="grid comp-tab"><thead><tr><th></th>${cols.map((c) => `<th class="num">${c.n}</th>`).join('')}</tr></thead>
     <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const b = melhorIdx(f, dir); return `<tr><td${t ? ` title="${esc(t)}"` : ''}>${n}</td>${cols.map((c, i) => `<td class="num ${i === b ? 'melhor' : ''}">${fmt(c)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
@@ -536,7 +535,7 @@ function visao(el) {
   const bt = $('#btnTrocaMetodo', el);
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(nomeMetodo(bt.dataset.m)); };
   const be = $('#btnEstavel', el);
-  if (be) be.onclick = () => { state.entrada.params = { ...state.entrada.params, prioridadeEstavel: be.dataset.v === '1' }; recalcular(be.dataset.v === '1' ? 'Cenário Estável' : 'Regra ALFA'); };
+  if (be) be.onclick = () => { state.entrada.params = { ...state.entrada.params, prioridadeEstavel: be.dataset.v === '1' }; recalcular(be.dataset.v === '1' ? 'Cenário Estável' : 'Regra padrão'); };
 }
 // ---------------------------------------------------------------- foto vigente (o rateio em vigor, como a base mostra)
 /** Foto da base só vale com os dados da base na tela (importação de planilha não tem foto). */
@@ -546,16 +545,16 @@ const chaveLinha = (usinaId, inst) => `${usinaId}|${String(inst).replace(/\D/g, 
 function ponteVigente() {
   const f = fotoVigente(), r = state.res;
   if (!f || !r) return null;
-  const dobase = state.entrada.ucs.filter((u) => u.usinaId != null);
+  const daBase = state.entrada.ucs.filter((u) => u.usinaId != null);
   const naSugestao = new Set(r.linhas.map((l) => chaveLinha(l.usinaId, l.instalacao)));
-  const fora = dobase.filter((u) => !naSugestao.has(chaveLinha(u.usinaId, u.instalacao)));
+  const fora = daBase.filter((u) => !naSugestao.has(chaveLinha(u.usinaId, u.instalacao)));
   const novas = r.linhas.filter((l) => l.motivo === 'novaSemSaldo').length;
-  return { base: f.linhas, lidas: dobase.length, fora: fora.length, foraComSaldo: fora.filter((u) => Math.abs(u.saldoKwh) > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
+  return { base: f.linhas, lidas: daBase.length, fora: fora.length, foraComSaldo: fora.filter((u) => Math.abs(u.saldoKwh) > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
 }
 const ok = (b) => (b ? '<span class="pill ok">✓</span>' : '<span class="pill erro">✕ não confere</span>');
 function telaVigente(el) {
   const f = fotoVigente();
-  if (!f) { el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem foto da base</b>${ajuda('Use Dados ▾ → Atualizar ou Coletar agora para ler a base.')}</div></div>`; return; }
+  if (!f) { el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem foto da base</b>${ajuda('Use ⟳ Gerar rateio para montar a carteira simulada.')}</div></div>`; return; }
   const b = state.banco, pt = ponteVigente();
   const fechaPonte = pt.base - pt.fora + pt.novas === pt.sugestao;
   const somaOk = f.porUsina.filter((u) => Math.abs(u.somaPct - 100) <= 0.05).length;
@@ -564,7 +563,7 @@ function telaVigente(el) {
     ...(f.negativos?.linhas ? [['Saldo sem sinal', 'Saldo sem o sinal (export) = com o sinal + 2 × negativos', `${nf0.format(Math.round(f.saldoAbsKwh))} = ${nf0.format(Math.round(f.saldoKwh))} + ${nf0.format(Math.round(-2 * f.negativos.kwh))}`, ok(Math.abs(f.saldoAbsKwh - (f.saldoKwh - 2 * f.negativos.kwh)) < 1)]] : []),
     ['Soma 100%', 'Usinas com rateio somando 100% na base', `${somaOk} de ${f.usinas}`, somaOk === f.usinas ? ok(true) : `<span class="pill alerta" title="Soma diferente de 100% está assim no próprio base">⚠ ${f.usinas - somaOk} fora</span>`],
     ['Com rateio fora', 'Toda linha com rateio na base está na sugestão', nf0.format(pt.foraComRateio), ok(pt.foraComRateio === 0)],
-    ['Ponte fecha', 'Ponte base → sugestão fecha', `${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(fechaPonte)],
+    ['Ponte fecha', 'Ponte Base → sugestão fecha', `${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(fechaPonte)],
   ];
   el.innerHTML = `
   <div class="kpis">
@@ -575,7 +574,7 @@ function telaVigente(el) {
     ${kpi('Compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, '')}
   </div>
   <div class="grid-2">
-    <div class="card"><div class="card-h"><h2>base → sugestão · linhas${ajuda('Nenhuma UC com rateio na base sai da lista: as que zeram aparecem na sugestão com a ação "Zerar" e o motivo.')}</h2></div><div class="card-b">
+    <div class="card"><div class="card-h"><h2>Base → sugestão · linhas${ajuda('Nenhuma UC com rateio na base sai da lista: as que zeram aparecem na sugestão com a ação "Zerar" e o motivo.')}</h2></div><div class="card-b">
       <div class="ponte">
         <div class="pz"><small>base</small><b>${nf0.format(pt.base)}</b></div>
         <div class="pz menos" title="Linhas com 0% que ficam de fora"><small>Saem (0%)</small><b>− ${nf0.format(pt.fora)}</b><span>${nf0.format(pt.foraComSaldo)} c/ saldo · ${nf0.format(pt.fora - pt.foraComSaldo)} s/ saldo</span></div>
@@ -638,7 +637,7 @@ function telaAgressoras(el) {
           <span class="agr-b"><i class="a" style="width:${(it.perdaAtualRs / maxTop) * 100}%"></i><i class="n" style="width:${(it.perdaNovoRs / maxTop) * 100}%"></i></span><b>${brl.format(it.perdaAtualRs)}</b></div>`).join('') || '<p class="note">Nenhuma usina com perda.</p>'}</div>
         <div class="legend"><span><i style="background:var(--series-atual)"></i>Rateio atual</span><span><i style="background:var(--series-novo)"></i>Novo rateio</span></div></div></div>
     </div>
-    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas e ações${ajuda(`Regras ALFA: carga mínima ${pct(r.params.cargaMinima)} · performance mínima ${pct(r.params.performanceMinima)} · saldo até ${r.params.saldoMesesMax ?? 12} meses. ${nota}`)}</h2></div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas e ações${ajuda(`Regras do rateio: carga mínima ${pct(r.params.cargaMinima)} · performance mínima ${pct(r.params.performanceMinima)} · saldo até ${r.params.saldoMesesMax ?? 12} meses. ${nota}`)}</h2></div>
     <div class="table-wrap"><table class="grid agr-tab"><thead><tr><th>#</th><th>Usina</th><th>Classe</th><th class="num" title="Performance">Perf.</th><th title="Carga atual → nova">Carga</th><th class="num" title="Crédito parado, MWh/mês: atual → novo">Parado</th><th class="num" title="Sem crédito, MWh/mês: atual → novo">Sem crédito</th><th class="num" title="Tarifa, R$/kWh">Tarifa</th><th class="num" title="Perda evitável hoje, R$/mês">Perda hoje</th><th class="num" title="Perda evitável nova, R$/mês">Perda nova</th><th class="num" title="Redução da perda evitável, R$/mês">Redução</th><th class="num" title="% acumulado da perda">Acum.</th></tr></thead>
     <tbody>${itens.map((it, i) => `<tr class="clickable" data-usina="${esc(it.id)}"><td>${i + 1}</td><td><b>${esc(it.nome)}</b><div class="note">${esc(it.distribuidora || '—')}</div></td>
       <td><span class="pill cls${it.classe}">${CLASSE_TXT[it.classe]}</span></td>
@@ -926,7 +925,7 @@ function telaDuplicados(el) {
     <div class="card" style="margin-top:14px"><div class="card-h"><h2>Corrigidas${ajuda('Sumiram da foto da base nos últimos 90 dias.')}</h2><span class="count">${nf0.format(corrigidas.length)}</span></div>
     ${corrigidas.length ? `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Estava em</th><th>Aberta</th><th>Corrigida</th></tr></thead><tbody>${corrigidas
       .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${data(d.primeiraVez)}</td><td><span class="pill ok">✓ ${data(d.corrigidaEm)}</span></td></tr>`)
-      .join('')}</tbody></table></div>` : `<div class="card-b muted">${state.duplicados?.erro ? `Histórico indisponível: ${esc(state.duplicados.erro)}` : `Nenhuma${ajuda(state.aferi ? 'A rotina diária confere a foto da base e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).')}`}</div>`}</div>`;
+      .join('')}</tbody></table></div>` : `<div class="card-b muted">${state.duplicados?.erro ? `Histórico indisponível: ${esc(state.duplicados.erro)}` : `Nenhuma${ajuda(state.aferi ? 'Cada rateio gerado confere a foto e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).')}`}</div>`}</div>`;
 }
 
 function dados(el) {
@@ -1242,7 +1241,7 @@ function pintarEmpresas(lista) {
   sel.innerHTML = opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.empresa ? 'selected' : ''}>${esc(n)}</option>`).join('');
 }
 async function trocarEmpresa(e) {
-  if (coletando) { toast('Aguarde a coleta terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
+  if (coletando) { toast('Aguarde o rateio terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
   state.empresa = e;
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
   const ok = await comCarga($('#content'), `Lendo a foto da ${nomeEmpresa(e)} no banco…`, async (passo) => {
@@ -1255,7 +1254,7 @@ async function trocarEmpresa(e) {
     return lido;
   });
   if (ok || ok === null) return;
-  toast(`Sem UCs guardadas de ${nomeEmpresa(e)} nesta competência. Clique em "Coletar agora" para buscar na base.`, 7000);
+  toast(`Sem UCs guardadas de ${nomeEmpresa(e)} nesta competência. Escolha outra competência.`, 7000);
   render();
 }
 async function carregarCiclos() {
@@ -1266,14 +1265,14 @@ function cardAferi() {
   const av = (b.avisos || []).slice(0, 30);
   const ciclos = Array.isArray(state.ciclos) ? state.ciclos : [];
   const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${nomeMetodo(c.metodo)}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis?.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis?.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
-  return `<div class="card"><div class="card-h"><h2>Dados da base${ajuda('O robô lê a base em modo somente leitura e guarda no banco da Aferi. UCs novas vêm da base de faturas do mês, que o robô não traz: importe a planilha em Importar para incluir UCs novas.')}</h2></div><div class="card-b stack">
+  return `<div class="card"><div class="card-h"><h2>Dados${ajuda('Carteira simulada: usinas, UCs, faturas e geração fictícias, geradas com semente fixa. Nenhum dado vem de sistema real.')}</h2></div><div class="card-b stack">
     ${b.erro ? `<p class="note"><b>Banco indisponível:</b> ${esc(b.erro)}</p>` : ''}
     ${state.fonte === 'base'
       ? `<div class="kv-linha"><span><small>Foto</small><b>${compBR(b.competenciaDados)}</b></span><span><small>Empresa</small><b>${esc(nomeEmpresa(b.empresa || state.empresa))}</b></span><span><small>Usinas</small><b>${nf0.format(state.entrada.usinas.length)}</b></span><span><small>UCs</small><b>${nf0.format(state.entrada.ucs.length)}</b></span>${b.atualizadoEm ? `<span><small>Lida em</small><b>${new Date(b.atualizadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></span>` : ''}</div>`
-      : `<p><b>Dados fictícios</b>${ajuda('Ainda não há UCs da base guardadas para esta competência. Clique em Coletar na base ou rode um rateio em "Buscar na base" no Rateio GD da Aferi.')}</p>`}
+      : `<p><b>Dados fictícios</b>${ajuda('Sem UCs simuladas para esta competência.')}</p>`}
     ${(b.disponiveis || []).length ? `<p class="comps"><small>Competências</small> ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' ')}</p>` : ''}
     ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s)</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase" title="Recarregar do banco">↻ Recarregar</button><button class="btn" id="btnColetar2" title="Ler a base agora (somente leitura)">⟳ Coletar na base</button><button class="btn primary" id="btnSalvar2" title="Salvar este rateio no banco da Aferi, por competência">Salvar rateio</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase" title="Recarregar do banco">↻ Recarregar</button><button class="btn" id="btnColetar2" title="Calcular e salvar o rateio automático">⟳ Gerar rateio</button><button class="btn primary" id="btnSalvar2" title="Salvar este rateio no banco da Aferi, por competência">Salvar rateio</button></div>
     <h3 class="sub-tit">Rateios salvos</h3>
     ${state.ciclos?.erro ? `<p class="note">${esc(state.ciclos.erro)}</p>` : ciclos.length
       ? `<div class="grid-wrap"><table class="grid"><thead><tr><th>Comp.</th><th>Salvo em</th><th>Método</th><th class="num">Usinas</th><th class="num">UCs</th><th class="num" title="Carga nova">Carga</th><th class="num">Eficiência</th><th>Fonte</th></tr></thead><tbody>${ciclos.map(linhaCiclo).join('')}</tbody></table></div>`
@@ -1287,13 +1286,11 @@ function ligarCardAferi(el) {
   $('#btnSalvar2', el).onclick = salvarRateio;
 }
 let coletando = false;
-let pararColeta = false;
-const MAX_RODADAS = 20;
 const LOG_KEY = 'rgd-log-coleta';
 /** Log de atividades da coleta (fica salvo no navegador para reabrir depois). */
 const logColeta = { linhas: [], pct: 0, fase: '', rodada: 0, inicio: 0, fimEm: 0, ativo: false };
 try { Object.assign(logColeta, JSON.parse(localStorage.getItem(LOG_KEY) || '{}'), { ativo: false }); } catch { /* sem log salvo */ }
-const FASES = { inicio: 'Entrando na base', ucs: 'Baixando UCs e saldos', gerencial: 'Lendo geração e Relatório Gerencial', fim: 'Leitura concluída', rateio: 'Calculando o rateio', pronto: 'Concluído', erro: 'Interrompido' };
+const FASES = { rateio: 'Calculando o rateio', pronto: 'Concluído', erro: 'Interrompido' };
 function registrar(tipo, texto) {
   logColeta.linhas.push({ t: Date.now(), tipo, texto });
   if (logColeta.linhas.length > 300) logColeta.linhas.splice(0, logColeta.linhas.length - 300);
@@ -1305,18 +1302,17 @@ function abrirLog() {
   if (!d) {
     d = document.createElement('div');
     d.id = 'logColeta'; d.className = 'log-drawer'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-labelledby', 'logTitulo');
-    d.innerHTML = `<div class="log-h"><h2 id="logTitulo">Coleta da base</h2><span class="hint">somente leitura</span><button class="btn sm" id="logFechar" aria-label="Fechar o log">✕</button></div>
+    d.innerHTML = `<div class="log-h"><h2 id="logTitulo">Log do rateio</h2><span class="hint">dados simulados</span><button class="btn sm" id="logFechar" aria-label="Fechar o log">✕</button></div>
       <div class="log-prog"><div class="log-pct" id="logPct">0%</div><div class="log-fase"><b id="logFase"></b><span id="logTempo"></span></div>
-      <div class="log-bar" role="progressbar" aria-label="Andamento da coleta" aria-valuemin="0" aria-valuemax="100" id="logBar"><span id="logBarFill"></span></div></div>
+      <div class="log-bar" role="progressbar" aria-label="Andamento do rateio" aria-valuemin="0" aria-valuemax="100" id="logBar"><span id="logBarFill"></span></div></div>
       <ol class="log-lista" id="logLista" aria-live="polite"></ol>
-      <div class="log-f"><button class="btn sm" id="logParar">Parar após esta rodada</button><button class="btn sm" id="logLimpar">Limpar log</button><button class="btn sm primary" id="logColetar">⟳ Coletar agora</button></div>`;
+      <div class="log-f"><button class="btn sm" id="logLimpar">Limpar log</button><button class="btn sm primary" id="logColetar">⟳ Gerar rateio</button></div>`;
     document.body.appendChild(d);
     const fundo = document.createElement('div');
     fundo.className = 'log-fundo';
     fundo.onclick = () => d.classList.remove('open');
     document.body.appendChild(fundo);
     $('#logFechar', d).onclick = () => d.classList.remove('open');
-    $('#logParar', d).onclick = () => { pararColeta = true; registrar('aviso', 'Pedido de parada: termina a rodada atual e calcula o rateio com o que já foi lido.'); };
     $('#logLimpar', d).onclick = () => { if (logColeta.ativo) return; Object.assign(logColeta, { linhas: [], pct: 0, fase: '', rodada: 0, inicio: 0, fimEm: 0 }); salvarLog(); pintarLog(); };
     $('#logColetar', d).onclick = coletarAgora;
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') d.classList.remove('open'); });
@@ -1333,88 +1329,49 @@ function pintarLog() {
   $('#logBar', d).setAttribute('aria-valuenow', String(logColeta.pct));
   $('#logBarFill', d).style.width = pctTxt;
   d.classList.toggle('ativo', logColeta.ativo);
-  $('#logFase', d).textContent = logColeta.fase ? `${FASES[logColeta.fase] || logColeta.fase}${logColeta.ativo && logColeta.rodada ? ` · rodada ${logColeta.rodada}` : ''}` : 'Nenhuma coleta registrada';
+  $('#logFase', d).textContent = logColeta.fase ? `${FASES[logColeta.fase] || logColeta.fase}${logColeta.ativo && logColeta.rodada ? ` · rodada ${logColeta.rodada}` : ''}` : 'Nenhum rateio registrado';
   const seg = logColeta.inicio ? Math.max(0, Math.round(((logColeta.ativo ? Date.now() : logColeta.fimEm || Date.now()) - logColeta.inicio) / 1000)) : 0;
   $('#logTempo', d).textContent = logColeta.inicio ? ` · ${Math.floor(seg / 60)}min ${String(seg % 60).padStart(2, '0')}s` : '';
-  $('#logParar', d).hidden = !logColeta.ativo;
   $('#logColetar', d).hidden = logColeta.ativo;
   $('#logLimpar', d).disabled = logColeta.ativo;
   const hora = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const ol = $('#logLista', d);
   ol.innerHTML = logColeta.linhas.length
     ? logColeta.linhas.map((l) => `<li class="lg ${l.tipo}"><time>${hora(l.t)}</time><span>${esc(l.texto)}</span></li>`).join('')
-    : '<li class="lg info"><span title="O log mostra cada etapa: usinas, UCs e saldos, geração e o rateio calculado.">Nenhuma coleta registrada</span></li>';
+    : '<li class="lg info"><span>Nenhum rateio registrado</span></li>';
   ol.scrollTop = ol.scrollHeight;
-  $$('#btnColetar, #btnColetar2').forEach((b) => { if (logColeta.ativo && logColeta.fase !== 'rateio') b.textContent = `⟳ Coletando · ${logColeta.pct}%`; });
   pintarBotaoDados();
 }
-/** Lê a base (somente leitura) em rodadas até terminar todas as usinas; depois roda o rateio automático. */
+/** Gera o rateio automático com a carteira simulada e recarrega a tela (o protótipo não lê sistemas externos). */
 async function coletarAgora() {
   if (coletando) { abrirLog(); return; }
-  coletando = true; pararColeta = false;
+  coletando = true;
   const comp = state.entrada.competencia;
   const botoes = () => $$('#btnColetar, #btnColetar2');
-  Object.assign(logColeta, { linhas: [], pct: 0, fase: 'inicio', rodada: 0, inicio: Date.now(), fimEm: 0, ativo: true });
+  Object.assign(logColeta, { linhas: [], pct: 0, fase: 'rateio', rodada: 0, inicio: Date.now(), fimEm: 0, ativo: true });
   botoes().forEach((b) => (b.disabled = true));
-  abrirLog();
   relogio = setInterval(pintarLog, 1000);
   const empresa = state.empresa;
-  registrar('info', `Coleta de ${compBR(comp)} (${nomeEmpresa(empresa)}) iniciada. O robô só lê a base: nada é alterado lá.`);
-  let anterior = null, ultimo = null, paradas = 0, falhas = 0;
   try {
-    for (let rodada = 1; rodada <= MAX_RODADAS; rodada++) {
-      logColeta.rodada = rodada;
-      registrar('info', rodada === 1 ? 'Entrando na base e listando as usinas…' : `Rodada ${rodada}: continuando de onde parou…`);
-      let j;
-      try {
-        j = await api('/api/admin/base/coleta', { method: 'POST', body: JSON.stringify({ competencia: comp, refazerUcs: rodada === 1, empresa }) });
-      } catch (e) {
-        if (/sessão expirada/.test(e.message)) throw e;
-        falhas++;
-        registrar('erro', `Rodada ${rodada} falhou: ${e.message}${falhas < 3 ? '. Tentando de novo…' : ''}`);
-        if (falhas >= 3) throw new Error('três rodadas seguidas falharam');
-        continue;
-      }
-      falhas = 0;
-      if (j.ok === false || !j.indice) throw new Error(j.erro || 'o base não respondeu');
-      ultimo = j.indice;
-      for (const l of linhasDaRodada(anterior, ultimo, rodada)) registrar(l.tipo, l.texto);
-      const p = progressoColeta(ultimo);
-      Object.assign(logColeta, { pct: p.pct, fase: p.fase });
-      pintarLog();
-      const d = deveParar(anterior, ultimo, rodada, MAX_RODADAS);
-      anterior = ultimo;
-      if (d.motivo === 'sem_avanco') { if (++paradas < 2 && !pararColeta) continue; } else paradas = 0;
-      if (d.parar || pararColeta) {
-        const txt = { concluida: 'Leitura da base concluída.', sem_usinas: 'A base não listou nenhuma usina de GD para este usuário.', limite: `Limite de ${MAX_RODADAS} rodadas: o que faltou fica para a rotina diária.`, sem_avanco: 'Duas rodadas sem avanço: parando para não insistir na base.' }[d.motivo] || 'Parada pedida.';
-        registrar(d.motivo === 'concluida' ? 'ok' : 'aviso', txt);
-        break;
-      }
-    }
-    logColeta.fase = 'rateio';
-    botoes().forEach((b) => (b.textContent = '⟳ Calculando o rateio…'));
-    registrar('info', 'Montando o rateio com os dados guardados (regras ALFA, previsão e projeção de saldo)…');
+    registrar('info', `Rateio de ${compBR(comp)} (${nomeEmpresa(empresa)}) com a carteira simulada: regras, previsão e projeção de saldo…`);
     const auto = await api('/api/admin/rateio-gd/automatico', { method: 'POST', body: JSON.stringify({ competencia: comp, empresa }) }).catch((e) => ({ erro: e.message }));
     if (auto.id) registrar('ok', `Rateio automático nº ${auto.id} salvo: ${auto.usinas} usina(s), ${auto.ucs} UC(s), ${auto.erros} erro(s) de validação.`);
-    else registrar('aviso', `Rateio não calculado: ${auto.erro || 'sem UCs guardadas para a competência'}.`);
-    const mesmaComp = comp === state.entrada.competencia && !compAlvo;
-    const ok = mesmaComp && (await carregarAferi(comp, state.entrada.params));
+    else registrar('aviso', `Rateio não calculado: ${auto.erro || 'sem UCs para a competência'}.`);
+    const ok = comp === state.entrada.competencia && !compAlvo && (await carregarAferi(comp, state.entrada.params));
     await Promise.all([carregarCiclos(), carregarRotina()]);
-    if (!mesmaComp) registrar('aviso', `A competência da tela mudou durante a coleta: abra ${compBR(comp)} para ver os dados lidos.`);
-    Object.assign(logColeta, { fase: 'pronto', pct: ultimo ? progressoColeta(ultimo).pct : 0 });
-    registrar(ok ? 'ok' : 'aviso', ok ? `Tela atualizada com a foto da base de ${compBR(state.banco?.competenciaDados || comp)}.` : `Ainda não há UCs guardadas para ${compBR(comp)}: a tela continua como estava.`);
-    if (ok) recalcular(`base lido · ${logColeta.pct}%${auto.id ? ` · rateio nº ${auto.id} salvo` : ''}`);
+    Object.assign(logColeta, { fase: 'pronto', pct: 100 });
+    if (ok) recalcular(`Dados simulados${auto.id ? ` · rateio nº ${auto.id} salvo` : ''}`);
     else render();
   } catch (e) {
     logColeta.fase = 'erro';
-    registrar('erro', `Coleta não concluída: ${e.message}`);
-    toast(`Coleta não concluída: ${e.message}`, 9000);
+    registrar('erro', `Rateio não concluído: ${e.message}`);
+    toast(`Rateio não concluído: ${e.message}`, 9000);
   } finally {
     clearInterval(relogio);
     coletando = false;
     Object.assign(logColeta, { ativo: false, fimEm: Date.now() });
     salvarLog(); pintarLog();
-    botoes().forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar na base'; });
+    botoes().forEach((b) => { b.disabled = false; b.textContent = '⟳ Gerar rateio'; });
     pintarBotaoDados();
   }
 }
@@ -1424,15 +1381,10 @@ async function carregarRotina() {
 }
 function pintarRotina() {
   const el = $('#rotina'); if (!el) return;
-  const c = state.rotina?.coleta;
-  const base = 'Rotina diária: perto de 0h e de 6h o robô lê a base (somente leitura), guarda no banco e recalcula o rateio. Clique para ver o log.';
-  if (state.rotina?.erro) { el.textContent = 'Rotina indisponível'; el.className = 'rotina atencao'; el.title = `${base}\nNão foi possível ler o status: ${state.rotina.erro}`; return; }
-  if (!c) { el.textContent = 'Sem leitura'; el.className = 'rotina'; el.title = `${base}\nAguardando a primeira leitura.`; return; }
-  const quando = new Date(c.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const hoje = new Date(c.em).toDateString() === new Date().toDateString();
-  el.textContent = `Lido ${quando}${c.pendentes ? ` · ${c.pendentes} pend.` : ''}`;
-  el.className = `rotina ${hoje && !c.pendentes ? 'ok' : 'atencao'}`;
-  el.title = `${base}\nbase lido em ${quando}${c.pendentes ? ` · ${c.pendentes} usina(s) pendente(s)` : ''}.` + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
+  const r = state.rotina?.rateio;
+  el.textContent = r ? `Rateio nº ${r.id}` : 'Dados simulados';
+  el.className = 'rotina ok';
+  el.title = 'Protótipo com carteira simulada (usinas, UCs e faturas fictícias). Clique para ver o log.';
 }
 let salvando = false;
 async function salvarRateio() {
@@ -1464,9 +1416,9 @@ function montarModbar() {
   $('#buscaQ').placeholder = 'Buscar usina, UC…';
   const dd = document.createElement('div');
   dd.className = 'dropdown'; dd.id = 'ddDados';
-  dd.innerHTML = '<button type="button" class="btn sm" id="btnDados" aria-haspopup="true" aria-expanded="false" aria-controls="ddDadosMenu" aria-label="Dados" title="Atualizar, coletar da base e log"><span class="dd-txt">Dados</span><span class="dd-ico" aria-hidden="true">⋯</span></button><div class="dropdown-menu" id="ddDadosMenu" role="menu"></div>';
+  dd.innerHTML = '<button type="button" class="btn sm" id="btnDados" aria-haspopup="true" aria-expanded="false" aria-controls="ddDadosMenu" aria-label="Dados" title="Atualizar, gerar rateio e log"><span class="dd-txt">Dados</span><span class="dd-ico" aria-hidden="true">⋯</span></button><div class="dropdown-menu" id="ddDadosMenu" role="menu"></div>';
   const menu = dd.lastElementChild;
-  for (const [id, txt] of [['btnAtualizar', '↻ Atualizar'], ['btnColetar', '⟳ Coletar agora'], ['btnLog', '☰ Log da coleta']]) {
+  for (const [id, txt] of [['btnAtualizar', '↻ Atualizar'], ['btnColetar', '⟳ Gerar rateio'], ['btnLog', '☰ Log']]) {
     const b = $('#' + id);
     if (!b) continue;
     b.className = ''; b.setAttribute('role', 'menuitem'); b.textContent = txt;
@@ -1479,7 +1431,7 @@ function montarModbar() {
   if (rod) {
     const ver = $('#ver')?.textContent || '';
     rod.innerHTML = `Rateio GD · v<span id="ver">${esc(ver)}</span> · <a href="/admin/rateio">Painel Aferi</a> · <button type="button" class="link-stack" id="btnStack">Metodologia</button>${$('#btnClaude', rod) ? ' · <button type="button" class="link-stack" id="btnClaude">Conectar o Claude</button>' : ''}`;
-    rod.title = 'Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi';
+    rod.title = 'Protótipo com dados simulados';
   }
 }
 /** Rótulo do botão Dados: mostra o andamento da coleta. */
@@ -1590,12 +1542,12 @@ const STACK = [
     ['Números determinísticos', 'Mesma entrada, mesmo resultado, em qualquer máquina. Testes de regressão travam o resultado de bases fixas.'],
   ]],
   ['Otimização matemática', [
-    ['Fórmula clássica (L/M/N)', 'Regra do rateio ALFA: L = 30% do saldo quando a carga excede a oferta, M = demanda de crédito novo, N = M ÷ ΣM.'],
+    ['Fórmula clássica (L/M/N)', 'Regra do rateio: L = 30% do saldo quando a carga excede a oferta, M = demanda de crédito novo, N = M ÷ ΣM.'],
     ['Water-filling (enchimento por níveis)', 'Método otimizado: distribui a injeção até cada UC atingir o seu consumo compensável, sem criar sobra enquanto há demanda. Usa o saldo antes de gerar crédito parado.'],
     ['Soma de subconjuntos (programação dinâmica com bitset)', 'Usina com performance abaixo de 80%: escolhe a combinação exata de UCs sem saldo a liberar para a carga ficar o mais perto possível de 90%, sem ficar abaixo.'],
     ['Empacotamento best-fit decrescente', 'Completa a carga mínima de 90% com o menor número de UCs sem saldo, escolhendo a maior que ainda cabe.'],
-    ['Carteira da concessão', 'Usina abaixo de 90% recebe UCs sem saldo do excedente de outra usina ALFA da mesma concessão e do mesmo CNPJ raiz, sem deixar a doadora abaixo do mínimo nem da injeção.'],
-    ['Programação linear inteira (MILP, HiGHS)', 'No rateio por usina do robô da Aferi: escolhe UCs e percentuais com variáveis binárias, projeção de saldo e penalidade de troca. Uma trava compara com o proporcional e fica com o melhor.'],
+    ['Carteira da concessão', 'Usina abaixo de 90% recebe UCs sem saldo do excedente de outra usina da empresa da mesma concessão e do mesmo CNPJ raiz, sem deixar a doadora abaixo do mínimo nem da injeção.'],
+    ['Programação linear inteira (MILP, HiGHS)', 'No rateio por usina: escolhe UCs e percentuais com variáveis binárias, projeção de saldo e penalidade de troca. Uma trava compara com o proporcional e fica com o melhor.'],
     ['Arredondamento por maiores restos', 'Duas casas, soma exata de 100,00% e mínimo de 0,01% para quem permanece.'],
   ]],
   ['Modelagem e previsão', [
@@ -1605,33 +1557,31 @@ const STACK = [
     ['Fatura acumulada', 'Mês zerado seguido de mês bem acima da mediana conta como acumulado. Zeros no fim (fatura ainda não lida) ficam fora da média.'],
   ]],
   ['Regras e conformidade', [
-    ['Regras ALFA em código', 'Carga mínima de 90%, performance < 80% limitada a 90%, critérios de zerar fechados, UCs novas só sem saldo, nenhuma UC em duas usinas, ações Incluir/Manter/Zerar.'],
+    ['Regras do rateio em código', 'Carga mínima de 90%, performance < 80% limitada a 90%, critérios de zerar fechados, UCs novas só sem saldo, nenhuma UC em duas usinas, ações Incluir/Manter/Zerar.'],
     ['Regulação', 'Mesma área de concessão e mesmo titular no autoconsumo remoto (Lei 14.300/2022), créditos com validade de 60 meses (REN 1.000/2021).'],
     ['18 validações automáticas', 'Soma de 100% por usina, duplicidade, UC nova com saldo, distribuidora, titular, GD III, saldo acima de 12 meses e outras, com bloqueio do envio quando há erro.'],
   ]],
   ['Dados e automação', [
-    ['Robô da base somente leitura', 'Rotas de escrita bloqueadas no cliente. Lê UCs, saldos, geração e o Relatório Gerencial.'],
-    ['Rotina diária', 'Vercel Cron três vezes por dia, com rodadas encadeadas até ler todas as usinas da ALFA, seguidas do rateio automático salvo por competência.'],
-    ['Empresa (cadastro da base)', 'Rateio de uma empresa por vez, pela primeira palavra do nome da usina na base (padrão ALFA), com coleta sob demanda da empresa escolhida.'],
-    ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a coleta, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
+    ['Carteira simulada', 'Usinas, UCs, faturas e geração fictícias, geradas no servidor com semente fixa (mesma data, mesmos números), com casos de qualidade de dados embutidos.'],
+    ['Empresa (cadastro da base)', 'Rateio de uma empresa por vez, pela primeira palavra do nome da usina (ALFA ou BETA).'],
+    ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a carteira, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
     ['Dossiê em PDF (prontuário)', 'jsPDF + jsPDF-AutoTable no navegador, com a fonte Geist embutida: texto e gráficos vetoriais (selecionáveis), atual × fórmula clássica × otimizado, classificação de risco, exames com valor de referência, previsões e conduta.'],
     ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
     ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],
   ]],
   ['Qualidade', [
-    ['Testes', 'Testes do motor em Rust (regras ALFA, sazonalidade, carteira e regressão), testes de unidade em TypeScript (adaptador, previsão, progresso da coleta) e testes ponta a ponta no navegador (Playwright).'],
-    ['Auditoria', 'Revisão de regras GD/ALFA e da interface antes de publicar. Build, lint e checagem de tipos sem erro.'],
+    ['Testes', 'Testes do motor em Rust (regras do rateio, sazonalidade, carteira e regressão), testes de unidade em TypeScript (adaptador, previsão, progresso da coleta) e testes ponta a ponta no navegador (Playwright).'],
+    ['Auditoria', 'Revisão de regras GD e da interface antes de publicar. Build, lint e checagem de tipos sem erro.'],
   ]],
 ];
 // ---------------------------------------------------------------- conectar o Claude (servidor MCP)
 const FERRAMENTAS_MCP = [
-  ['situacao_coleta', 'última leitura da base e último rateio automático'],
-  ['rateio_da_competencia', 'rateio da competência pelas regras ALFA, atual × novo, nos dois métodos'],
+  ['situacao', 'carteira simulada e último rateio automático'],
+  ['rateio_da_competencia', 'rateio da competência pelas regras do rateio, atual × novo, nos dois métodos'],
   ['usinas_agressoras', 'curva ABC da perda evitável, economia do novo rateio e ações por usina'],
   ['detalhe_usina', 'UCs da usina com ação, motivo e percentual atual → novo'],
   ['dossie_pdf', 'prontuário executivo em PDF (atual × clássico × otimizado)'],
   ['rateios_salvos', 'histórico de rateios salvos'],
-  ['coletar_base', 'uma rodada da coleta na base (somente leitura)'],
 ];
 async function abrirClaude() {
   let d = $('#claudeModal');
@@ -1639,7 +1589,7 @@ async function abrirClaude() {
     d = document.createElement('div');
     d.id = 'claudeModal'; d.className = 'modal-fundo';
     d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="claudeTitulo">
-      <div class="modal-h"><h2 id="claudeTitulo">Conectar o Claude</h2><span class="hint">servidor MCP · somente leitura na base</span><button class="btn sm" id="claudeFechar" aria-label="Fechar">✕</button></div>
+      <div class="modal-h"><h2 id="claudeTitulo">Conectar o Claude</h2><span class="hint">servidor MCP · dados simulados</span><button class="btn sm" id="claudeFechar" aria-label="Fechar">✕</button></div>
       <div class="modal-b" id="claudeCorpo"><p class="note">Carregando…</p></div></div>`;
     document.body.appendChild(d);
     const fechar = () => d.classList.toggle('open', false);

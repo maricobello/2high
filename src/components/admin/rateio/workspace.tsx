@@ -36,9 +36,6 @@ import { exemplo } from "@/modules/rateio/exemplo";
 import { chavesDeInstalacao, importarSheets, parseCandidatas, parseUcs, textoParaGrid, usinaVazia, type Importacao, type ItemCalendario } from "@/modules/rateio/grid";
 import { norm } from "@/modules/rateio/normalize";
 import { interpretarSolucao, montarModelo, OPCOES_SOLVER, type ModeloLp } from "@/modules/rateio/otimizador";
-import { Robobase } from "@/components/admin/robo-base";
-import { CarteiraAcompanhamento } from "./carteira";
-import { RateioSobDemanda } from "./sob-demanda";
 import { montarResumo, parecerPadrao } from "@/modules/rateio/parecer";
 import { PARAMETROS_PADRAO, type Alerta, type Candidata, type OtimizacaoResultado, type Parametros, type ResultadoProjeto, type ResultadoUsina, type Usina } from "@/modules/rateio/types";
 import { METODOLOGIA } from "@/modules/rateio/metodologia";
@@ -503,16 +500,7 @@ export function RateioWorkspace() {
     setEstado((e) => ({ ...e, usinas: e.usinas.map((u) => (u.id === id ? fn(u) : u)) }));
   }
 
-  /** Importação vinda do robô da base: sem perguntar, usa a usina de mesmo nome (ou cria) e os dados do cabeçalho. */
   const doRobo = useRef(false);
-  async function importarDoRobo(files: File[]) {
-    doRobo.current = true;
-    try {
-      await importar(files);
-    } finally {
-      doRobo.current = false;
-    }
-  }
 
   async function importar(files: FileList | File[]) {
     const todos = [...files];
@@ -623,42 +611,6 @@ export function RateioWorkspace() {
       registrar(`Desligadas: ${chaves.size} UCs marcadas.`);
     } catch (err) {
       setAvisos([`Lista de desligadas: ${err instanceof Error ? err.message : "não foi possível ler"}`]);
-    } finally {
-      setOcupado(false);
-    }
-  }
-
-  /** Busca na base, na hora, as UCs do rateio e o Relatório Gerencial das usinas e importa. */
-  async function buscarNobase() {
-    const sugestao = ativas.map((u) => u.nome).filter(Boolean).join(", ");
-    const nomes = window.prompt("Quais usinas buscar na base? (separe por vírgula)", sugestao);
-    if (!nomes?.trim()) return;
-    const d = new Date();
-    d.setDate(1);
-    d.setMonth(d.getMonth() - 1);
-    const padrao = `${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
-    const comp = window.prompt("Competência (MM/AAAA)", padrao)?.trim();
-    const m = /^(\d{1,2})\/(\d{4})$/.exec(comp ?? "");
-    if (!m) return;
-    setOcupado(true);
-    try {
-      const res = await fetch("/api/admin/base/buscar", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ competencia: `${m[2]}-${m[1].padStart(2, "0")}`, usinas: nomes.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean) }),
-      });
-      const j = (await res.json()) as { ok?: boolean; erro?: string; competencia?: string; usinas?: string[]; arquivos?: { nome: string; base64: string }[]; erros?: string[] };
-      if (!j.ok) {
-        setAvisos([`base: ${j.erro ?? "não foi possível buscar"}`]);
-        return;
-      }
-      const files = (j.arquivos ?? []).map((a) => new File([Uint8Array.from(atob(a.base64), (ch) => ch.charCodeAt(0))], a.nome));
-      registrar(`base (${j.competencia}): ${j.usinas?.join(", ")} · ${files.length} planilha(s).`);
-      if (j.erros?.length) setAvisos(j.erros.slice(0, 6));
-      setOcupado(false);
-      if (files.length) await importar(files);
-    } catch {
-      setAvisos(["Não foi possível falar com a base agora. Tente de novo em instantes."]);
     } finally {
       setOcupado(false);
     }
@@ -830,14 +782,6 @@ export function RateioWorkspace() {
     >
       <input ref={inputRef} type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,.pdf,.png,.jpg,.jpeg,.webp" multiple hidden onChange={(e) => e.target.files && importar(e.target.files)} />
 
-      <RateioSobDemanda onAbrir={(files) => files.length && importarDoRobo(files)} />
-      <CarteiraAcompanhamento />
-      <details className="rounded-2xl border border-border bg-card p-4 text-sm">
-        <summary className="cursor-pointer text-muted">Conexão com a base (testar login, coleta em lote, diagnóstico)</summary>
-        <div className="mt-4">
-          <Robobase />
-        </div>
-      </details>
 
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
@@ -849,9 +793,6 @@ export function RateioWorkspace() {
             {ativas.some((u) => u.ucs.length) && <StatusBotao status={statusGeral.nivel} texto={statusGeral.texto} aberto={painelStatus} onClick={() => setPainelStatus((v) => !v)} />}
             <Button size="sm" variant="secondary" onClick={() => abrirImport(usinaAtiva?.id ?? null)} disabled={ocupado}>
               {ocupado ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />} Enviar arquivos
-            </Button>
-            <Button size="sm" variant="secondary" onClick={buscarNobase} disabled={ocupado}>
-              <RefreshCw className="size-4" /> Buscar na base
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSimples(false)}>
               Modo completo
@@ -1505,7 +1446,7 @@ function EnergiaConsumida({ usina, onChange }: { usina: Usina; onChange: (p: Par
           </p>
         )}
       </div>
-      <p className="mt-0.5 text-xs text-muted">Soma do consumo de todas as UCs. base → Relatório Gerencial GD → escolha a competência → última aba → total. Digite o total de cada mês (ou cole a coluna do Excel no primeiro mês). A média entra no balanço e na planilha modelo.</p>
+      <p className="mt-0.5 text-xs text-muted">Soma do consumo de todas as UCs. Base → Relatório Gerencial GD → escolha a competência → última aba → total. Digite o total de cada mês (ou cole a coluna do Excel no primeiro mês). A média entra no balanço e na planilha modelo.</p>
       {res.informados === 0 && estimativa > 0 && (
         <p className="mt-2 rounded-lg border border-primary/30 bg-primary-soft/40 px-3 py-2 text-xs">
           Sem valores digitados, o sistema usa uma estimativa automática: soma do consumo compensável das {usina.ucs.length} UCs ≈ <strong className="font-mono">{kwh(estimativa)} kWh/mês</strong>

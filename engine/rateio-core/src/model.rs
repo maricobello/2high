@@ -119,7 +119,7 @@ fn verdadeiro() -> bool {
     true
 }
 
-/// Parâmetros da metodologia. Defaults = regras vigentes do rateio ALFA.
+/// Parâmetros da metodologia. Defaults = regras vigentes do rateio.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Params {
@@ -144,7 +144,7 @@ pub struct Params {
     /// Método de cálculo do percentual.
     pub metodo: Metodo,
     /// Cenário Estável: ao completar a carga, escolhe primeiro as UCs de consumo estável
-    /// (depois as sem histórico, por último as instáveis); entre iguais, segue a regra ALFA.
+    /// (depois as sem histórico, por último as instáveis); entre iguais, segue a regra padrão.
     pub prioridade_estavel: bool,
     /// Variação máxima do consumo (desvio ÷ média) para a UC contar como estável.
     pub cv_estavel: f64,
@@ -252,7 +252,7 @@ pub enum Motivo {
     /// Liberada: usina com performance < mínimo e carga acima do teto.
     LiberadaPerformance,
     /// Excedente sem saldo de usina acima de max(carga mínima, injetada), transferido para outra
-    /// usina ALFA da mesma concessão abaixo da carga mínima.
+    /// usina da empresa da mesma concessão abaixo da carga mínima.
     TransferidaExcedente,
     /// Travada em zero por regra do mês.
     FixaZero,

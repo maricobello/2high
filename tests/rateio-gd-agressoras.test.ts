@@ -107,7 +107,7 @@ describe("conta conferível à mão", () => {
     expect(t.faltaGeracaoAtualKwh).toBeCloseTo(100, 6);
   });
 
-  it("ações pelas regras ALFA", () => {
+  it("ações pelas regras do rateio", () => {
     const c: Curva = curvaAgressoras(base);
     const regras = (id: string) => c.itens.find((x) => x.id === id)!.acoes.map((a) => a.regra);
     expect(regras("1")).toEqual(expect.arrayContaining(["performance"]));

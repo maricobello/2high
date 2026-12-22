@@ -1,9 +1,9 @@
-// Usinas agressoras: quanto cada usina custa à ALFA na competência e o que fazer, pelas regras ALFA.
+// Usinas agressoras: quanto cada usina custa à ALFA na competência e o que fazer, pelas regras do rateio.
 // Módulo puro (sem DOM), usado pela tela e pelos testes. Entrada: o resultado do motor (calcular).
 //
 // Da projeção mês a mês do motor (cenário atual e novo), por usina:
-//  - crédito parado: crédito gerado que sobrou no mês e virou saldo (continua da ALFA: é dinheiro parado);
-//  - consumo sem crédito: consumo compensável pago à distribuidora (o custo que a ALFA paga de fato).
+//  - crédito parado: crédito gerado que sobrou no mês e virou saldo (continua da empresa: é dinheiro parado);
+//  - consumo sem crédito: consumo compensável pago à distribuidora (o custo que a empresa paga de fato).
 // Perda evitável (R$/mês) = mín(crédito parado, consumo sem crédito) no mês × tarifa: consumo pago
 // enquanto sobrava crédito na mesma usina, o que só existe por causa do rateio. O consumo sem crédito
 // acima disso é falta de geração (nenhum rateio resolve: ação é cobrar a geradora ou buscar mais GD).
@@ -243,7 +243,7 @@ export function curvaAgressoras(r, alt = null) {
     fracaoUsinas: itens.length ? a.length / itens.length : 0,
     fracaoPerda: total.perdaAtualRs > 0 ? soma(a, (x) => x.perdaAtualRs) / total.perdaAtualRs : 0,
   };
-  // método melhor = o que deixa a ALFA pagar menos à distribuidora (consumo sem crédito)
+  // método melhor = o que deixa a empresa pagar menos à distribuidora (consumo sem crédito)
   const metodoMelhor = alt && total.semCreditoAltRs != null && total.semCreditoAltRs < total.semCreditoNovoRs - 0.005 * Math.max(1, total.semCreditoNovoRs)
     ? alt.params?.metodo || null
     : null;
@@ -254,13 +254,13 @@ const fmtPct = (x) => `${Math.round(x * 100)}%`;
 const fmtTarifa = (t) => `R$ ${(t || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtMwh = (k) => `${(k / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MWh`;
 
-/** Ações da usina pelas regras ALFA (lista fechada), da mais importante para a menos. */
+/** Ações da usina pelas regras do rateio (lista fechada), da mais importante para a menos. */
 export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo = 12 } = {}) {
   const out = [];
   if (u.contratadaKwhMes > 0 && u.performance < perfMin)
     out.push({ regra: 'performance', texto: `Performance ${fmtPct(u.performance)} < ${fmtPct(perfMin)}: carga limitada a ${fmtPct(cargaMin)} e UCs sem saldo liberadas; cobrar da geradora ${fmtMwh(it.naoEntregueKwh)}/mês não entregues.` });
   if (u.contratadaKwhMes > 0 && u.cargaNova < cargaMin - 0.0005) // tolerância do motor (TOL_CARGA)
-    out.push({ regra: 'carga', texto: `Carga ${fmtPct(u.cargaNova)} < ${fmtPct(cargaMin)}: receber UCs sem saldo de outras usinas ALFA da mesma concessão ou da base de faturas.` });
+    out.push({ regra: 'carga', texto: `Carga ${fmtPct(u.cargaNova)} < ${fmtPct(cargaMin)}: receber UCs sem saldo de outras usinas da empresa da mesma concessão ou da base de faturas.` });
   if (it.saldoOciosoKwh > 1)
     out.push({ regra: 'saldo', texto: `${fmtMwh(it.saldoOciosoKwh)} de saldo acima de ${mesesSaldo} meses de consumo: zerar essas UCs para consumirem o próprio saldo.` });
   if (it.injetadaKwh > 0 && it.sobraNovoKwh > 0.05 * it.injetadaKwh)

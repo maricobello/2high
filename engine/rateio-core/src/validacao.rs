@@ -9,7 +9,7 @@ const EPS: f64 = 1e-9;
 
 pub const FONTE_REN1000: &str = "Lei 14.300/2022 art. 14; REN ANEEL 1.000/2021 art. 655-G (redação REN 1.059/2023)";
 pub const FONTE_LEI14300: &str = "Lei 14.300/2022";
-pub const FONTE_METODO: &str = "Metodologia de rateio ALFA (regras do ciclo)";
+pub const FONTE_METODO: &str = "Metodologia de rateio (regras do ciclo)";
 
 fn v(codigo: &str, descricao: &str, sev: Severidade, detalhe: String, fonte: &str) -> Validacao {
     Validacao {

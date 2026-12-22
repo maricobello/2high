@@ -4,7 +4,7 @@ import { cicloDaEmpresa, contarEmpresas, daEmpresa, empresaDoNome, empresaPedida
 describe("empresa da usina (cadastro da base)", () => {
   it("lê a primeira palavra do nome, com espaço, _ ou -", () => {
     expect(empresaDoNome("ALFA NORTE CPFL PAULISTA UFV ILHA SERENA XI")).toBe("ALFA");
-    expect(empresaDoNome("  tim lumen emt ufv lumen")).toBe("ALFA");
+    expect(empresaDoNome("  alfa lumen emt ufv lumen")).toBe("ALFA");
     expect(empresaDoNome("CGX01_UFV_SOLARIS")).toBe("CGX01");
     expect(empresaDoNome("GAMA-ÁGUAS X")).toBe("GAMA");
     expect(empresaDoNome("")).toBe("");
@@ -26,9 +26,9 @@ describe("empresa da usina (cadastro da base)", () => {
   });
 
   it("conta as empresas com mais usinas primeiro", () => {
-    expect(contarEmpresas(["ALFA A", "GAMA B", "ALFA C", "BRK D", null])).toEqual([
+    expect(contarEmpresas(["ALFA A", "BETA B", "ALFA C", "BRK D", null])).toEqual([
       { nome: "ALFA", usinas: 2 },
-      { nome: "GAMA", usinas: 1 },
+      { nome: "BETA", usinas: 1 },
       { nome: "BRK", usinas: 1 },
     ]);
   });

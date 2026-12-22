@@ -1,6 +1,6 @@
 /**
  * Economia líquida: quanto cada kWh compensado reduz de fato a fatura da UC, como fração da tarifa
- * cativo. Medido nas faturas da base (base_faturas): (custo cativo − fatura recebida) ÷ (tarifa ×
+ * cativo. Medido nas faturas da base (faturas por UC): (custo cativo − fatura recebida) ÷ (tarifa ×
  * compensado). A diferença para 1 é o que fica na conta mesmo com crédito: Fio B da GD II (Lei 14.300,
  * art. 27), ICMS sobre a TUSD onde o estado cobra, custo de disponibilidade e outros encargos.
  * Função pura: as somas por usina vêm do banco.

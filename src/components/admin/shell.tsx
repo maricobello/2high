@@ -10,8 +10,8 @@ const NAV = [
   { href: "/admin", label: "Pipeline", icon: KanbanSquare, exact: true },
   { href: "/admin/leads", label: "Leads", icon: Rows3 },
   { href: "/admin/rateio", label: "Rateio GD", icon: ChartPie },
-  // tela inteira servida por rota (visual da base), fora do painel: link comum, sem navegação do Next
-  { href: "/admin/rateio-gd", label: "Rateio base", icon: Zap, pagina: true },
+  // tela inteira servida por rota (casca do protótipo), fora do painel: link comum, sem navegação do Next
+  { href: "/admin/rateio-gd", label: "Rateio GD", icon: Zap, pagina: true },
   { href: "/admin/ia", label: "Uso da IA", icon: Bot },
   { href: "/admin/parceiros", label: "Parceiros", icon: Users },
   { href: "/admin/lgpd", label: "LGPD", icon: ShieldCheck },

@@ -1,5 +1,5 @@
 /**
- * Distribuidora a partir do nome da usina na base ("ALFA <geradora> <distribuidora> UFV <nome>"),
+ * Distribuidora a partir do nome da usina ("<EMPRESA> <geradora> <distribuidora> UFV <nome>"),
  * para quando o cadastro não traz o campo. Lista fechada: sem achar, devolve "" e a usina fica
  * sozinha na concessão (o motor não transfere UCs para ela nem dela).
  */
@@ -38,7 +38,7 @@ export function distribuidoraCanonica(nome: string): string {
 
 export function distribuidoraDoNome(nome: string): string {
   const t = limpo(nome).split(" ");
-  if (t[0] !== "ALFA") return "";
+  if (t.length < 3) return "";
   // começa depois da 1ª palavra da geradora: "EDP SMART EDP SP" não confunde a geradora com a EDP SP
   for (let i = 2; i < t.length; i++) {
     if (["UFV", "CGH", "UTE", "PCT", "PCH", "EOL"].includes(t[i])) break;
