@@ -195,11 +195,16 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
       const repostos = reporSaldo(entrada.ucs, paradas);
       const nome = new Map(entrada.usinas.map((u) => [Number(u.id), u.nome]));
       const mesBR = (m: string) => `${m.slice(5)}/${m.slice(0, 4)}`;
-      for (const p of paradas)
+      for (const p of paradas) {
+        const mwh = Math.round((repostos.get(p.idUsina) ?? 0) / 1000);
         avisos0.push({
           usina: nome.get(p.idUsina) ?? String(p.idUsina),
-          texto: `Faturas paradas na base desde ${mesBR(p.desde)} (a mesma fatura repetida, saldo zerado): usado o saldo de ${mesBR(p.ultimoBom)} das UCs (+${Math.round((repostos.get(p.idUsina) ?? 0) / 1000).toLocaleString("pt-BR")} MWh). Confirme com a distribuidora antes de pedir o rateio.`,
+          texto:
+            mwh > 0
+              ? `Faturas paradas na base desde ${mesBR(p.desde)} (a mesma fatura repetida, saldo zerado): usado o saldo de ${mesBR(p.ultimoBom)} das UCs (+${mwh.toLocaleString("pt-BR")} MWh). Confirme com a distribuidora antes de pedir o rateio.`
+              : `Faturas repetidas na base desde ${mesBR(p.desde)} (mesmo consumo mês a mês): confira a leitura com a distribuidora.`,
         });
+      }
     } catch (e) {
       avisosFoto.push({ texto: `Checagem de faturas paradas indisponível (${e instanceof Error ? e.message.slice(0, 80) : "falha"}).` });
     }

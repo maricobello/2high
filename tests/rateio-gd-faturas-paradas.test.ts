@@ -25,6 +25,12 @@ describe("faturas paradas na base", () => {
     const f = serie(9, MESES, (m, uc) => (uc < 7 ? 500 + uc : 400 + 9 * m + uc), () => 0);
     expect(detectarFaturasParadas(f, "2026-11")).toEqual([]);
   });
+  it("1º mês da cópia já zerado: recua para o último mês com saldo", () => {
+    // cópia começa em 10, mas 09 já veio com saldo 0 (como na Morro Verde 3)
+    const f = serie(7, MESES, (m, uc) => (m >= 4 ? 500 + uc : 400 + 10 * m + uc), (m, uc) => (m >= 3 ? 0 : 1000 * (m + 1) + uc));
+    const p = detectarFaturasParadas(f, "2026-11");
+    expect(p[0]).toMatchObject({ desde: "2026-10", ultimoBom: "2026-08" });
+  });
   it("não reduz saldo que a foto já tem maior", () => {
     const f = serie(7, MESES, (m, uc) => (m >= 3 ? 500 + uc : 400 + 10 * m + uc), (m) => (m >= 3 ? 0 : 10));
     const ucs = [{ instalacao: "1", usinaId: "7", saldoKwh: 50 }];

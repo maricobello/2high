@@ -61,7 +61,11 @@ export function detectarFaturasParadas(faturas: FaturaMes[], competencia: string
     while (i >= 1 && repetiu(meses.get(ordem[i])!.consumo, meses.get(ordem[i - 1])!.consumo)) i--;
     // i = 1º mês da sequência repetida (a cópia); sem repetição, i fica no último mês
     if (i === ordem.length - 1 || i < 1) continue;
-    const ultimoBom = ordem[i - 1];
+    // o 1º mês da cópia pode já vir com o saldo zerado: recua até o último mês com saldo
+    const total = (m: string) => [...meses.get(m)!.saldo.values()].reduce((a, b) => a + b, 0);
+    let j = i - 1;
+    while (j > 0 && total(ordem[j]) <= 0 && total(ordem[j - 1]) > 0) j--;
+    const ultimoBom = ordem[j];
     saida.push({ idUsina: id, desde: ordem[i], ultimoBom, saldoPorUc: meses.get(ultimoBom)!.saldo });
   }
   return saida.sort((a, b) => a.idUsina - b.idUsina);
