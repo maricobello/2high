@@ -1,3 +1,5 @@
+import { chaveInstalacao as chave } from "./estabilidade";
+
 // Rateio de uma competência já fechada (ex.: 09/2026) anterior à primeira foto guardada da base.
 // Os percentuais vigentes vêm da foto seguinte mais antiga (o rateio não muda de um mês para o outro sem pedido),
 // e o saldo de cada UC vem das faturas da própria competência (saldo_mensal_kwh), que batem com a foto do mês.
@@ -14,7 +16,6 @@ export interface SaldoFatura {
   saldo_kwh: number | null;
 }
 
-const chave = (i: string) => String(i).replace(/^0+/, "");
 
 /** Troca o saldo de cada UC pelo saldo da fatura do mês (negativo conta 0). UC sem fatura no mês fica com o saldo da foto. */
 export function saldoDasFaturas(

@@ -1,3 +1,4 @@
+import { chaveInstalacao } from "./estabilidade";
 /**
  * Faturas paradas na base: a distribuidora deixa de mandar fatura e a base repete a última, mês a mês,
  * com o saldo zerado (visto na ENEL CE de 09/2026 em diante: consumo idêntico por 3 meses e saldo 0 na
@@ -26,7 +27,7 @@ export interface UsinaParada {
 export const FRACAO_REPETIDA = 0.8;
 const MIN_UCS = 5;
 
-const chave = (i: string) => i.replace(/^0+/, "");
+const chave = chaveInstalacao;
 
 function repetiu(a: Map<string, number>, b: Map<string, number>): boolean {
   let n = 0, iguais = 0;

@@ -10,7 +10,7 @@ describe("competência fechada antes da primeira foto", () => {
   it("saldo vem da fatura do mês; negativo vira 0; sem fatura fica o da foto", () => {
     const ucs = [
       { instalacao: "00123", usinaId: "1", saldoKwh: 500 },
-      { instalacao: "456", usinaId: "1", saldoKwh: 300 },
+      { instalacao: "4.5-6", usinaId: "1", saldoKwh: 300 },
       { instalacao: "789", usinaId: "1", saldoKwh: 40 },
     ];
     const r = saldoDasFaturas(ucs, [
