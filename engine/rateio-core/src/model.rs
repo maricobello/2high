@@ -160,12 +160,24 @@ pub struct Params {
     /// mensal (pedido a cada 1–3 meses) horizontes de 3–6 meses foram os melhores; 12 fica míope no fim
     /// do horizonte (planeja zerar o saldo no mês 12 e não reage antes).
     pub horizonte_otimizacao_meses: u32,
-    /// Personalizado: horizonte de cada usina pelos "meses para zerar" o saldo das UCs (o menor H em
-    /// [mín, máx] cujo plano ótimo termina com saldo ≤ 1 mês de consumo), com re-rateio agendado no fim.
-    /// Usina sem saldo relevante usa o horizonte padrão. false = horizonte fixo para todas.
+    /// Personalizado: horizonte de cada usina = meses até o re-rateio agendado, o primeiro mês em
+    /// [mín, máx] em que refazer o rateio com os saldos UC a UC projetados ganha ≥ limiar R$/mês
+    /// (arrependimento de manter). false = horizonte fixo para todas.
     pub horizonte_por_usina: bool,
     pub horizonte_min_meses: u32,
     pub horizonte_max_meses: u32,
+    /// Re-rateio por arrependimento: refaz quando o ganho de re-otimizar (com os saldos UC a UC
+    /// projetados) passa de máx(este valor, `ganho_minimo_rerateio_pct` × valor mensal do crédito
+    /// da usina) R$/mês.
+    pub ganho_minimo_rerateio_rs_mes: f64,
+    /// Fração do valor mensal do crédito da usina (injeção média × tarifa média das UCs); 0 = só o
+    /// valor absoluto. Padrão R$ 300 e 0%: joelho da fronteira R$ × pedidos na rolagem de 24 meses
+    /// (1% e acima pedem menos, mas pagam mais que o horizonte por saldo agregado).
+    pub ganho_minimo_rerateio_pct: f64,
+    /// Calcular a agenda de re-rateio (curva de ganho, meses para zerar) também na Fórmula clássica e
+    /// no Otimizado. false = só no Personalizado (os % deles não dependem da agenda): a tela desliga
+    /// nos métodos que só aparecem na comparação, para o cálculo ficar rápido.
+    pub agenda_rerateio: bool,
 }
 
 /// Classico = fórmula da planilha (N = M/ΣM).
@@ -203,6 +215,9 @@ impl Default for Params {
             horizonte_por_usina: true,
             horizonte_min_meses: 3,
             horizonte_max_meses: 12,
+            ganho_minimo_rerateio_rs_mes: 300.0,
+            ganho_minimo_rerateio_pct: 0.0,
+            agenda_rerateio: true,
         }
     }
 }
@@ -267,6 +282,10 @@ pub struct Linha {
     /// Crédito novo mensal previsto (pct_novo × injetada).
     pub credito_novo_kwh: f64,
     pub tarifa_rs_kwh: f64,
+    /// Meses (a partir da vigência) até o saldo planejado da UC chegar a ~0 (≤ 1% do saldo ou
+    /// ≤ 1 kWh); None se não tinha saldo ou não zera até `horizonte_max_meses`.
+    #[serde(default)]
+    pub meses_para_zerar: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -304,13 +323,15 @@ pub struct UsinaResultado {
     pub meses_para_zerar: Option<u32>,
     /// Horizonte do plano (meses a partir da vigência).
     pub horizonte_meses: u32,
-    /// Competência (AAAA-MM) do próximo pedido de rateio = competência + horizonte (ou + meses para
-    /// zerar, se antes, nunca antes do horizonte mínimo): com `meses_ate_vigencia`, a lista desse
-    /// pedido entra no primeiro mês depois do plano, sem mês descoberto pelo rateio velho.
+    /// Competência (AAAA-MM) do próximo pedido de rateio = competência + horizonte: com
+    /// `meses_ate_vigencia`, a lista desse pedido entra no primeiro mês depois do plano.
     pub proximo_rateio: String,
     /// Saldo planejado somado das UCs da usina no fim de cada mês, do 1º mês de vigência ao fim do
     /// horizonte: referência do acompanhamento do desvio.
     pub saldo_planejado_kwh: Vec<f64>,
+    /// Ganho de refazer o rateio no mês k (k = 1..máx), R$/mês: custo de manter os % nos meses
+    /// seguintes − custo re-otimizando com os saldos UC a UC projetados. Curva de quando refazer.
+    pub ganho_rerateio_rs_mes: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -95,22 +95,6 @@ fn usina_res<'a>(r: &'a Resultado, id: &str) -> &'a UsinaResultado {
 }
 
 #[test]
-fn saldo_grande_zera_num_horizonte_maior_que_6_e_o_plano_zera() {
-    let r = calcular(&caso(Metodo::Personalizado));
-    let u = usina_res(&r, "1");
-    // saldo na vigência 19.400 (o mês 0 ainda usa o rateio atual); cai 1.500/mês sem descoberto:
-    // fim do mês 6 = 10.400 > 1 mês de consumo (10.000); fim do mês 7 = 8.900 ⇒ H = 7
-    assert_eq!(u.horizonte_meses, 7, "{u:?}");
-    assert_eq!(u.meses_para_zerar, Some(7));
-    assert_eq!(u.saldo_planejado_kwh.len(), 7);
-    assert!(*u.saldo_planejado_kwh.last().unwrap() <= 10_000.0 + 1e-6, "{:?}", u.saldo_planejado_kwh);
-    assert!(u.saldo_planejado_kwh[5] > 10_000.0);
-    // re-rateio: pedido em 2026-11 + 7 ⇒ a lista nova vale no 1º mês depois do plano
-    assert_eq!(u.proximo_rateio, "2027-06");
-    assert!(u.alertas.iter().all(|a| !a.contains("não zera")));
-}
-
-#[test]
 fn saldo_planejado_bate_com_a_projecao_do_motor() {
     for m in [Metodo::Personalizado, Metodo::Classico, Metodo::Otimizado] {
         let e = caso(m);
@@ -127,37 +111,6 @@ fn saldo_planejado_bate_com_a_projecao_do_motor() {
             }
         }
     }
-}
-
-#[test]
-fn usina_sem_saldo_usa_o_horizonte_padrao() {
-    let r = calcular(&caso(Metodo::Personalizado));
-    let u = usina_res(&r, "2");
-    assert_eq!(u.horizonte_meses, 6);
-    assert_eq!(u.proximo_rateio, "2027-05");
-    assert_eq!(u.saldo_planejado_kwh.len(), 6);
-    assert_eq!(u.meses_para_zerar, Some(1));
-}
-
-#[test]
-fn limites_minimo_e_maximo_sao_respeitados() {
-    let mut e = caso(Metodo::Personalizado);
-    e.params.horizonte_min_meses = 9;
-    let r = calcular(&e);
-    let u = usina_res(&r, "1");
-    assert_eq!(u.horizonte_meses, 9);
-    // zera no mês 7, mas o re-rateio nunca vem antes do horizonte mínimo
-    assert_eq!(u.meses_para_zerar, Some(7));
-    assert_eq!(u.proximo_rateio, "2027-08");
-
-    let mut e = caso(Metodo::Personalizado);
-    e.params.horizonte_max_meses = 5;
-    let r = calcular(&e);
-    let u = usina_res(&r, "1");
-    assert_eq!(u.horizonte_meses, 5);
-    assert_eq!(u.meses_para_zerar, None, "não zera até o máximo");
-    assert_eq!(u.proximo_rateio, "2027-04");
-    assert!(u.alertas.iter().any(|a| a.contains("não zera em 5 meses")), "{:?}", u.alertas);
 }
 
 #[test]
@@ -179,13 +132,13 @@ fn classico_e_otimizado_tambem_trazem_o_plano() {
 #[test]
 fn campos_novos_no_json_em_camel_case() {
     let j = serde_json::to_string(&calcular(&caso(Metodo::Personalizado))).unwrap();
-    for c in ["\"mesesParaZerar\"", "\"horizonteMeses\"", "\"proximoRateio\"", "\"saldoPlanejadoKwh\"", "\"horizontePorUsina\""] {
+    for c in ["\"mesesParaZerar\"", "\"horizonteMeses\"", "\"proximoRateio\"", "\"saldoPlanejadoKwh\"", "\"horizontePorUsina\"", "\"ganhoRerateioRsMes\"", "\"ganhoMinimoRerateioRsMes\""] {
         assert!(j.contains(c), "{c}");
     }
 }
 
 #[test]
-fn quinhentas_ucs_com_busca_de_horizonte_em_menos_de_200ms() {
+fn quinhentas_ucs_com_curva_de_rerateio_em_menos_de_300ms() {
     // pior caso: saldo grande e crédito sobrando ⇒ nunca zera ⇒ testa todos os horizontes (3..12)
     let n = 500;
     let mut u = usina("1", 1_500_000.0, 1_800_000.0);
@@ -205,9 +158,125 @@ fn quinhentas_ucs_com_busca_de_horizonte_em_menos_de_200ms() {
     let r = calcular(&e);
     let ms = t.elapsed().as_secs_f64() * 1e3;
     let us = usina_res(&r, "1");
-    assert_eq!(us.horizonte_meses, 12);
-    assert_eq!(us.meses_para_zerar, None);
-    println!("500 UCs, busca de horizonte 3..12: {ms:.1} ms");
-    let limite = if cfg!(debug_assertions) { 5000.0 } else { 200.0 };
+    assert_eq!(us.ganho_rerateio_rs_mes.len(), 12);
+    println!("500 UCs, plano + curva de re-rateio (12 re-otimizações por iteração): {ms:.1} ms");
+    let limite = if cfg!(debug_assertions) { 8000.0 } else { 300.0 };
     assert!(ms < limite, "{ms:.1} ms");
+}
+
+// ---------------- re-rateio por arrependimento (saldo UC a UC)
+
+/// Usina com 4 UCs (kWh/mês): A 10.000 com 3 meses de saldo; B 20.000 com 11,5 meses de saldo;
+/// C e D 10.000 sem saldo. Injeção 23.000 (falta crédito). O saldo AGREGADO só chega a 1 mês de
+/// consumo no mês 9, mas A zera no mês 3 com a lista do Otimizado e passa a pagar 9.000 kWh/mês.
+fn caso_regret(metodo: Metodo) -> Entrada {
+    let ucs = vec![
+        uc("A", "1", 4.35, 30_000.0, 10_000.0),
+        uc("B", "1", 8.70, 230_000.0, 20_000.0),
+        uc("C", "1", 43.48, 0.0, 10_000.0),
+        uc("D", "1", 43.47, 0.0, 10_000.0),
+    ];
+    let mut e = Entrada { competencia: "2026-11".into(), usinas: vec![usina("1", 50_000.0, 23_000.0)], ucs, params: Params::default() };
+    e.params.metodo = metodo;
+    e.params.horizonte_meses = 12;
+    e.params.horizonte_otimizacao_meses = 6;
+    e
+}
+fn linha<'a>(r: &'a Resultado, inst: &str) -> &'a Linha {
+    r.linhas.iter().find(|l| l.instalacao == inst).unwrap()
+}
+
+#[test]
+fn uc_que_zera_cedo_antecipa_o_rerateio_mesmo_com_saldo_agregado_alto() {
+    let r = calcular(&caso_regret(Metodo::Otimizado));
+    let u = usina_res(&r, "1");
+    // o agregado escondia: o saldo somado só fica ≤ 1 mês de consumo no mês 9 …
+    assert!(u.meses_para_zerar.is_some_and(|m| m >= 8), "{:?}", u.meses_para_zerar);
+    // … mas a UC A zera no mês 3 e passa a pagar: refazer já ganha ≥ R$ 300/mês
+    assert_eq!(linha(&r, "A").meses_para_zerar, Some(3));
+    assert!(u.ganho_rerateio_rs_mes[2] >= 300.0, "{:?}", u.ganho_rerateio_rs_mes);
+    assert_eq!(u.horizonte_meses, 3, "re-rateio no mínimo (3), não no mês do agregado");
+    assert_eq!(u.proximo_rateio, "2027-02");
+    // no mês do re-rateio o saldo agregado ainda é alto (> 1 mês de consumo da usina)
+    assert!(*u.saldo_planejado_kwh.last().unwrap() > 50_000.0);
+    // o Personalizado já entrega um plano sem esse arrependimento (B fica no mínimo e usa o saldo)
+    let p = calcular(&caso_regret(Metodo::Personalizado));
+    let up = usina_res(&p, "1");
+    assert!(up.ganho_rerateio_rs_mes.iter().all(|g| *g < 300.0), "{:?}", up.ganho_rerateio_rs_mes);
+    assert_eq!(linha(&p, "B").pct_novo, 0.01);
+}
+
+#[test]
+fn ganho_de_rerateio_nunca_e_negativo() {
+    for seed in 1..=5 {
+        for e in [demo::gerar(seed), demo_sazonal(seed)] {
+            for m in [Metodo::Personalizado, Metodo::Otimizado, Metodo::Classico] {
+                let mut x = e.clone();
+                x.params.metodo = m;
+                let r = calcular(&x);
+                for u in &r.usinas {
+                    assert_eq!(u.ganho_rerateio_rs_mes.len(), 12);
+                    assert!(u.ganho_rerateio_rs_mes.iter().all(|g| *g >= 0.0 && g.is_finite()), "{m:?} {}: {:?}", u.id, u.ganho_rerateio_rs_mes);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn limiar_maior_nunca_antecipa_o_rerateio() {
+    for seed in 1..=4 {
+        let mut anterior: Option<Vec<String>> = None;
+        for limiar in [0.0, 300.0, 3_000.0, 30_000.0, 1e9] {
+            let mut e = demo_sazonal(seed);
+            e.params.ganho_minimo_rerateio_rs_mes = limiar;
+            let r = calcular(&e);
+            let prox: Vec<String> = r.usinas.iter().map(|u| u.proximo_rateio.clone()).collect();
+            if let Some(a) = &anterior {
+                for (x, y) in a.iter().zip(&prox) {
+                    assert!(y >= x, "semente {seed}, limiar {limiar}: {y} antes de {x}");
+                }
+            }
+            if limiar >= 1e9 {
+                assert!(r.usinas.iter().all(|u| u.horizonte_meses == 12), "sem ganho suficiente: máximo");
+            }
+            anterior = Some(prox);
+        }
+    }
+}
+
+#[test]
+fn meses_para_zerar_por_uc_bate_com_a_projecao() {
+    // usina só com A (saldo) e C, D sem saldo, sem sobra: o saldo da usina na projeção é o de A
+    let ucs = vec![uc("A", "1", 10.0, 30_000.0, 10_000.0), uc("C", "1", 45.0, 0.0, 10_000.0), uc("D", "1", 45.0, 0.0, 10_000.0)];
+    for m in [Metodo::Otimizado, Metodo::Personalizado] {
+        let mut e = Entrada { competencia: "2026-11".into(), usinas: vec![usina("1", 30_000.0, 20_000.0)], ucs: ucs.clone(), params: Params::default() };
+        e.params.metodo = m;
+        e.params.horizonte_meses = 12;
+        let r = calcular(&e);
+        let proj = r.projecoes.iter().find(|p| p.escopo == "1").unwrap();
+        let vig = e.params.meses_ate_vigencia as usize;
+        let lim = (0.01_f64 * 30_000.0).max(1.0);
+        let esperado = (0..12 - vig).find(|j| proj.pontos[vig + j].saldo_novo_kwh <= lim + 1e-9).map(|j| j as u32 + 1);
+        assert_eq!(linha(&r, "A").meses_para_zerar, esperado, "{m:?}");
+        assert!(esperado.is_some());
+        assert_eq!(linha(&r, "C").meses_para_zerar, None, "sem saldo: None");
+    }
+}
+
+#[test]
+fn plano_vale_ate_o_rerateio_e_respeita_os_limites() {
+    for seed in 1..=4 {
+        for (min, max) in [(3u32, 12u32), (5, 8), (9, 9)] {
+            let mut e = demo_sazonal(seed);
+            e.params.horizonte_min_meses = min;
+            e.params.horizonte_max_meses = max;
+            let r = calcular(&e);
+            for u in &r.usinas {
+                assert!(u.horizonte_meses >= min && u.horizonte_meses <= max, "{} {}", u.id, u.horizonte_meses);
+                assert_eq!(u.saldo_planejado_kwh.len(), u.horizonte_meses as usize);
+                assert_eq!(u.proximo_rateio, personalizado::competencia_mais(&e.competencia, u.horizonte_meses as i64));
+            }
+        }
+    }
 }

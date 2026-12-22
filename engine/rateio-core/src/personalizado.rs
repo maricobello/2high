@@ -47,6 +47,11 @@
 //! refeito a cada pedido com os saldos novos, erro de previsão de ±20%), 3–6 meses ganharam de 12:
 //! com 12 o plano espalha o consumo do saldo até o fim do horizonte e fica míope (ver o teste
 //! `rolagem_mensal_nas_bases_demo`).
+//!
+//! Re-rateio por usina (padrão): o plano de cada usina vale até o primeiro mês k ≥ mínimo em que
+//! refazer o rateio, com o saldo de CADA UC projetado em k, economiza ≥ limiar R$/mês nos meses
+//! seguintes (arrependimento de manter os %, `curva_ganho`). O saldo agregado esconde a UC que zera
+//! cedo e passa a pagar enquanto outra ainda tem muito saldo; o arrependimento UC a UC não.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BinaryHeap};
@@ -304,22 +309,27 @@ pub fn meses_para_zerar(traj: &[f64], limiar: f64) -> Option<u32> {
     traj.iter().position(|s| *s <= limiar + EPS).map(|m| m as u32 + 1)
 }
 
-/// Plano de uma usina: percentuais, horizonte usado e trajetória planejada do saldo.
+/// Plano de uma usina: percentuais, horizonte usado, curva de ganho do re-rateio e saldos planejados.
 #[derive(Debug, Clone, Default)]
 pub struct PlanoUsina {
     pub pcts: Vec<f64>,
-    /// Horizonte usado (meses a partir da vigência).
+    /// Horizonte do plano = meses até o re-rateio (a partir da vigência).
     pub horizonte: u32,
-    /// Meses até o saldo somado das UCs ficar ≤ 1 mês de consumo, até `horizonte_max_meses`.
+    /// Meses até o saldo SOMADO das UCs ficar ≤ 1 mês de consumo, até `horizonte_max_meses`.
     pub meses_para_zerar: Option<u32>,
-    /// A usina tem saldo relevante (> 1 mês de consumo) na vigência.
-    pub saldo_relevante: bool,
-    /// Saldo relevante que não zera nem no horizonte máximo.
-    pub nao_zera: bool,
     /// Saldo somado no fim de cada mês do plano (vigência .. vigência + horizonte − 1).
     pub saldo_planejado: Vec<f64>,
     /// Meses até o próximo pedido de rateio (a partir da competência).
     pub meses_proximo_rateio: u32,
+    /// Ganho de refazer o rateio no mês k do plano (k = 1..máx), R$/mês: arrependimento de manter.
+    pub ganho_rerateio: Vec<f64>,
+    /// Limiar usado (R$/mês).
+    pub limiar_rs_mes: f64,
+    /// Por UC (ordem de `ucs`): meses até o saldo da UC chegar a ~0 (≤ 1% do saldo de referência ou
+    /// ≤ 1 kWh); None se não tinha saldo ou não zera até o máximo.
+    pub meses_zerar_uc: Vec<Option<u32>>,
+    /// UCs com saldo que não zeram até o máximo.
+    pub ucs_nao_zeram: usize,
 }
 
 /// Limites do horizonte por usina e o horizonte padrão.
@@ -329,66 +339,149 @@ pub fn limites(p: &Params) -> (usize, usize, usize) {
     (min, max, janela(p).1)
 }
 
-/// Meses de consumo e injeção que o plano precisa preparar (depois da vigência).
+/// Meses de consumo e injeção que o plano precisa preparar (depois da vigência): até o máximo e mais
+/// a janela de comparação do re-rateio (horizonte padrão).
 pub fn meses_plano(p: &Params) -> usize {
     let (_, max, padrao) = limites(p);
-    max.max(padrao)
+    max.max(padrao) + padrao
 }
 
-/// Monta o plano da usina. `ucs` e `inj` cobrem `meses_plano(p)` meses a partir da vigência.
-/// `pcts_fixos` = percentuais já decididos (Clássico/Otimizado: só descreve o plano); None = otimiza.
-///
-/// Horizonte por usina ("meses para zerar"): sem saldo relevante (≤ 1 mês do consumo da usina),
-/// vale o padrão. Com saldo, o menor H em [mín, máx] cujo plano ótimo termina o mês H com o saldo
-/// somado ≤ 1 mês de consumo; se nenhum zera, H = máx e a usina é sinalizada. Assim o crédito
-/// antigo nunca envelhece além de H (substitui o controle dos 60 meses, sem a idade do saldo).
-pub fn planejar(p: &Params, ucs: &[UcOtim], inj: &[f64], pcts_fixos: Option<Vec<f64>>) -> PlanoUsina {
-    let (min, max, padrao) = limites(p);
-    let limiar: f64 = ucs.iter().map(|u| u.h_media).sum();
-    let saldo0: f64 = ucs.iter().map(|u| u.saldo.max(0.0)).sum();
-    let relevante = saldo0 > limiar + EPS;
-    let otim = |h: usize| otimizar(ucs, &inj[..h.min(inj.len())], p.pct_minimo);
-    let (h, pcts, nao_zera) = match pcts_fixos {
-        Some(pc) => {
-            let traj = trajetoria(ucs, &inj[..max.min(inj.len())], &pc);
-            let h = if p.horizonte_por_usina && relevante {
-                meses_para_zerar(&traj, limiar).map_or(max, |m| (m as usize).clamp(min, max))
-            } else {
-                padrao
-            };
-            let nz = relevante && meses_para_zerar(&traj, limiar).is_none();
-            (h, pc, nz)
+/// R$ pago à distribuidora (tarifa × descoberto) nos meses de `inj`, a partir do saldo de cada UC.
+fn custo_rs(ucs: &[UcOtim], saldos: &[f64], consumo_ini: usize, inj: &[f64], pcts: &[f64]) -> f64 {
+    let mut rs = 0.0;
+    for ((u, s0), pct) in ucs.iter().zip(saldos).zip(pcts) {
+        let s = simular(*s0, &u.consumo[consumo_ini..(consumo_ini + inj.len()).min(u.consumo.len())], inj.iter().map(|i| pct / 100.0 * i));
+        rs += u.tarifa * s.descoberto;
+    }
+    rs
+}
+
+/// Curva de arrependimento (regret) do plano `pcts`: para k = 1..=`max`, com os saldos POR UC
+/// projetados no início do mês k do plano, R$/mês que se deixa de pagar nos `w` meses seguintes ao
+/// trocar os percentuais atuais pelos re-otimizados (a lista de um pedido na competência + k vale
+/// a partir do mês k do plano). ≥ 0: o re-otimizado é ótimo e manter é uma das opções.
+pub fn curva_ganho(ucs: &[UcOtim], inj: &[f64], pcts: &[f64], w: usize, max: usize, pct_min: f64) -> Vec<f64> {
+    let mut saldos: Vec<f64> = ucs.iter().map(|u| u.saldo.max(0.0)).collect();
+    let mut curva = Vec::with_capacity(max);
+    for k in 0..=max {
+        if k >= 1 {
+            let fim = (k + w).min(inj.len());
+            if fim <= k {
+                curva.push(0.0);
+                continue;
+            }
+            let janela = &inj[k..fim];
+            let manter = custo_rs(ucs, &saldos, k, janela, pcts);
+            let novos: Vec<UcOtim> = ucs
+                .iter()
+                .zip(&saldos)
+                .map(|(u, s)| UcOtim { tarifa: u.tarifa, saldo: *s, consumo: u.consumo[k..fim.min(u.consumo.len())].to_vec(), h_media: u.h_media })
+                .collect();
+            let reot = otimizar(&novos, janela, pct_min);
+            let refazer = custo_rs(&novos, &saldos, 0, janela, &reot);
+            curva.push(((manter - refazer) / janela.len() as f64).max(0.0));
         }
-        None if p.horizonte_por_usina && relevante => {
-            let mut escolha = None;
-            for h in min..=max {
-                let pc = otim(h);
-                let traj = trajetoria(ucs, &inj[..h], &pc);
-                if traj.last().is_some_and(|s| *s <= limiar + EPS) {
-                    escolha = Some((h, pc));
-                    break;
+        // avança um mês do plano com os percentuais atuais
+        if k < max {
+            for ((u, g), pct) in ucs.iter().zip(saldos.iter_mut()).zip(pcts) {
+                let mut s = Sim::default();
+                if let (Some(h), Some(i)) = (u.consumo.get(k), inj.get(k)) {
+                    passo(g, pct / 100.0 * i, *h, &mut s);
                 }
             }
-            match escolha {
-                Some((h, pc)) => (h, pc, false),
-                None => (max, otim(max), true),
-            }
         }
-        None => (padrao, otim(padrao), false),
+    }
+    curva
+}
+
+/// Limiar do re-rateio (R$/mês): máx(valor absoluto, fração do valor mensal do crédito da usina).
+pub fn limiar_rerateio(p: &Params, ucs: &[UcOtim], inj: &[f64]) -> f64 {
+    let n = inj.len().max(1) as f64;
+    let inj_media = inj.iter().sum::<f64>() / n;
+    let tarifa_media = if ucs.is_empty() { 0.0 } else { ucs.iter().map(|u| u.tarifa).sum::<f64>() / ucs.len() as f64 };
+    p.ganho_minimo_rerateio_rs_mes.max(p.ganho_minimo_rerateio_pct * inj_media * tarifa_media)
+}
+
+/// Monta o plano da usina. `ucs` e `inj` cobrem `meses_plano(p)` meses a partir da vigência;
+/// `saldo_ref` = saldo de cada UC na entrada (base do "zerou" por UC).
+/// `pcts_fixos` = percentuais já decididos (Clássico/Otimizado: só descreve o plano); None = otimiza.
+///
+/// Re-rateio por arrependimento (horizonte por usina): o próximo pedido é o primeiro mês k ≥ mínimo
+/// em que refazer o rateio com os saldos UC a UC projetados ganha ≥ limiar R$/mês nos meses
+/// seguintes (senão, o máximo); os percentuais são otimizados para exatamente esses k meses
+/// (ponto fixo: otimiza com H, mede a curva, H ← k, até repetir).
+pub fn planejar(p: &Params, ucs: &[UcOtim], inj: &[f64], saldo_ref: &[f64], pcts_fixos: Option<Vec<f64>>) -> PlanoUsina {
+    let (min, max, padrao) = limites(p);
+    let w = padrao;
+    let otim = |h: usize| otimizar(ucs, &inj[..h.min(inj.len())], p.pct_minimo);
+    let curva = |pc: &[f64]| curva_ganho(ucs, inj, pc, w, max, p.pct_minimo);
+    let limiar = limiar_rerateio(p, ucs, &inj[..padrao.min(inj.len())]);
+    let primeiro = |c: &[f64]| (min..=max).find(|&k| c.get(k - 1).is_some_and(|g| *g >= limiar)).unwrap_or(max);
+    let (h, pcts, ganho) = match pcts_fixos {
+        Some(pc) => {
+            let c = curva(&pc);
+            let h = if p.horizonte_por_usina { primeiro(&c) } else { padrao };
+            (h, pc, c)
+        }
+        None if p.horizonte_por_usina => {
+            let mut h = padrao.clamp(min, max);
+            let mut pc = otim(h);
+            let mut c = curva(&pc);
+            let mut vistos = vec![h];
+            loop {
+                let k = primeiro(&c);
+                if k == h || vistos.contains(&k) {
+                    break;
+                }
+                vistos.push(k);
+                h = k;
+                pc = otim(h);
+                c = curva(&pc);
+            }
+            (h, pc, c)
+        }
+        None => {
+            let pc = otim(padrao);
+            let c = curva(&pc);
+            (padrao, pc, c)
+        }
     };
-    let traj_max = trajetoria(ucs, &inj[..max.max(h).min(inj.len())], &pcts);
-    let mz = meses_para_zerar(&traj_max[..max.min(traj_max.len())], limiar);
-    // re-rateio: no fim do plano, ou antes se o saldo zera antes (só quando havia saldo a zerar)
-    // (nunca antes do horizonte mínimo: evita pedidos em sequência)
-    let fim = if relevante { mz.map_or(h, |m| (m as usize).clamp(min.min(h), h)) } else { h };
+    let limiar_agregado: f64 = ucs.iter().map(|u| u.h_media).sum();
+    let meses_max = max.max(h).min(inj.len());
+    let traj_max = trajetoria(ucs, &inj[..meses_max], &pcts);
+    let mz = meses_para_zerar(&traj_max[..max.min(traj_max.len())], limiar_agregado);
+    // por UC: primeiro mês com saldo ≤ máx(1% do saldo de referência, 1 kWh)
+    let meses_zerar_uc: Vec<Option<u32>> = ucs
+        .iter()
+        .zip(saldo_ref)
+        .zip(&pcts)
+        .map(|((u, s_ref), pct)| {
+            if *s_ref <= EPS {
+                return None;
+            }
+            let lim = (0.01 * s_ref).max(1.0);
+            let mut g = u.saldo.max(0.0);
+            let mut s = Sim::default();
+            for (m, i) in inj.iter().take(max).enumerate() {
+                passo(&mut g, pct / 100.0 * i, u.consumo.get(m).copied().unwrap_or(0.0), &mut s);
+                if g <= lim {
+                    return Some(m as u32 + 1);
+                }
+            }
+            None
+        })
+        .collect();
+    let ucs_nao_zeram = saldo_ref.iter().zip(&meses_zerar_uc).filter(|(s, m)| **s > EPS && m.is_none()).count();
     PlanoUsina {
         pcts,
         horizonte: h as u32,
         meses_para_zerar: mz,
-        saldo_relevante: relevante,
-        nao_zera,
         saldo_planejado: traj_max[..h.min(traj_max.len())].to_vec(),
-        meses_proximo_rateio: fim as u32,
+        meses_proximo_rateio: h as u32,
+        ganho_rerateio: ganho,
+        limiar_rs_mes: limiar,
+        meses_zerar_uc,
+        ucs_nao_zeram,
     }
 }
 

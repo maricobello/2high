@@ -59,7 +59,7 @@ function recalcular(msg) {
     state.alts = {};
     for (const m of METODOS) {
       if (m === state.res.params.metodo) continue;
-      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: m } })));
+      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: m, agendaRerateio: false } })));
       state.alts[m] = { metodo: m, kpis: res.kpis, res, custoRs: custoSemCredito(res) };
     }
     state.alt = Object.values(state.alts).sort((x, y) => x.custoRs - y.custoRs)[0] || null;
@@ -69,7 +69,7 @@ function recalcular(msg) {
   if (state.res.backtest) {
     try {
       const emUso = !!state.res.params.prioridadeEstavel;
-      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso } })));
+      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso, agendaRerateio: false } })));
       state.est = { emUso, tim: emUso ? res : state.res, estavel: emUso ? state.res : res };
     } catch { state.est = null; }
   }
@@ -473,8 +473,8 @@ function cardParecer(r) {
   </section>`;
 }
 const STATUS_ACOMP = { refazer: ['erro', 'Refazer'], atencao: ['alerta', 'Atenção'], no_plano: ['ok', 'No plano'], aguardando: ['', 'Aguardando'] };
-/** Ganho mínimo (R$/mês) para pedir re-rateio de uma usina: R$ 300 ou 1% do valor mensal do crédito dela. */
-const limiarRerateio = (it) => Math.max(300, 0.01 * (it.injetadaKwh || 0) * (it.tarifa || 0));
+/** Ganho mínimo (R$/mês) para pedir re-rateio de uma usina: o mesmo limite do motor (joelho da curva R$ × pedidos na simulação de 24 meses). */
+const limiarRerateio = () => state.res?.params?.ganhoMinimoRerateioRsMes ?? 300;
 /**
  * Acompanhamento por usina: ganho de refazer o rateio AGORA (perda evitável do rateio em vigor − do ótimo,
  * calculada UC a UC com o saldo de cada uma na foto) e, se há rateio salvo, o saldo real × planejado.
@@ -495,7 +495,7 @@ async function carregarAcompanhamento(box) {
   }).sort((a, b) => ({ refazer: 0, atencao: 1, no_plano: 2, aguardando: 3 })[a.status] - ({ refazer: 0, atencao: 1, no_plano: 2, aguardando: 3 })[b.status] || b.ganho - a.ganho);
   const n = (st) => linhas.filter((l) => l.status === st).length;
   const ganhoTot = linhas.filter((l) => l.status === 'refazer').reduce((a, l) => a + l.ganho, 0);
-  box.innerHTML = `<div class="card"><div class="card-h"><h2>Acompanhamento${ajuda(`Ganho de refazer = perda evitável do rateio em vigor na base − a do rateio ótimo, UC a UC, com o saldo de cada UC na foto ${compBR(state.banco?.competenciaDados || state.res.competencia)}. Refazer quando passa de R$ 300/mês ou 1% do valor mensal do crédito da usina.${srv ? ` Desvio = saldo real × planejado do rateio salvo de ${compBR(srv.plano.competencia)}.` : ''} Próximo rateio = mês previsto em que manter o rateio passa a custar mais que o limite.`)}</h2>
+  box.innerHTML = `<div class="card"><div class="card-h"><h2>Acompanhamento${ajuda(`Ganho de refazer = perda evitável do rateio em vigor na base − a do rateio ótimo, UC a UC, com o saldo de cada UC na foto ${compBR(state.banco?.competenciaDados || state.res.competencia)}. Refazer quando passa de ${brl.format(limiarRerateio())}/mês.${srv ? ` Desvio = saldo real × planejado do rateio salvo de ${compBR(srv.plano.competencia)}.` : ''} Próximo rateio = mês previsto em que manter o rateio passa a custar mais que o limite.`)}</h2>
     ${['refazer', 'atencao', 'no_plano'].map((st) => n(st) ? `<span class="pill ${STATUS_ACOMP[st][0]}">${n(st)} ${STATUS_ACOMP[st][1].toLowerCase()}</span>` : '').join(' ')}${ganhoTot > 0 ? ` <span class="tag-ganho">+${brl.format(ganhoTot)}/mês</span>` : ''}</div>
     <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Status</th><th class="num" title="R$/mês líquidos de refazer o rateio agora">Ganho</th>${srv ? '<th class="num" title="Saldo real − planejado, sobre o saldo inicial">Desvio</th>' : ''}<th title="Re-rateio previsto">Próx. rateio</th></tr></thead><tbody>
     ${linhas.slice(0, 10).map((l) => `<tr class="clickable" data-usina="${esc(l.id)}"><td><b>${esc(l.nome)}</b></td><td><span class="pill ${STATUS_ACOMP[l.status][0]}" title="${esc(l.motivo)}">${STATUS_ACOMP[l.status][1]}</span></td><td class="num">${l.ganho >= 1 ? brl.format(l.ganho) : '—'}</td>${srv ? `<td class="num">${l.desvio == null ? '—' : `${l.desvio > 0 ? '+' : ''}${nf0.format(l.desvio * 100)}%`}</td>` : ''}<td>${l.proximo ? compBR(l.proximo) : '—'}</td></tr>`).join('')}

@@ -324,12 +324,9 @@ struct Rolagem {
 enum Politica {
     /// Todas as usinas a cada `n` meses (horizonte fixo do método).
     Fixo(usize),
-    /// Horizonte por usina; cada usina pede no `proximoRateio` agendado.
-    Agenda,
-    /// Agenda + pedido antecipado quando o saldo real desvia do planejado mais de 1 mês de consumo.
-    AgendaDesvio,
-    /// Horizonte por usina, mas pedido todo mês (separa o efeito do horizonte do da agenda).
-    PorUsinaMensal,
+    /// Horizonte por usina; cada usina pede no `proximoRateio` agendado pelo arrependimento,
+    /// com limiar máx(R$/mês, fração do valor mensal do crédito).
+    Agenda(f64, f64),
 }
 
 fn mes_abs(c: &str) -> i64 {
@@ -343,6 +340,10 @@ fn rolar(e0: &Entrada, metodo: Metodo, meses: usize, pol: Politica, erro: f64) -
     let orig: BTreeMap<String, Uc> = e0.ucs.iter().map(|u| (u.instalacao.clone(), u.clone())).collect();
     let mut e = com(e0, metodo);
     e.params.horizonte_por_usina = !matches!(pol, Politica::Fixo(_));
+    if let Politica::Agenda(abs, frac) = pol {
+        e.params.ganho_minimo_rerateio_rs_mes = abs;
+        e.params.ganho_minimo_rerateio_pct = frac;
+    }
     let base = |u: &Usina| if u.injetada_media_kwh > 0.0 { u.injetada_media_kwh } else { u.gerada_media_kwh };
     let inj_abs = |id: &str, a: usize| -> f64 {
         let u = e0.usinas.iter().find(|x| x.id == id).unwrap();
@@ -350,9 +351,8 @@ fn rolar(e0: &Entrada, metodo: Metodo, meses: usize, pol: Politica, erro: f64) -
     };
     let mut saldo: BTreeMap<String, f64> = orig.iter().map(|(k, u)| (k.clone(), u.saldo_kwh.abs())).collect();
     let mut out = Rolagem::default();
-    // por usina: mês do próximo pedido, plano vigente (mês do pedido, UCs, saldo planejado, limiar)
+    // por usina: mês do próximo pedido
     let mut prox: BTreeMap<String, usize> = e0.usinas.iter().map(|u| (u.id.clone(), 0)).collect();
-    let mut plano: BTreeMap<String, (usize, Vec<String>, Vec<f64>, f64)> = BTreeMap::new();
     for a in 0..meses {
         let r = calcular(&e);
         // crédito do mês = rateio em vigor (pct_atual da entrada; acima de 100% reduz a 100%)
@@ -375,8 +375,7 @@ fn rolar(e0: &Entrada, metodo: Metodo, meses: usize, pol: Politica, erro: f64) -
             .map(|u| {
                 let sim = match pol {
                     Politica::Fixo(n) => a % n == 0,
-                    Politica::PorUsinaMensal => true,
-                    _ => a >= prox[&u.id],
+                    Politica::Agenda(..) => a >= prox[&u.id],
                 };
                 (u.id.clone(), sim)
             })
@@ -385,9 +384,6 @@ fn rolar(e0: &Entrada, metodo: Metodo, meses: usize, pol: Politica, erro: f64) -
             let m = (mes_abs(&u.proximo_rateio) - mes_abs(&e.competencia)).max(1) as usize;
             prox.insert(u.id.clone(), a + m);
             pedidos_inc(&mut out);
-            let ucs: Vec<String> = r.linhas.iter().filter(|l| l.usina_id == u.id && l.pct_novo > 0.0).map(|l| l.instalacao.clone()).collect();
-            let lim: f64 = r.linhas.iter().filter(|l| l.usina_id == u.id && l.pct_novo > 0.0).map(|l| l.compensavel_kwh_mes).sum();
-            plano.insert(u.id.clone(), (a, ucs, u.saldo_planejado_kwh.clone(), lim));
         }
         for (inst, u) in orig.iter().filter(|(_, u)| u.ativa && u.tem_fatura) {
             let h = consumo_real(u, a, erro);
@@ -397,18 +393,6 @@ fn rolar(e0: &Entrada, metodo: Metodo, meses: usize, pol: Politica, erro: f64) -
             out.descoberto_rs += s.descoberto * u.tarifa_rs_kwh;
             out.sobra_kwh += s.sobra;
             saldo.insert(inst.clone(), s.saldo_fim);
-        }
-        // acompanhamento: saldo real × planejado no fim do mês (o plano começa no mês seguinte ao pedido)
-        if matches!(pol, Politica::AgendaDesvio) {
-            for (id, (a0, ucs, traj, lim)) in plano.iter() {
-                let Some(k) = a.checked_sub(a0 + 1) else { continue };
-                let Some(planejado) = traj.get(k) else { continue };
-                let real: f64 = ucs.iter().map(|i| saldo[i]).sum();
-                if (real - planejado).abs() > DESVIO_MAX * *lim {
-                    let p = prox.get_mut(id).unwrap();
-                    *p = (*p).min(a + 1);
-                }
-            }
         }
         // próximo ciclo: rateio novo vira o atual nas usinas que pediram; saldo e histórico atualizados
         let hist = |u: &Uc| (0..12).map(|j| Some(consumo_real(u, a + 1 + j, erro))).collect::<Vec<_>>();
@@ -444,9 +428,6 @@ fn rolar(e0: &Entrada, metodo: Metodo, meses: usize, pol: Politica, erro: f64) -
     out
 }
 
-/// Desvio (fração de 1 mês de consumo da usina) que antecipa o re-rateio no acompanhamento.
-const DESVIO_MAX: f64 = 0.1;
-
 fn pedidos_inc(r: &mut Rolagem) {
     r.pedidos += 1;
 }
@@ -459,14 +440,14 @@ fn rolagem_mensal_nas_bases_demo() {
     let meses = 24;
     let erro = 0.2;
     let politicas: [(&str, Metodo, Politica); 8] = [
-        ("clássico mensal", Metodo::Classico, Politica::Fixo(1)),
         ("otimizado mensal", Metodo::Otimizado, Politica::Fixo(1)),
-        ("otimizado trimestral", Metodo::Otimizado, Politica::Fixo(3)),
         ("pers. fixo 6 mensal", Metodo::Personalizado, Politica::Fixo(1)),
         ("pers. fixo 6 trimestral", Metodo::Personalizado, Politica::Fixo(3)),
-        ("pers. por usina agendado", Metodo::Personalizado, Politica::Agenda),
-        ("pers. por usina + desvio", Metodo::Personalizado, Politica::AgendaDesvio),
-        ("pers. por usina mensal", Metodo::Personalizado, Politica::PorUsinaMensal),
+        ("regret limiar 0", Metodo::Personalizado, Politica::Agenda(0.0, 0.0)),
+        ("regret limiar R$ 300", Metodo::Personalizado, Politica::Agenda(300.0, 0.0)),
+        ("regret limiar 1%", Metodo::Personalizado, Politica::Agenda(0.0, 0.01)),
+        ("regret limiar 2%", Metodo::Personalizado, Politica::Agenda(0.0, 0.02)),
+        ("regret limiar 5%", Metodo::Personalizado, Politica::Agenda(0.0, 0.05)),
     ];
     for (nome, gerar) in [("demo", demo::gerar as fn(u64) -> Entrada), ("demo sazonal", demo_sazonal)] {
         println!("\n{nome}: rolagem {meses} meses, erro de previsão ±{:.0}%, sementes 1..10", erro * 100.0);
@@ -493,6 +474,6 @@ fn rolagem_mensal_nas_bases_demo() {
             let t = tot[i];
             println!("{:<26} {:>14.0} {:>12.1} {:>11.1} {:>14.1} {:>8}", n, t.descoberto_rs, t.descoberto_kwh / 1e3, t.sobra_kwh / 1e3, t.saldo_fim_kwh / 1e3, t.pedidos);
         }
-        assert!(tot[3].descoberto_rs < tot[1].descoberto_rs, "{nome}: Personalizado deveria ganhar do Otimizado na rolagem");
+        assert!(tot[1].descoberto_rs < tot[0].descoberto_rs, "{nome}: Personalizado deveria ganhar do Otimizado na rolagem");
     }
 }

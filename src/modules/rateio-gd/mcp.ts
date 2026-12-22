@@ -40,7 +40,7 @@ export async function calcular(competencia: string | undefined, empresa: string 
   const outro = r.params.metodo === "classico" ? "personalizado" : "classico";
   let alt = null;
   try {
-    alt = m.calcular({ ...dados.entrada, params: { ...r.params, metodo: outro } });
+    alt = m.calcular({ ...dados.entrada, params: { ...r.params, metodo: outro, agendaRerateio: false } });
   } catch {
     /* comparação é opcional */
   }

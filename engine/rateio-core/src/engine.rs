@@ -879,6 +879,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 })
                 .collect()
         };
+        let saldo_ref: Vec<f64> = lista.iter().map(|m| m.uc.saldo_kwh.max(0.0)).collect();
         let excede = soma_h(lista) > inj + EPS;
         let hs: Vec<f64> = lista.iter().map(|m| m.uc.compensavel_kwh_mes).collect();
         // reincluída com saldo: M = máx(piso × H, H − G/N), para o saldo antigo baixar em N meses
@@ -910,7 +911,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
                 (lm, pesos)
             }
             Metodo::Personalizado => {
-                let plano = personalizado::planejar(p, &otim, &inj_plano, None);
+                let plano = personalizado::planejar(p, &otim, &inj_plano, &saldo_ref, None);
                 let pesos = plano.pcts.clone();
                 planos.insert(usina.id.clone(), plano);
                 // exibição: M = crédito médio previsto; L = parte do consumo que fica com o próprio saldo
@@ -920,11 +921,12 @@ pub fn calcular(e: &Entrada) -> Resultado {
         };
         // Personalizado já sai em 2 casas, soma 100,00 e mínimo (o ótimo é no próprio reticulado de 0,01%)
         let pcts = if p.metodo == Metodo::Personalizado { pesos } else { arredondar_100(&pesos, p.pct_minimo) };
-        if p.metodo != Metodo::Personalizado {
+        if p.metodo != Metodo::Personalizado && p.agenda_rerateio {
             // Clássico/Otimizado: só descreve o plano com os percentuais já decididos
-            planos.insert(usina.id.clone(), personalizado::planejar(p, &otim, &inj_plano, Some(pcts.clone())));
+            planos.insert(usina.id.clone(), personalizado::planejar(p, &otim, &inj_plano, &saldo_ref, Some(pcts.clone())));
         }
-        for ((m, (l, mm)), pct) in lista.iter().zip(lm).zip(pcts) {
+        let zerar_uc = planos.get(&usina.id).map(|pl| pl.meses_zerar_uc.clone()).unwrap_or_default();
+        for (idx, ((m, (l, mm)), pct)) in lista.iter().zip(lm).zip(pcts).enumerate() {
             let (acao, motivo, texto) = match &m.origem {
                 Origem::Permanece => (Acao::Manter, Motivo::Permanece, "Permanece na usina".to_string()),
                 Origem::Nova => (Acao::Incluir, Motivo::NovaSemSaldo, "UC nova sem saldo (base de faturas)".to_string()),
@@ -944,7 +946,9 @@ pub fn calcular(e: &Entrada) -> Resultado {
                     (Acao::Incluir, Motivo::Realocada, format!("Transferida da usina {}", ctx.nome(de)))
                 }
             };
-            linhas.push(linha(&usina.id, &m.uc, m.pct_atual, pct, l, mm, acao, motivo, texto, inj));
+            let mut ln = linha(&usina.id, &m.uc, m.pct_atual, pct, l, mm, acao, motivo, texto, inj);
+            ln.meses_para_zerar = zerar_uc.get(idx).copied().flatten();
+            linhas.push(ln);
         }
     }
     for z in zeradas.iter() {
@@ -999,10 +1003,13 @@ pub fn calcular(e: &Entrada) -> Resultado {
         u.horizonte_meses = pl.horizonte;
         u.proximo_rateio = personalizado::competencia_mais(&e.competencia, pl.meses_proximo_rateio as i64);
         u.saldo_planejado_kwh = pl.saldo_planejado;
-        if pl.nao_zera {
+        u.ganho_rerateio_rs_mes = pl.ganho_rerateio;
+        if pl.ucs_nao_zeram > 0 {
             u.alertas.push(format!(
-                "Saldo das UCs não zera em {} meses com o novo rateio: plano limitado a {} meses",
-                pl.horizonte, pl.horizonte
+                "Saldo de {} UC{} não zera em {} meses com o novo rateio",
+                pl.ucs_nao_zeram,
+                if pl.ucs_nao_zeram > 1 { "s" } else { "" },
+                p.horizonte_max_meses.max(p.horizonte_min_meses)
             ));
         }
     }
@@ -1058,6 +1065,7 @@ fn linha(
         motivo_texto: texto,
         credito_novo_kwh: pct_novo / 100.0 * injetada,
         tarifa_rs_kwh: uc.tarifa_rs_kwh,
+        meses_para_zerar: None,
     }
 }
 
