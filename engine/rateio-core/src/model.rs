@@ -188,7 +188,7 @@ impl Default for Params {
             pct_minimo: 0.01,
             horizonte_meses: 6,
             validade_credito_meses: 60.0,
-            metodo: Metodo::Classico,
+            metodo: Metodo::Personalizado,
             prioridade_estavel: false,
             cv_estavel: 0.25,
             meses_ate_vigencia: 1,

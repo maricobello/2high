@@ -265,12 +265,14 @@ fn otimizado_ganha_em_varias_sementes() {
 }
 
 #[test]
-fn padrao_e_a_formula_do_chefe() {
+fn formula_classica_e_a_do_chefe() {
     // G=2000,H=1000 (L=600,M=400) e G=0,H=1000 (M=1000): N = 28,57% / 71,43%
-    let r = calcular(&entrada(
+    let mut e = entrada(
         vec![usina("1", "CEMIG", 2000.0, 1500.0)],
         vec![uc("A", Some("1"), 50.0, 2000.0, 1000.0, "CEMIG"), uc("B", Some("1"), 50.0, 0.0, 1000.0, "CEMIG")],
-    ));
+    );
+    e.params.metodo = Metodo::Classico;
+    let r = calcular(&e);
     assert_eq!(linha(&r, "1", "A").pct_novo, 28.57);
     assert_eq!(linha(&r, "1", "B").pct_novo, 71.43);
 }
@@ -839,6 +841,10 @@ fn novo_rateio_so_vale_no_ciclo_seguinte_ao_pedido() {
 
 // ---------- passo 5c: UC com 0% e saldo de até N meses volta para completar a carga
 fn cenario_reinclusao(n: f64) -> Resultado {
+    cenario_reinclusao_m(n, Params::default().metodo)
+}
+
+fn cenario_reinclusao_m(n: f64, metodo: Metodo) -> Resultado {
     // usina 1 com 6.000 de 10.000 (60%); na lista com 0%: "s" sem saldo (1.000), "c1" com 1 mês de saldo
     // (1.500), "c3" com 3 meses (1.500), "c5" com 5 meses (1.500). Mínimo 90% = 9.000
     let mut e = entrada(
@@ -852,6 +858,7 @@ fn cenario_reinclusao(n: f64) -> Resultado {
         ],
     );
     e.params.reincluir_saldo_meses = n;
+    e.params.metodo = metodo;
     calcular(&e)
 }
 
@@ -890,10 +897,15 @@ fn reinclusao_para_quando_a_usina_chega_ao_minimo() {
 
 #[test]
 fn reinclusao_peso_baixa_o_saldo_em_n_meses() {
-    // M = máx(10% H, H − G/N): c1 → 1.500 − 1.500/3 = 1.000; c3 → máx(150, 1.500 − 1.500) = 150
-    let r = cenario_reinclusao(3.0);
+    // M = máx(10% H, H − G/N): c1 → 1.500 − 1.500/3 = 1.000; c3 → máx(150, 1.500 − 1.500) = 150 (peso da fórmula clássica)
+    let r = cenario_reinclusao_m(3.0, Metodo::Classico);
     assert!((linha(&r, "1", "c1").demanda_kwh - 1_000.0).abs() < 1e-6);
     assert!((linha(&r, "1", "c3").demanda_kwh - 150.0).abs() < 1e-6);
+}
+
+#[test]
+fn padrao_e_o_personalizado() {
+    assert_eq!(Params::default().metodo, Metodo::Personalizado);
 }
 
 #[test]
