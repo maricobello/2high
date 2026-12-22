@@ -68,9 +68,9 @@ function recalcular(msg) {
   $('#competencia').value = compBR(state.entrada.competencia);
   $('#compLista').innerHTML = (state.fonte === 'base' ? state.banco?.disponiveis || [] : []).map((c) => `<option value="${compBR(c.slice(0, 7))}">`).join('');
   const b = $('#dataBadge');
-  b.textContent = state.fonte === 'demo' ? 'Dados fictícios' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Dados importados: ${state.fonte}`;
+  b.textContent = state.fonte === 'demo' ? 'Fictício' : state.fonte === 'base' ? `Foto ${compBR(state.banco.competenciaDados)}` : 'Importado';
   b.classList.toggle('real', state.fonte !== 'demo');
-  b.title = state.fonte === 'base' && state.banco.atualizadoEm ? `Lido da base em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : '';
+  b.title = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `Foto da base ${compBR(state.banco.competenciaDados)}${state.banco.atualizadoEm ? ` · lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}` : `Dados importados: ${state.fonte}`;
   render();
 }
 
@@ -200,10 +200,37 @@ function home(c, grupo) {
 }
 
 // ---------------------------------------------------------------- roteamento
+/** [chave, rótulo curto da aba, nome completo (busca e title)] */
 const TABS = [
-  ['vigente', 'Foto vigente'], ['visao', 'Visão geral'], ['usinas', 'Usinas'], ['agressoras', 'Usinas agressoras'], ['analise', 'Análise do Rateio'], ['projecao', 'Projeção de saldo'],
-  ['previsao', 'Previsão'], ['concessoes', 'Concessões'], ['validacao', 'Validação'], ['duplicados', 'Cadastros duplicados'], ['dados', 'Parâmetros e dados'],
+  ['visao', 'Visão geral', 'Visão geral'], ['vigente', 'Foto vigente', 'Foto vigente'], ['usinas', 'Usinas', 'Usinas'], ['analise', 'Análise', 'Análise do Rateio'], ['projecao', 'Projeção', 'Projeção de saldo'],
+  ['agressoras', 'Agressoras', 'Usinas agressoras'], ['previsao', 'Previsão', 'Previsão de injeção'], ['concessoes', 'Concessões', 'Concessões'], ['validacao', 'Validação', 'Validação do lote'], ['duplicados', 'Duplicados', 'Cadastros duplicados'], ['dados', 'Parâmetros', 'Parâmetros e dados'],
 ];
+const ABAS_PRINCIPAIS = ['visao', 'vigente', 'usinas', 'analise', 'projecao'];
+/** ⓘ com a explicação no title/aria-label (texto explicativo fica fora da tela). */
+const ajuda = (txt) => (txt ? ` <span class="ajuda" tabindex="0" role="img" aria-label="${esc(txt)}" title="${esc(txt)}">ⓘ</span>` : '');
+/** Menu suspenso: abre no clique, setas navegam, Esc fecha. */
+function ligarDropdown(dd, aoEscolher) {
+  if (!dd) return;
+  const botao = dd.firstElementChild;
+  const itens = () => $$('.dropdown-menu > a, .dropdown-menu > button', dd).filter((b) => !b.hidden && !b.disabled);
+  botao.onclick = (e) => {
+    e.stopPropagation();
+    const aberto = !dd.classList.contains('open');
+    fecharMenus();
+    dd.classList.toggle('open', aberto);
+    botao.setAttribute('aria-expanded', String(aberto));
+    if (aberto) itens()[0]?.focus();
+  };
+  dd.onkeydown = (e) => {
+    const lista = itens(), i = lista.indexOf(document.activeElement);
+    if (e.key === 'Escape') { fecharMenus(); botao.focus(); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && dd.classList.contains('open') && lista.length) {
+      e.preventDefault();
+      lista[(i + (e.key === 'ArrowDown' ? 1 : -1) + lista.length) % lista.length].focus();
+    }
+  };
+  if (aoEscolher) itens().forEach((b) => b.addEventListener('click', () => { fecharMenus(); aoEscolher(b); }));
+}
 function render() {
   renderMenu();
   const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -215,63 +242,56 @@ function render() {
   if (parts[0] === 'tela') { $('#bc').innerHTML = ''; return (c.innerHTML = telaExistente(parts[1])); }
   $('#bc').innerHTML = `<li><a href="#/home/g-d">G.D</a></li><li class="cur">${MODULO_NOVO}</li>`;
   if (!state.res) return;
-  const tab = parts[1] || (fotoVigente() ? 'vigente' : 'visao');
+  const tab = parts[1] || 'visao';
   const r = state.res;
   const nErr = r.validacoes.filter((v) => v.severidade === 'erro').length;
   const nAl = r.validacoes.filter((v) => v.severidade === 'alerta').length;
+  const nDup = duplicadosNaFoto().length;
+  const abaAtual = tab === 'usina' ? 'usinas' : tab;
+  const conta = (k) => (k === 'validacao' ? nErr + nAl : k === 'analise' ? r.linhas.length : k === 'duplicados' ? nDup : 0);
+  const badge = (n, cls = '') => (n ? `<span class="count ${cls}">${nf0.format(n)}</span>` : '');
+  const extras = TABS.filter(([k]) => !ABAS_PRINCIPAIS.includes(k));
+  const extraAtiva = extras.find(([k]) => k === abaAtual);
+  const pendencias = nErr + nDup;
+  const metodoTxt = r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica';
   c.innerHTML = `
     <div class="page-head">
       <h1>${MODULO_NOVO}</h1>
-      <span class="sub">${esc(state.fonte === 'base' && state.banco?.empresa === '*' ? 'Todas as empresas' : state.entrada.usinas[0]?.cliente || '')} · competência ${compBR(r.competencia)} · ${r.usinas.length} usinas · projeção ${r.params.horizonteMeses} meses</span>
-      ${tab === 'vigente' ? '<span class="method-tag vigente" title="Rateio em vigor na base">Em vigor na base</span>' : `<span class="method-tag" title="Método de cálculo do percentual">${r.params.metodo === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'}</span><span class="method-tag sugestao" title="O rateio novo só vale depois de protocolado e aprovado pela distribuidora">Sugestão · vale após aprovação</span>`}
+      <span class="sub">${esc(state.fonte === 'base' && state.banco?.empresa === '*' ? 'Todas as empresas' : state.entrada.usinas[0]?.cliente || '')} · ${compBR(r.competencia)} · ${r.usinas.length} usinas</span>
+      ${tab === 'vigente' ? `<span class="method-tag vigente" tabindex="0" title="${esc(`Rateio em vigor na base: foto ${state.banco?.competenciaDados ? compBR(state.banco.competenciaDados) : '—'}${state.banco?.atualizadoEm ? `, lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}. Mesmos números do relatório Unidade Rateio GD da base, sem ajuste. As outras abas mostram a sugestão, que só vale depois de protocolada e aprovada pela distribuidora.`)}">Em vigor na base</span>` : `<span class="method-tag sugestao" tabindex="0" title="${metodoTxt} · projeção de ${r.params.horizonteMeses} meses · vale após protocolo e aprovação da distribuidora">Sugestão</span>`}
       <div class="actions">
-        <button class="btn" id="btnImportar">⇪ Importar export da base</button>
-        <button class="btn primary" id="btnDossie" title="Prontuário do rateio: indicadores do rateio atual, da fórmula clássica e do otimizado, gráficos, previsões e conduta">⇩ Exportar PDF</button>
-        <div class="dropdown" id="ddExport"><button class="btn" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">Mais formatos ▾</button>
-          <div class="dropdown-menu" id="ddExportMenu">
-            <button data-exp="dossie">Dossiê executivo (PDF)<small>Prontuário do rateio: atual × clássico × otimizado, gráficos e conduta</small></button>
-            <button data-exp="planilha">Planilha do rateio (Excel)<small>Resumo · Análise do Rateio (com filtro) · Notas · Validação</small></button>
-            <button data-exp="distribuidora">Lista para a distribuidora (Excel)<small>Uma aba por usina: instalação e percentual</small></button>
-            <button data-exp="json">Resultado completo (JSON)<small>Para integração / auditoria</small></button>
+        <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
+          <div class="dropdown-menu" id="ddExportMenu" role="menu">
+            <button role="menuitem" data-exp="dossie" title="Prontuário: atual × clássico × otimizado, gráficos e conduta">Dossiê (PDF)</button>
+            <button role="menuitem" data-exp="planilha" title="Resumo · Análise do Rateio (com filtro) · Notas · Validação">Planilha (Excel)</button>
+            <button role="menuitem" data-exp="distribuidora" title="Uma aba por usina: instalação e percentual">Distribuidora (Excel)</button>
+            <button role="menuitem" data-exp="json" title="Resultado completo, para integração e auditoria">JSON</button>
+            <hr>
+            <button role="menuitem" id="btnImportar" title="Excel (abas Usinas e UCs) ou JSON; processado no navegador">⇪ Importar</button>
           </div></div>
       </div>
     </div>
-    <nav class="tabs" aria-label="Telas do rateio">${TABS.map(([k, n]) => `<a href="#/rateio/${k}" ${tab === k || (tab === 'usina' && k === 'usinas') ? 'class="active" aria-current="page"' : ''}>${n}${k === 'validacao' && nErr + nAl ? `<span class="count">${nErr + nAl}</span>` : ''}${k === 'analise' ? `<span class="count">${nf0.format(r.linhas.length)}</span>` : ''}${k === 'duplicados' && duplicadosNaFoto().length ? `<span class="count">${duplicadosNaFoto().length}</span>` : ''}</a>`).join('')}</nav>
+    <nav class="tabs" aria-label="Telas do rateio"><div class="tabs-lista">${TABS.filter(([k]) => ABAS_PRINCIPAIS.includes(k)).map(([k, n, l]) => `<a href="#/rateio/${k}" title="${esc(l)}" ${abaAtual === k ? 'class="active" aria-current="page"' : ''}>${n}${badge(conta(k))}</a>`).join('')}</div>
+      <div class="dropdown tab-mais" id="ddMais"><button type="button" class="${extraAtiva ? 'active' : ''}" aria-haspopup="true" aria-expanded="false" aria-controls="ddMaisMenu" ${extraAtiva ? 'aria-current="page"' : ''}>${extraAtiva ? extraAtiva[1] : 'Mais'}${extraAtiva ? '' : badge(pendencias, 'alerta')} ▾</button>
+        <div class="dropdown-menu" id="ddMaisMenu" role="menu">${extras.map(([k, n, l]) => `<a role="menuitem" href="#/rateio/${k}" title="${esc(l)}" ${abaAtual === k ? 'class="sel"' : ''}>${n}${badge(conta(k), k === 'validacao' && nErr ? 'alerta' : k === 'duplicados' ? 'alerta' : '')}</a>`).join('')}</div></div></nav>
     <div id="tab"></div>`;
   const el = $('#tab');
   atualizarSino();
   ({ vigente: telaVigente, visao, usinas: telaUsinas, agressoras: telaAgressoras, usina: () => telaUsina(decodeURIComponent(parts.slice(2).join('/'))), analise, projecao, previsao, concessoes, validacao, duplicados: telaDuplicados, dados }[tab] || visao)(el);
-  $('#btnImportar').onclick = () => $('#fileInput').click();
-  $('#btnDossie').onclick = () => exportarDossie();
-  const dd = $('#ddExport');
-  const botaoDd = dd.firstElementChild;
-  botaoDd.onclick = (e) => {
-    e.stopPropagation();
-    const aberto = dd.classList.toggle('open');
-    botaoDd.setAttribute('aria-expanded', String(aberto));
-    if (aberto) $('[data-exp]', dd)?.focus();
-  };
-  dd.onkeydown = (e) => {
-    const itens = $$('[data-exp]', dd);
-    const i = itens.indexOf(document.activeElement);
-    if (e.key === 'Escape') { fecharMenus(); botaoDd.focus(); }
-    else if (e.key === 'ArrowDown' && dd.classList.contains('open')) { e.preventDefault(); itens[(i + 1) % itens.length].focus(); }
-    else if (e.key === 'ArrowUp' && dd.classList.contains('open')) { e.preventDefault(); itens[(i - 1 + itens.length) % itens.length].focus(); }
-  };
-  $$('[data-exp]', dd).forEach((b) => (b.onclick = () => { fecharMenus(); exportar(b.dataset.exp); }));
+  ligarDropdown($('#ddExport'), (b) => (b.id === 'btnImportar' ? $('#fileInput').click() : exportar(b.dataset.exp)));
+  ligarDropdown($('#ddMais'));
 }
 function fecharMenus() {
   $$('.dropdown.open').forEach((d) => { d.classList.remove('open'); d.firstElementChild?.setAttribute('aria-expanded', 'false'); });
 }
 document.addEventListener('click', fecharMenus);
 
-const METODO_PREV = { perfil_estimado: 'Estimada × performance', mesmo_mes_ano_anterior: 'Mesmo mês do ano anterior', indice_sazonal: 'Índice sazonal', sem_dados: 'Sem histórico' };
+const METODO_PREV = { perfil_estimado: 'Estimada × performance', mesmo_mes_ano_anterior: 'Mesmo mês ano anterior', indice_sazonal: 'Índice sazonal', climatologia_tipo_uf: 'Climatologia (tipo/UF)', perfil_proprio: 'Perfil próprio', misto: 'Misto', sem_dados: 'Sem histórico' };
 /** Previsão de injeção por usina (vem do servidor: histórico da base + sazonalidade). */
 function previsao(el) {
   const lista = state.fonte === 'base' ? state.banco?.previsao || [] : [];
   if (!lista.length) {
-    el.innerHTML = `<div class="card"><div class="card-b"><p>A previsão usa o histórico de injeção guardado da base (até 24 meses) e aparece assim que houver dados coletados.</p>
-      <p class="note">Com dados fictícios a projeção de saldo usa a média em todos os meses.</p></div></div>`;
+    el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem histórico de injeção</b>${ajuda('A previsão usa o histórico de injeção guardado da base (até 24 meses) e aparece assim que houver dados coletados. Com dados fictícios a projeção de saldo usa a média em todos os meses.')}</div></div>`;
     return;
   }
   const meses = lista[0].meses.map((m) => m.competencia);
@@ -280,19 +300,20 @@ function previsao(el) {
   const max = Math.max(...tot.map((t) => t[2]), 1);
   const alertas = lista.flatMap((u) => u.alertas.map((a) => [u.nome, a]));
   el.innerHTML = `
-    <div class="kpis">${tot.map((t, k) => `<div class="card kpi"><div class="lbl">${compBR(meses[k])}</div><div class="val">${mwh(t[0])} <small>MWh</small></div><div class="from">faixa ${mwh(t[1])}–${mwh(t[2])}${t[3] ? ` · estimada ${mwh(t[3])}` : ''}</div></div>`).join('')}</div>
-    <div class="card"><div class="card-h"><h2>Injeção prevista · todas as usinas</h2><span class="hint">barra = previsão; traço = faixa de 80% (p10–p90)</span></div><div class="card-b">
+    <div class="kpis">${tot.slice(0, 3).map((t, k) => `<div class="card kpi"><div class="lbl">${compBR(meses[k])}</div><div class="val">${mwh(t[0])} <small>MWh</small></div><div class="from" title="Faixa de 80% (p10–p90)${t[3] ? ` · estimada da base ${mwh(t[3])} MWh` : ''}">${mwh(t[1])}–${mwh(t[2])}</div></div>`).join('')}
+      ${tot.length > 3 ? kpi(`${tot.length} meses`, `${mwh(tot.reduce((a, t) => a + t[0], 0))} <small>MWh</small>`, `${mwh(tot.reduce((a, t) => a + t[1], 0))}–${mwh(tot.reduce((a, t) => a + t[2], 0))}`, null, 'accent', `Injeção prevista somada de ${compBR(meses[0])} a ${compBR(meses.at(-1))}; faixa de 80% (p10–p90) somada.`) : ''}</div>
+    <div class="card"><div class="card-h"><h2>Injeção prevista · MWh${ajuda('Todas as usinas. Barra = previsão; traço = faixa de 80% (p10–p90). Método: estimada da base × performance mediana dos últimos 12 meses (sem meses fora da curva); sem estimada, mesmo mês do ano anterior com tendência; sem histórico, índice sazonal. Mês zerado seguido de mês acumulado é dividido entre os dois. É estimativa, não garantia.')}</h2></div><div class="card-b">
       <div class="prev-barras" role="img" aria-label="Injeção prevista por mês">${tot.map((t, k) => `<div class="pb" title="${compBR(meses[k])}: ${mwh(t[0])} MWh (${mwh(t[1])}–${mwh(t[2])})">
         <div class="pb-area"><span class="pb-faixa" style="bottom:${(t[1] / max) * 100}%;height:${((t[2] - t[1]) / max) * 100}%"></span><span class="pb-bar" style="height:${(t[0] / max) * 100}%"></span></div>
         <b>${mwh(t[0])}</b><small>${compBR(meses[k])}</small></div>`).join('')}</div>
     </div></div>
-    <div class="card"><div class="card-h"><h2>Por usina (MWh)</h2><span class="hint">a projeção de saldo já usa estes valores mês a mês</span></div><div class="card-b"><div class="grid-wrap"><table class="grid">
-      <thead><tr><th>Usina</th><th>Método</th><th class="num">Performance</th><th class="num">Meses</th>${meses.map((m) => `<th class="num">${compBR(m)}</th>`).join('')}</tr></thead>
+    <div class="card"><div class="card-h"><h2>Por usina · MWh${ajuda('A projeção de saldo já usa estes valores mês a mês.')}</h2></div><div class="card-b"><div class="grid-wrap"><table class="grid">
+      <thead><tr><th>Usina</th><th>Método</th><th class="num" title="Performance">Perf.</th><th class="num" title="Meses de histórico usados">Meses</th>${meses.map((m) => `<th class="num">${compBR(m)}</th>`).join('')}</tr></thead>
       <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(METODO_PREV[u.metodo] || u.metodo)}</td><td class="num">${u.fatorPerformance == null ? '—' : pct(u.fatorPerformance)}</td><td class="num">${u.mesesUsados}</td>
         ${u.meses.map((m) => `<td class="num" title="faixa ${mwh(m.p10Kwh)}–${mwh(m.p90Kwh)} MWh">${mwh(m.previstaKwh)}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div></div></div>
-    ${alertas.length ? `<div class="card"><div class="card-h"><h2>Alertas da previsão</h2></div><div class="card-b"><ul class="note">${alertas.map(([n, a]) => `<li><b>${esc(n)}</b>: ${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
-    <p class="note">Método: estimada da base × performance mediana dos últimos 12 meses (sem meses fora da curva); sem estimada, mesmo mês do ano anterior com tendência; sem histórico, índice sazonal. Mês zerado seguido de mês acumulado é dividido entre os dois. É estimativa, não garantia.</p>`;
+    ${alertas.length ? `<div class="card"><div class="card-h"><h2>Alertas</h2><span class="count alerta">${alertas.length}</span></div><div class="card-b"><ul class="note">${alertas.map(([n, a]) => `<li><b>${esc(n)}</b>: ${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
+`;
 }
 
 function telaExistente(sl) {
@@ -305,8 +326,9 @@ function telaExistente(sl) {
 }
 
 // ---------------------------------------------------------------- componentes
-function kpi(lbl, val, from, delta, cls = '', ajuda = '') {
-  return `<div class="card kpi ${cls}"><div class="lbl">${lbl}${ajuda ? ` <span class="ajuda" tabindex="0" role="img" aria-label="${esc(ajuda)}" title="${esc(ajuda)}">ⓘ</span>` : ''}</div><div class="val">${val}</div>${from ? `<div class="from">${from}</div>` : ''}${delta ? `<div class="delta ${delta.c}">${delta.t}</div>` : ''}</div>`;
+function kpi(lbl, val, from, delta, cls = '', ajudaKpi = '') {
+  const ajudaTxt = () => ajuda(ajudaKpi);
+  return `<div class="card kpi ${cls}"><div class="lbl">${lbl}${ajudaTxt(ajuda)}</div><div class="val">${val}</div>${from ? `<div class="from">${from}</div>` : ''}${delta ? `<div class="delta ${delta.c}">${delta.t}</div>` : ''}</div>`;
 }
 function cargaBar(atual, novo, min) {
   const sc = (v) => Math.max(0, Math.min(v / 1.2, 1)) * 100;
@@ -349,7 +371,7 @@ function barras(el, labels, a, b, opts = {}) {
   });
   svg += '</svg>';
   el.innerHTML = `<div class="chart">${svg}</div><div class="legend"><span><i style="background:var(--series-atual)"></i>${opts.na || 'Rateio atual'}</span><span><i style="background:var(--series-novo)"></i>${opts.nb || 'Novo rateio'}</span></div>
-  <details class="tableview"><summary>Ver tabela</summary><table class="grid"><thead><tr><th>Mês</th><th class="num">${opts.na || 'Atual'}</th><th class="num">${opts.nb || 'Novo'}</th></tr></thead><tbody>${labels.map((l, i) => `<tr><td>${l}</td><td class="num">${nf1.format(a[i] / (opts.div || 1))}</td><td class="num">${nf1.format(b[i] / (opts.div || 1))}</td></tr>`).join('')}</tbody></table></details>`;
+  ${opts.semTabela ? '' : `<details class="tableview"><summary>Ver tabela</summary><table class="grid"><thead><tr><th>Mês</th><th class="num">${opts.na || 'Atual'}</th><th class="num">${opts.nb || 'Novo'}</th></tr></thead><tbody>${labels.map((l, i) => `<tr><td>${l}</td><td class="num">${nf1.format(a[i] / (opts.div || 1))}</td><td class="num">${nf1.format(b[i] / (opts.div || 1))}</td></tr>`).join('')}</tbody></table></details>`}`;
   const tip = $('#tooltip');
   $$('.hit', el).forEach((h) => {
     h.onmousemove = (e) => {
@@ -368,7 +390,7 @@ function niceMax(v) {
 }
 
 // ---------------------------------------------------------------- telas
-const NOME_METODO = { classico: 'Fórmula clássica (padrão ALFA)', otimizado: 'Otimizado (water-filling)' };
+const NOME_METODO = { classico: 'Clássica', otimizado: 'Otimizado' };
 /** Os dois métodos com os mesmos dados: eficiência, saldo parado, consumo descoberto e crédito convertido. */
 function cardComparacao(r) {
   if (!state.alt) return '';
@@ -376,10 +398,10 @@ function cardComparacao(r) {
   const [cl, ot] = a.metodo === 'classico' ? [a, b] : [b, a];
   const mwhC = (v) => nf0.format(Math.round(v / 1000));
   const linhas = [
-    ['Eficiência do crédito', (k) => pct(k.eficienciaNova), (k) => k.eficienciaNova, 1],
-    [`Saldo parado em ${r.params.horizonteMeses} meses (MWh)`, (k) => mwhC(k.saldoFimUniversoNovoKwh), (k) => k.saldoFimUniversoNovoKwh, -1],
-    ['Consumo sem crédito (MWh)', (k) => mwhC(k.descobertoNovoKwh), (k) => k.descobertoNovoKwh, -1],
-    ['Crédito parado → desconto', (k) => brl.format(k.saldoConvertidoRs), (k) => k.saldoConvertidoRs, 1],
+    ['Eficiência', (k) => pct(k.eficienciaNova), (k) => k.eficienciaNova, 1],
+    [`Saldo em ${r.params.horizonteMeses} meses · MWh`, (k) => mwhC(k.saldoFimUniversoNovoKwh), (k) => k.saldoFimUniversoNovoKwh, -1],
+    ['Sem crédito · MWh', (k) => mwhC(k.descobertoNovoKwh), (k) => k.descobertoNovoKwh, -1],
+    ['Saldo → desconto', (k) => brl.format(k.saldoConvertidoRs), (k) => k.saldoConvertidoRs, 1, `Saldo parado que passa a ser usado em ${r.params.horizonteMeses} meses. Não é economia nova: antecipa o uso do saldo. Tarifa de cada UC; tarifa implausível da base vale a mediana da distribuidora.`],
   ];
   const ganho = (ot.kpis.eficienciaNova - cl.kpis.eficienciaNova) * 100;
   const melhor = (f, dir) => { const d = (f(ot.kpis) - f(cl.kpis)) * dir; return d > 1e-9 ? 'ot' : d < -1e-9 ? 'cl' : ''; };
@@ -393,11 +415,12 @@ function cardComparacao(r) {
       ? `O otimizado aproveita ${nf1.format(ganho)} p.p. a mais do crédito gerado, com as mesmas UCs, ações e regras ALFA. A fórmula clássica continua o padrão da planilha.`
       : `A fórmula clássica aproveita ${nf1.format(-ganho)} p.p. a mais nestes dados.`;
   const outro = state.alt.metodo;
-  return `<div class="card comp"><div class="card-h"><h2>Comparação de métodos</h2><span class="hint">mesmos dados, mesmas regras; muda só o cálculo do percentual</span>
-    <button class="btn sm right" id="btnTrocaMetodo" data-m="${outro}">Usar ${outro === 'otimizado' ? 'o otimizado' : 'a fórmula clássica'}</button></div>
-    <div class="card-b"><div class="grid-wrap"><table class="grid"><thead><tr><th></th><th class="num" style="white-space:normal">${NOME_METODO.classico}${a.metodo === 'classico' ? ' · em uso' : ''}</th><th class="num" style="white-space:normal">${NOME_METODO.otimizado}${a.metodo === 'otimizado' ? ' · em uso' : ''}</th></tr></thead>
-    <tbody>${linhas.map(([n, fmt, f, dir]) => { const m = melhor(f, dir); return `<tr><td style="white-space:normal;min-width:130px">${n}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="note">${leitura}</p></div></div>`;
+  const selo = Math.abs(ganho) < 0.05 ? '' : `<span class="tag-ganho">${ganho > 0 ? 'Otimizado' : 'Clássica'} +${nf1.format(Math.abs(ganho))} p.p.</span>`;
+  const emUso = (m) => (a.metodo === m ? ' <span class="em-uso">em uso</span>' : '');
+  return `<div class="card comp"><div class="card-h"><h2>Métodos${ajuda(`Mesmos dados e regras ALFA; muda só o cálculo do percentual. Clássica = fórmula padrão ALFA (L/M/N); Otimizado = water-filling. ${leitura}`)}</h2>${selo}
+    <button class="btn sm right" id="btnTrocaMetodo" data-m="${outro}">Usar ${outro === 'otimizado' ? 'otimizado' : 'clássica'}</button></div>
+    <div class="grid-wrap"><table class="grid comp-tab"><thead><tr><th></th><th class="num">${NOME_METODO.classico}${emUso('classico')}</th><th class="num">${NOME_METODO.otimizado}${emUso('otimizado')}</th></tr></thead>
+    <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const m = melhor(f, dir); return `<tr><td>${n}${ajuda(t)}</td><td class="num ${m === 'cl' ? 'melhor' : ''}">${fmt(cl.kpis)}</td><td class="num ${m === 'ot' ? 'melhor' : ''}">${fmt(ot.kpis)}</td></tr>`; }).join('')}</tbody></table></div></div>`;
 }
 /** Cenário Estável × regra ALFA, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
 function cardEstavel(r) {
@@ -410,14 +433,14 @@ function cardEstavel(r) {
   const periodo = `${String(ini.getUTCMonth() + 1).padStart(2, '0')}/${ini.getUTCFullYear()} a ${compBR(fim)}`;
   const mwhC = (v) => nf1.format(v / 1000);
   const col = (c, k, n) => ({ c, k, n });
-  const cols = [col(bt.atual, null, 'Rateio atual (base)'), col(bt.novo, e.tim.kpis, `Novo · regra ALFA${e.emUso ? '' : ' · em uso'}`), col(be.novo, e.estavel.kpis, `Novo · Estável${e.emUso ? ' · em uso' : ''}`)];
+  const cols = [col(bt.atual, null, 'Atual'), col(bt.novo, e.tim.kpis, `Regra ALFA${e.emUso ? '' : ' <span class="em-uso">em uso</span>'}`), col(be.novo, e.estavel.kpis, `Estável${e.emUso ? ' <span class="em-uso">em uso</span>' : ''}`)];
   const linhas = [
-    ['Crédito convertido em desconto no mês (R$/mês)', (x) => brl.format(x.c.economiaRsMes), (x) => x.c.economiaRsMes, 1],
-    ['Pior mês do período (R$)', (x) => brl.format(x.c.economiaRsPiorMes), (x) => x.c.economiaRsPiorMes, 1],
-    ['Crédito que sobrou e virou saldo (MWh/mês)', (x) => mwhC(x.c.sobraKwhMes), (x) => x.c.sobraKwhMes, -1],
-    ['Crédito em UCs de consumo estável', (x) => pct(x.c.creditoEmEstaveis), (x) => x.c.creditoEmEstaveis, 1],
-    ['Carga dos contratos', (x) => pct(x.k ? x.k.cargaNova : r.kpis.cargaAtual), null, 0],
-    ['UCs incluídas', (x) => (x.k ? nf0.format(x.k.incluidas) : '—'), null, 0],
+    ['Desconto · R$/mês', (x) => brl.format(x.c.economiaRsMes), (x) => x.c.economiaRsMes, 1, 'Crédito convertido em desconto no mês'],
+    ['Pior mês · R$', (x) => brl.format(x.c.economiaRsPiorMes), (x) => x.c.economiaRsPiorMes, 1, 'Pior mês do período'],
+    ['Sobra · MWh/mês', (x) => mwhC(x.c.sobraKwhMes), (x) => x.c.sobraKwhMes, -1, 'Crédito que sobrou e virou saldo'],
+    ['Em UCs estáveis', (x) => pct(x.c.creditoEmEstaveis), (x) => x.c.creditoEmEstaveis, 1, 'Crédito em UCs de consumo estável'],
+    ['Carga', (x) => pct(x.k ? x.k.cargaNova : r.kpis.cargaAtual), null, 0, 'Carga dos contratos'],
+    ['UCs incluídas', (x) => (x.k ? nf0.format(x.k.incluidas) : '—'), null, 0, ''],
   ];
   const melhorIdx = (f, dir) => {
     if (!f || !dir) return -1;
@@ -431,21 +454,21 @@ function cardEstavel(r) {
     : dif > 0
       ? `No consumo real de ${periodo}, o Estável converteria ${brl.format(dif)}/mês a mais em desconto (${brl.format(dif * bt.meses)} no período) que a regra ALFA, com as mesmas regras e a mesma carga mínima: muda só a ordem de escolha das UCs que completam a carga (as de consumo estável primeiro).`
       : `No consumo real de ${periodo}, a regra ALFA converte ${brl.format(-dif)}/mês a mais que o Estável: mantenha a regra ALFA.`;
-  return `<div class="card comp"><div class="card-h"><h2>Cenário Estável · comparação em R$</h2><span class="hint">rateio aplicado ao consumo real de ${periodo} · ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável (variação ≤ ${pct(r.params.cvEstavel)})</span>
-    <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra ALFA' : 'Usar o cenário Estável'}</button></div>
-    <div class="card-b"><div class="table-wrap"><table class="grid"><thead><tr><th></th>${cols.map((c) => `<th class="num">${c.n}</th>`).join('')}</tr></thead>
-    <tbody>${linhas.map(([n, fmt, f, dir]) => { const b = melhorIdx(f, dir); return `<tr><td style="white-space:normal;min-width:150px">${n}</td>${cols.map((c, i) => `<td class="num ${i === b ? 'melhor' : ''}">${fmt(c)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
-    <p class="note">${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.</p></div></div>`;
+  const selo = Math.abs(dif) < 1 ? '' : `<span class="tag-ganho">${dif > 0 ? 'Estável' : 'Regra ALFA'} +${brl.format(Math.abs(dif))}/mês</span>`;
+  return `<div class="card comp"><div class="card-h"><h2>Cenário Estável${ajuda(`Rateio aplicado ao consumo real de ${periodo}; ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável (variação ≤ ${pct(r.params.cvEstavel)}). ${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.`)}</h2>${selo}
+    <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra ALFA' : 'Usar Estável'}</button></div>
+    <div class="table-wrap"><table class="grid comp-tab"><thead><tr><th></th>${cols.map((c) => `<th class="num">${c.n}</th>`).join('')}</tr></thead>
+    <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const b = melhorIdx(f, dir); return `<tr><td${t ? ` title="${esc(t)}"` : ''}>${n}</td>${cols.map((c, i) => `<td class="num ${i === b ? 'melhor' : ''}">${fmt(c)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
 /** Parecer executivo: manchete, 4 números que decidem e recomendações em ordem de impacto. */
 function cardParecer(r) {
   const pe = parecerExecutivo(r, curvaAgressoras(r, state.alt?.res || null));
   const PRIO = { alta: 'Alta', media: 'Média', baixa: 'Baixa' };
   return `<section class="card parecer" aria-labelledby="parecerTit">
-    <div class="parecer-topo"><span class="parecer-rot">Parecer executivo · ${compBR(r.competencia)}</span><h2 id="parecerTit">${esc(pe.manchete)}</h2></div>
-    <div class="parecer-kpis">${pe.kpis.map((x) => `<div class="pk ${x.tom}"><span class="pk-rot">${esc(x.rotulo)}</span><b class="pk-val">${esc(x.valor)}${x.unidade ? `<small>${esc(x.unidade)}</small>` : ''}</b><span class="pk-apoio">${esc(x.apoio)}</span></div>`).join('')}</div>
-    <div class="parecer-recs"><h3>Próximas ações</h3>
-      <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><div class="rec-txt"><a href="#/rateio/${x.aba}"><b>${esc(x.titulo)}</b></a><span>${esc(x.detalhe)}</span></div><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('') || '<li class="rec baixa"><div class="rec-txt"><b>Nada pendente</b></div></li>'}</ol></div>
+    <div class="parecer-topo"><h2 id="parecerTit">${esc(pe.manchete)}</h2></div>
+    <div class="parecer-kpis">${pe.kpis.map((x) => `<div class="pk ${x.tom}"><span class="pk-rot">${esc(x.rotulo)}${ajuda(x.ajuda)}</span><b class="pk-val">${esc(x.valor)}${x.unidade ? `<small>${esc(x.unidade)}</small>` : ''}</b><span class="pk-apoio">${esc(x.apoio)}</span></div>`).join('')}</div>
+    ${pe.recomendacoes.length ? `<div class="parecer-recs"><h3>Ações</h3>
+      <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><a class="rec-txt" href="#/rateio/${x.aba}" title="${esc(x.detalhe)}"><b>${esc(x.titulo)}</b></a><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('')}</ol></div>` : ''}
   </section>`;
 }
 function visao(el) {
@@ -459,23 +482,19 @@ function visao(el) {
   ];
   el.innerHTML = `
   ${cardParecer(r)}
-  <h2 class="secao-tit">Indicadores</h2>
-  <div class="kpis">
-
-    ${kpi('Aproveitamento do crédito', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)}`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, 'accent', 'Crédito compensado no mês ÷ crédito gerado. O que sobra vira saldo (vale 60 meses).')}
+  <div class="kpis kpis-sec">
+    ${kpi('Aproveitamento', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)}`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, '', 'Aproveitamento do crédito: crédito compensado no mês ÷ crédito gerado. O que sobra vira saldo (vale 60 meses).')}
     ${kpi(`Saldo em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} · hoje ${mwh(k.saldoAtualKwh)}`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? '−' : '+'}${mwh(Math.abs(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh))} MWh` }, '', 'Mesmo universo de UCs nos dois cenários (inclui as UCs retiradas, que consomem o próprio saldo).')}
-    ${kpi('Saldo usado → desconto', brl.format(k.saldoConvertidoRs), `em ${p.horizonteMeses} meses`, null, '', 'Saldo parado que passa a ser usado. Não é economia nova: antecipa o uso do saldo. Tarifa de cada UC; tarifa implausível da base vale a mediana da distribuidora.')}
-    ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas}</span> · <span class="down">−${k.zeradas}</span> · ${k.realocadas} transf.` })}
-
+    ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas}</span> · <span class="down">−${k.zeradas}</span> · ${k.realocadas} transf.` }, '', 'Incluídas · zeradas · transferidas')}
   </div>
-  ${cardComparacao(r)}
-  ${cardEstavel(r)}
   <div class="grid-2">
-    <div class="card"><div class="card-h"><h2>Saldo de créditos em ${p.horizonteMeses} meses: rateio atual × novo rateio (MWh)</h2><span class="hint">UCs do rateio em cada cenário · ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas</span></div><div class="card-b" id="chTotal"></div></div>
-    <div class="card"><div class="card-h"><h2>Pontos de atenção</h2><span class="hint">${alertas.length}</span></div><div class="card-b alerts" style="max-height:330px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}"><div><div class="t">${esc(a.t)}</div>${esc(a.d)}</div></div>`).join('') || '<div class="muted">Nenhum ponto de atenção.</div>'}</div></div>
+    <div class="card"><div class="card-h"><h2>Saldo projetado · MWh${ajuda(`Saldo de créditos em ${p.horizonteMeses} meses, rateio atual × novo, com as UCs do rateio em cada cenário. ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas.`)}</h2></div><div class="card-b" id="chTotal"></div></div>
+    <div class="stack">
+      ${cardComparacao(r)}
+      <div class="card"><div class="card-h"><h2>Atenção</h2>${alertas.length ? `<span class="count alerta">${alertas.length}</span>` : ''}</div><div class="card-b alerts" style="max-height:260px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}" title="${esc(a.d)}"><div><div class="t">${esc(a.t)}</div><div class="alert-d">${esc(a.d)}</div></div></div>`).join('') || '<div class="muted">Nada pendente</div>'}</div></div>
+    </div>
   </div>
-  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas</h2><span class="hint">barra laranja = carga nova · traço azul = carga atual · marca = mínimo ${pct(p.cargaMinima)}</span></div>
-  <div class="table-wrap">${tabelaUsinas(r.usinas)}</div></div>`;
+  ${cardEstavel(r)}`;
   barras($('#chTotal'), tot.pontos.map((x) => x.mes), tot.pontos.map((x) => x.saldoAtualKwh), tot.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', titulo: 'Saldo projetado' });
   bindUsinaRows(el);
   const bt = $('#btnTrocaMetodo', el);
@@ -497,44 +516,43 @@ function ponteVigente() {
   const novas = r.linhas.filter((l) => l.motivo === 'novaSemSaldo').length;
   return { base: f.linhas, lidas: dobase.length, fora: fora.length, foraComSaldo: fora.filter((u) => Math.abs(u.saldoKwh) > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
 }
-const ok = (b) => (b ? '<span class="pill ok">✓ confere</span>' : '<span class="pill erro">✕ não confere</span>');
+const ok = (b) => (b ? '<span class="pill ok">✓</span>' : '<span class="pill erro">✕ não confere</span>');
 function telaVigente(el) {
   const f = fotoVigente();
-  if (!f) { el.innerHTML = '<div class="card"><div class="card-b"><p class="note">Sem foto da base guardada: clique em <b>Atualizar</b> ou em "Coletar agora" para ler a base.</p></div></div>'; return; }
+  if (!f) { el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem foto da base</b>${ajuda('Use Dados ▾ → Atualizar ou Coletar agora para ler a base.')}</div></div>`; return; }
   const b = state.banco, pt = ponteVigente();
   const fechaPonte = pt.base - pt.fora + pt.novas === pt.sugestao;
   const somaOk = f.porUsina.filter((u) => Math.abs(u.somaPct - 100) <= 0.05).length;
+  const conf = [
+    ['Lidas = usadas', 'Linhas lidas da base = linhas usadas no cálculo', `${nf0.format(pt.base)} = ${nf0.format(pt.lidas)}`, ok(pt.base === pt.lidas)],
+    ...(f.negativos?.linhas ? [['Saldo sem sinal', 'Saldo sem o sinal (export) = com o sinal + 2 × negativos', `${nf0.format(Math.round(f.saldoAbsKwh))} = ${nf0.format(Math.round(f.saldoKwh))} + ${nf0.format(Math.round(-2 * f.negativos.kwh))}`, ok(Math.abs(f.saldoAbsKwh - (f.saldoKwh - 2 * f.negativos.kwh)) < 1)]] : []),
+    ['Soma 100%', 'Usinas com rateio somando 100% na base', `${somaOk} de ${f.usinas}`, somaOk === f.usinas ? ok(true) : `<span class="pill alerta" title="Soma diferente de 100% está assim no próprio base">⚠ ${f.usinas - somaOk} fora</span>`],
+    ['Com rateio fora', 'Toda linha com rateio na base está na sugestão', nf0.format(pt.foraComRateio), ok(pt.foraComRateio === 0)],
+    ['Ponte fecha', 'Ponte base → sugestão fecha', `${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(fechaPonte)],
+  ];
   el.innerHTML = `
-  <div class="vig-faixa"><b>Rateio em vigor na base</b> · foto ${compBR(b.competenciaDados)}${b.atualizadoEm ? ` · lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''} · mesmos números do relatório <b>Unidade Rateio GD</b>, sem nenhum ajuste. As outras abas mostram a <b>sugestão</b> de rateio novo, que só vale depois de protocolada e aprovada pela distribuidora.</div>
   <div class="kpis">
     ${kpi('Usinas', nf0.format(f.usinas), '')}
     ${kpi('Linhas', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com rateio`, null, 'accent', 'Linhas da tela Unidade Rateio GD da base.')}
     ${kpi('UCs distintas', nf0.format(f.ucsDistintas), f.emMaisDeUmaUsina ? `${nf0.format(f.emMaisDeUmaUsina)} em 2+ usinas` : '')}
-    ${kpi('Saldo de créditos', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} ${f.negativos.linhas === 1 ? 'linha negativa' : 'linhas negativas'}` : '', null, '', `${nf0.format(Math.round(f.saldoAbsKwh ?? f.saldoKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
+    ${kpi('Saldo', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} negativa${f.negativos.linhas === 1 ? '' : 's'}` : '', null, '', `Saldo de créditos: ${nf0.format(Math.round(f.saldoAbsKwh ?? f.saldoKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
     ${kpi('Compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, '')}
   </div>
   <div class="grid-2">
-    <div class="card"><div class="card-h"><h2>Conferência com a base</h2></div><div class="card-b">
-      <table class="grid conf"><tbody>
-        <tr><td>Linhas lidas da base = linhas usadas no cálculo</td><td class="num">${nf0.format(pt.base)} = ${nf0.format(pt.lidas)}</td><td>${ok(pt.base === pt.lidas)}</td></tr>
-        ${f.negativos?.linhas ? `<tr><td>Saldo sem o sinal (export) = com o sinal + 2 × negativos</td><td class="num">${nf0.format(Math.round(f.saldoAbsKwh))} = ${nf0.format(Math.round(f.saldoKwh))} + ${nf0.format(Math.round(-2 * f.negativos.kwh))}</td><td>${ok(Math.abs(f.saldoAbsKwh - (f.saldoKwh - 2 * f.negativos.kwh)) < 1)}</td></tr>` : ''}
-        <tr><td>Usinas com rateio somando 100% na base</td><td class="num">${somaOk} de ${f.usinas}</td><td>${somaOk === f.usinas ? ok(true) : `<span class="pill alerta" title="Soma diferente de 100% está assim no próprio base">⚠ ${f.usinas - somaOk} fora de 100%</span>`}</td></tr>
-        <tr><td>Toda linha com rateio na base está na sugestão</td><td class="num">${nf0.format(pt.foraComRateio)} fora</td><td>${ok(pt.foraComRateio === 0)}</td></tr>
-        <tr><td>Ponte base → sugestão fecha</td><td class="num">${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}</td><td>${ok(fechaPonte)}</td></tr>
-      </tbody></table>
-    </div></div>
-    <div class="card"><div class="card-h"><h2>Da base para a sugestão</h2><span class="hint">linhas</span></div><div class="card-b">
+    <div class="card"><div class="card-h"><h2>base → sugestão · linhas${ajuda('Nenhuma UC com rateio na base sai da lista: as que zeram aparecem na sugestão com a ação "Zerar" e o motivo.')}</h2></div><div class="card-b">
       <div class="ponte">
-        <div class="pz"><small>Na base hoje</small><b>${nf0.format(pt.base)}</b></div>
-        <div class="pz menos"><small>Com 0% que ficam de fora</small><b>− ${nf0.format(pt.fora)}</b><span>${nf0.format(pt.foraComSaldo)} com saldo · ${nf0.format(pt.fora - pt.foraComSaldo)} sem saldo</span></div>
-        <div class="pz mais"><small>UCs novas (base de faturas)</small><b>+ ${nf0.format(pt.novas)}</b></div>
-        <div class="pz fim"><small>Na sugestão</small><b>${nf0.format(pt.sugestao)}</b>${fechaPonte ? '<span>✓ fecha</span>' : ''}</div>
+        <div class="pz"><small>base</small><b>${nf0.format(pt.base)}</b></div>
+        <div class="pz menos" title="Linhas com 0% que ficam de fora"><small>Saem (0%)</small><b>− ${nf0.format(pt.fora)}</b><span>${nf0.format(pt.foraComSaldo)} c/ saldo · ${nf0.format(pt.fora - pt.foraComSaldo)} s/ saldo</span></div>
+        <div class="pz mais" title="UCs novas da base de faturas"><small>Novas</small><b>+ ${nf0.format(pt.novas)}</b></div>
+        <div class="pz fim"><small>Sugestão</small><b>${nf0.format(pt.sugestao)}</b>${fechaPonte ? '<span>✓ fecha</span>' : ''}</div>
       </div>
-      <p class="note">Nenhuma UC com rateio na base sai da lista: as que zeram aparecem na sugestão com a ação "Zerar" e o motivo.</p>
     </div></div>
+    <div class="card"><div class="card-h"><h2>Conferência</h2>${conf.every((x) => !x[3].includes('erro') && !x[3].includes('alerta')) ? '<span class="pill ok">✓ tudo confere</span>' : ''}</div>
+      <table class="grid conf"><tbody>${conf.map(([n, t, v, st]) => `<tr title="${esc(t)}"><td>${n}</td><td class="num">${v}</td><td>${st}</td></tr>`).join('')}</tbody></table>
+    </div>
   </div>
-  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas · rateio em vigor</h2><span class="hint">clique na usina para ver a sugestão dela</span></div>
-  <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Linhas</th><th class="num">Com rateio</th><th class="num">Soma do rateio</th><th class="num">Saldo (MWh)</th><th class="num">Compensável (MWh/mês)</th></tr></thead><tbody>${f.porUsina
+  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas · em vigor${ajuda('Clique na usina para ver a sugestão dela.')}</h2></div>
+  <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Linhas</th><th class="num">Com rateio</th><th class="num" title="Soma do rateio">Soma</th><th class="num" title="Saldo, MWh">Saldo</th><th class="num" title="Compensável, MWh/mês">Compensável</th></tr></thead><tbody>${f.porUsina
     .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${nf0.format(u.linhas)}</td><td class="num">${nf0.format(u.comRateio)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? `<span class="pill ok">${pp(u.somaPct)}</span>` : `<span class="pill alerta">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh((u.saldoAbsKwh ?? u.saldoKwh))}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
     .join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${nf0.format(f.linhas)}</b></td><td class="num"><b>${nf0.format(f.comRateio)}</b></td><td></td><td class="num"><b>${mwh((f.saldoAbsKwh ?? f.saldoKwh))}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
   bindUsinaRows(el);
@@ -548,8 +566,8 @@ function curvaAbcSvg(itens) {
   const y = (v) => m.t + ih - v * ih;
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Curva ABC: perda acumulada por usina"><g class="axis">`;
   for (const v of [0, 0.25, 0.5, 0.75, 1]) svg += `<line class="${v ? 'grid-line' : 'baseline'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
-  for (const [v, t] of [[0.8, 'A: até 80% da perda'], [0.95, 'B: até 95%']]) svg += `<line class="ref" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text class="ref-t" x="${m.l + 6}" y="${y(v) - 4}">${t}</text>`;
-  svg += `<text x="${m.l + iw / 2}" y="${H - 6}" text-anchor="middle">usinas, da que mais custa para a que menos custa (${n})</text></g>`;
+  for (const [v, t] of [[0.8, 'A · 80%'], [0.95, 'B · 95%']]) svg += `<line class="ref" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text class="ref-t" x="${m.l + 6}" y="${y(v) - 4}">${t}</text>`;
+  svg += `<text x="${m.l + iw / 2}" y="${H - 6}" text-anchor="middle">usinas por perda (${n})</text></g>`;
   const pts = [`${m.l},${y(0)}`, ...itens.map((it, i) => `${x(i).toFixed(1)},${y(it.acumulado).toFixed(1)}`)];
   svg += `<path class="abc-area" d="M${pts.join(' L')} L${x(n - 1)},${y(0)} Z"/><path class="abc-linha" d="M${pts.join(' L')}"/>`;
   itens.forEach((it, i) => (svg += `<circle class="abc-pt c${it.classe}" cx="${x(i)}" cy="${y(it.acumulado)}" r="${n > 40 ? 3 : 4}"/><rect class="hit" data-i="${i}" x="${x(i) - iw / n}" y="${m.t}" width="${iw / n}" height="${ih}" fill="transparent"/>`));
@@ -565,35 +583,35 @@ function telaAgressoras(el) {
   const maxTop = Math.max(1, ...top.map((x) => Math.max(x.perdaAtualRs, x.perdaNovoRs)));
   const nA = k.usinasA;
   const metodoTxt = (m) => (m === 'otimizado' ? 'otimizado (water-filling)' : 'fórmula clássica');
+  const nota = `Perda evitável = consumo compensável pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa, medido em cada concessão com todas as UCs (a UC zerada ou liberada continua consumindo, então não vira economia). Redução = perda evitável a menos na usina. O consumo sem crédito acima da sobra é falta de geração (${nf0.format(total.faltaGeracaoAtualKwh / 1000)} MWh/mês hoje; ação: cobrar a geradora ou buscar mais GD) e o crédito que sobra vira saldo da própria ALFA; nenhum dos dois entra na perda. É estimativa, não garantia. * tarifa estimada. † UC com tarifa fora da faixa plausível na base (R$ ${nf2.format(TARIFA_MIN)}–${nf2.format(TARIFA_MAX)}/kWh ou mais de ${TARIFA_FATOR}× a mediana da distribuidora): no cálculo vale a mediana da distribuidora${total.ucsTarifaCorrigida ? ` (${nf0.format(total.ucsTarifaCorrigida)} UCs nesta competência)` : ''}; nada muda na base.`;
   el.innerHTML = `
     <div class="kpis">
-      ${kpi('Perda evitável hoje', `${brl.format(total.perdaAtualRs)} <small>/mês</small>`, 'consumo pago à distribuidora enquanto sobra crédito na mesma usina')}
-      ${kpi('Com o novo rateio', `${brl.format(total.perdaNovoRs)} <small>/mês</small>`, `método: ${metodoTxt(r.params.metodo)}`, total.perdaNovoRs < total.perdaAtualRs ? { c: 'up', t: `− ${brl.format(total.perdaAtualRs - total.perdaNovoRs)}/mês` } : null)}
-      ${kpi('Economia do novo rateio', `${brl.format(total.recuperavelRs)} <small>/mês</small>`, `consumo sem crédito a menos na concessão, contando as UCs que saem · média dos ${r.params.horizonteMeses} meses projetados (parte é saldo acumulado sendo usado)`, total.recuperavelRs > 0 ? { c: 'up', t: 'caixa a menos pago à distribuidora' } : { c: 'down', t: 'sem economia neste método' })}
-      ${kpi('Concentração', `${nA} <small>usina${nA === 1 ? '' : 's'}</small>`, `${pct(k.fracaoUsinas)} das usinas = ${pct(k.fracaoPerda)} da perda`)}
-      ${kpi('Saldo ocioso (estoque)', brl.format(total.saldoOciosoRs), `${mwhm(total.saldoOciosoKwh)} MWh acima de ${r.params.saldoMesesMax ?? 12} meses de consumo`)}
+      ${kpi('Perda hoje', `${brl.format(total.perdaAtualRs)} <small>/mês</small>`, '', null, '', 'Perda evitável hoje: consumo pago à distribuidora enquanto sobra crédito na mesma usina.')}
+      ${kpi('Perda nova', `${brl.format(total.perdaNovoRs)} <small>/mês</small>`, '', total.perdaNovoRs < total.perdaAtualRs ? { c: 'up', t: `− ${brl.format(total.perdaAtualRs - total.perdaNovoRs)}/mês` } : null, '', `Perda evitável com o novo rateio (método ${metodoTxt(r.params.metodo)}).`)}
+      ${kpi('Economia', `${brl.format(total.recuperavelRs)} <small>/mês</small>`, `média ${r.params.horizonteMeses} meses`, total.recuperavelRs > 0 ? null : { c: 'down', t: 'sem economia neste método' }, 'accent', `Economia do novo rateio: consumo sem crédito a menos na concessão, contando as UCs que saem · média dos ${r.params.horizonteMeses} meses projetados (parte é saldo acumulado sendo usado). Caixa a menos pago à distribuidora.`)}
+      ${kpi('Concentração', `${nA} <small>usina${nA === 1 ? '' : 's'}</small>`, `${pct(k.fracaoPerda)} da perda`, null, '', `${pct(k.fracaoUsinas)} das usinas = ${pct(k.fracaoPerda)} da perda (classe A).`)}
+      ${kpi('Saldo ocioso', brl.format(total.saldoOciosoRs), `${mwhm(total.saldoOciosoKwh)} MWh`, null, '', `Estoque: saldo acima de ${r.params.saldoMesesMax ?? 12} meses de consumo.`)}
     </div>
-    ${c.metodoMelhor ? `<div class="card comp"><div class="card-b"><b>Mais economia com o método ${metodoTxt(c.metodoMelhor)}:</b> ${brl.format(total.recuperavelAltRs)}/mês, contra ${brl.format(total.recuperavelRs)}/mês do método em uso (mesma entrada, menos consumo pago sem crédito).
-      <button class="btn sm right" id="btnMetodoAgr" data-m="${c.metodoMelhor}">Usar ${c.metodoMelhor === 'otimizado' ? 'o otimizado' : 'a fórmula clássica'}</button></div></div>` : ''}
+    ${c.metodoMelhor ? `<div class="card comp faixa-acao"><div class="card-b"><span class="tag-ganho">+${brl.format(total.recuperavelAltRs - total.recuperavelRs)}/mês</span> <b>Método ${c.metodoMelhor === 'otimizado' ? 'otimizado' : 'clássico'}</b>${ajuda(`Mais economia com o método ${metodoTxt(c.metodoMelhor)}: ${brl.format(total.recuperavelAltRs)}/mês, contra ${brl.format(total.recuperavelRs)}/mês do método em uso (mesma entrada, menos consumo pago sem crédito).`)}
+      <button class="btn sm right" id="btnMetodoAgr" data-m="${c.metodoMelhor}">Usar ${c.metodoMelhor === 'otimizado' ? 'otimizado' : 'clássica'}</button></div></div>` : ''}
     <div class="agr-grid">
-      <div class="card"><div class="card-h"><h2>Curva ABC das agressoras</h2><span class="hint">% acumulado da perda</span></div><div class="card-b"><div class="chart" id="chAbc">${curvaAbcSvg(itens)}</div>
+      <div class="card"><div class="card-h"><h2>Curva ABC${ajuda('Curva ABC das agressoras: % acumulado da perda. A = até 80% da perda; B = até 95%.')}</h2></div><div class="card-b"><div class="chart" id="chAbc">${curvaAbcSvg(itens)}</div>
         <details class="tableview"><summary>Ver tabela</summary><table class="grid"><thead><tr><th>#</th><th>Usina</th><th class="num">Perda (R$/mês)</th><th class="num">Acumulado</th><th>Classe</th></tr></thead><tbody>${itens.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.nome)}</td><td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${pct(it.acumulado)}</td><td>${it.classe}</td></tr>`).join('')}</tbody></table></details></div></div>
-      <div class="card"><div class="card-h"><h2>Maiores perdas: hoje × novo rateio</h2><span class="hint">R$/mês, ${top.length} usinas</span></div><div class="card-b">
+      <div class="card"><div class="card-h"><h2>Maiores perdas · R$/mês${ajuda(`Hoje × novo rateio, ${top.length} usinas com maior perda.`)}</h2></div><div class="card-b">
         <div class="agr-barras" role="img" aria-label="Perda por usina, rateio atual e novo">${top.map((it) => `<div class="agr-l" title="${esc(it.nome)}: hoje ${brl.format(it.perdaAtualRs)} · novo ${brl.format(it.perdaNovoRs)}"><span class="agr-n">${esc(it.nome)}</span>
           <span class="agr-b"><i class="a" style="width:${(it.perdaAtualRs / maxTop) * 100}%"></i><i class="n" style="width:${(it.perdaNovoRs / maxTop) * 100}%"></i></span><b>${brl.format(it.perdaAtualRs)}</b></div>`).join('') || '<p class="note">Nenhuma usina com perda.</p>'}</div>
         <div class="legend"><span><i style="background:var(--series-atual)"></i>Rateio atual</span><span><i style="background:var(--series-novo)"></i>Novo rateio</span></div></div></div>
     </div>
-    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas por perda e o que fazer</h2><span class="hint">regras ALFA: carga mínima ${pct(r.params.cargaMinima)} · performance mínima ${pct(r.params.performanceMinima)} · saldo até ${r.params.saldoMesesMax ?? 12} meses</span></div>
-    <div class="table-wrap"><table class="grid agr-tab"><thead><tr><th>#</th><th>Usina</th><th>Classe</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">Crédito parado (MWh/mês)</th><th class="num">Sem crédito (MWh/mês)</th><th class="num">Tarifa (R$/kWh)</th><th class="num">Perda evitável hoje</th><th class="num">Perda evitável nova</th><th class="num">Redução</th><th class="num">Acumulado</th></tr></thead>
-    <tbody>${itens.map((it, i) => `<tr class="clickable" data-usina="${esc(it.id)}"><td>${i + 1}</td><td><b>${esc(it.nome)}</b><div class="note">${esc(it.distribuidora || 'sem distribuidora')}</div></td>
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas e ações${ajuda(`Regras ALFA: carga mínima ${pct(r.params.cargaMinima)} · performance mínima ${pct(r.params.performanceMinima)} · saldo até ${r.params.saldoMesesMax ?? 12} meses. ${nota}`)}</h2></div>
+    <div class="table-wrap"><table class="grid agr-tab"><thead><tr><th>#</th><th>Usina</th><th>Classe</th><th class="num" title="Performance">Perf.</th><th title="Carga atual → nova">Carga</th><th class="num" title="Crédito parado, MWh/mês: atual → novo">Parado</th><th class="num" title="Sem crédito, MWh/mês: atual → novo">Sem crédito</th><th class="num" title="Tarifa, R$/kWh">Tarifa</th><th class="num" title="Perda evitável hoje, R$/mês">Perda hoje</th><th class="num" title="Perda evitável nova, R$/mês">Perda nova</th><th class="num" title="Redução da perda evitável, R$/mês">Redução</th><th class="num" title="% acumulado da perda">Acum.</th></tr></thead>
+    <tbody>${itens.map((it, i) => `<tr class="clickable" data-usina="${esc(it.id)}"><td>${i + 1}</td><td><b>${esc(it.nome)}</b><div class="note">${esc(it.distribuidora || '—')}</div></td>
       <td><span class="pill cls${it.classe}">${CLASSE_TXT[it.classe]}</span></td>
       <td class="num ${it.performance < r.params.performanceMinima ? 'down' : ''}">${pct(it.performance)}</td>
       <td>${cargaBar(it.cargaAtual, it.cargaNova, r.params.cargaMinima)}<span class="note">${pct(it.cargaAtual)} → <b>${pct(it.cargaNova)}</b></span></td>
       <td class="num">${mwhm(it.sobraAtualKwh)} → ${mwhm(it.sobraNovoKwh)}</td><td class="num">${mwhm(it.descobertoAtualKwh)} → ${mwhm(it.descobertoNovoKwh)}</td>
       <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: mediana das demais">*</span>' : it.ucsTarifaCorrigida ? ` <span title="${it.ucsTarifaCorrigida} UC(s) com tarifa implausível na base (média da base ${nf2.format(it.tarifabase)}): usamos a mediana da distribuidora">†</span>` : ''}</td>
       <td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${brl.format(it.perdaNovoRs)}</td><td class="num ${it.recuperavelRs > 0 ? 'up' : it.recuperavelRs < 0 ? 'down' : ''}">${brl.format(it.recuperavelRs)}</td><td class="num">${pct(it.acumulado)}</td></tr>
-      <tr class="agr-sub"><td></td><td colspan="11">${it.acoes.length ? `<ul class="agr-acoes">${it.acoes.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul>` : '<span class="pill ok">✓ dentro das regras</span>'}</td></tr>`).join('')}</tbody></table></div></div>
-    <p class="note">Perda evitável = consumo compensável pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa, medido em cada concessão com todas as UCs (a UC zerada ou liberada continua consumindo, então não vira economia). Redução = perda evitável a menos na usina. O consumo sem crédito acima da sobra é falta de geração (${nf0.format(total.faltaGeracaoAtualKwh / 1000)} MWh/mês hoje; ação: cobrar a geradora ou buscar mais GD) e o crédito que sobra vira saldo da própria ALFA; nenhum dos dois entra na perda. É estimativa, não garantia. * tarifa estimada. † UC com tarifa fora da faixa plausível na base (R$ ${nf2.format(TARIFA_MIN)}–${nf2.format(TARIFA_MAX)}/kWh ou mais de ${TARIFA_FATOR}× a mediana da distribuidora): no cálculo vale a mediana da distribuidora${total.ucsTarifaCorrigida ? ` (${nf0.format(total.ucsTarifaCorrigida)} UCs nesta competência)` : ''}; nada muda na base.</p>`;
+      <tr class="agr-sub"><td></td><td colspan="11">${it.acoes.length ? `<ul class="agr-acoes">${it.acoes.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul>` : '<span class="pill ok">✓ dentro das regras</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
   const tip = $('#tooltip');
   $$('#chAbc .hit', el).forEach((h) => {
     h.onmousemove = (e) => {
@@ -617,14 +635,21 @@ function seloInjecao(id) {
 }
 function tabelaUsinas(us) {
   const p = state.res.params;
-  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th title="Meses com a fatura da usina lida na base / meses do período">Fatura da usina</th><th class="num">Performance</th><th>Carga atual → nova</th><th class="num">UCs</th><th class="num">Incluir</th><th class="num">Zerar</th><th class="num">Saldo (MWh)</th><th>Situação</th></tr></thead><tbody>${us
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td>${seloInjecao(u.id)}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${u.alertas.filter((a) => !a.startsWith('Rateio atual')).length ? '<span class="pill alerta">⚠ atenção</span>' : '<span class="pill ok">✓ ok</span>'}</td></tr>`)
+  return `<table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada média, MWh/mês">Injetada</th><th title="Meses com a fatura da usina lida na base / meses do período">Fatura</th><th class="num" title="Performance: gerada ÷ contratada">Perf.</th><th title="Carga do contrato: atual → nova">Carga</th><th class="num" title="UCs: atual → nova">UCs</th><th class="num" title="Incluir">+</th><th class="num" title="Zerar">−</th><th class="num" title="Saldo novo, MWh">Saldo</th><th>Status</th></tr></thead><tbody>${us
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${mwh(u.contratadaKwhMes)}</td><td class="num">${mwh(u.injetadaMediaKwh)}${u.injetadaProxy ? ' <span title="Sem fatura da usina: 100% da gerada">*</span>' : ''}</td><td>${seloInjecao(u.id)}</td><td class="num ${u.abaixoPerformance ? 'down' : ''}">${pct(u.performance)}</td><td>${cargaBar(u.cargaAtual, u.cargaNova, p.cargaMinima)}<span class="note">${pct(u.cargaAtual)} → <b>${pct(u.cargaNova)}</b></span></td><td class="num">${u.ucsAtual} → ${u.ucsNovo}</td><td class="num up">${u.incluidas || ''}</td><td class="num down">${u.zeradas || ''}</td><td class="num">${mwh(u.saldoNovoKwh)}</td><td>${(() => { const al = u.alertas.filter((a) => !a.startsWith('Rateio atual')); return al.length ? `<span class="pill alerta" title="${esc(al.join(' · '))}" aria-label="Atenção: ${esc(al.join(' · '))}">⚠</span>` : '<span class="pill ok" title="Sem pendências" aria-label="OK">✓</span>'; })()}</td></tr>`)
     .join('')}</tbody></table>`;
 }
-const bindUsinaRows = (el) => $$('tr[data-usina]', el).forEach((tr) => (tr.onclick = () => (location.hash = `#/rateio/usina/${encodeURIComponent(tr.dataset.usina)}`)));
+/** Linha de usina abre a tela da usina: clique, Enter ou espaço (tabindex para o teclado). */
+const bindUsinaRows = (el) => $$('tr[data-usina]', el).forEach((tr) => {
+  const abrir = () => (location.hash = `#/rateio/usina/${encodeURIComponent(tr.dataset.usina)}`);
+  tr.tabIndex = 0;
+  tr.onclick = abrir;
+  tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); } };
+});
 
 function telaUsinas(el) {
-  el.innerHTML = `<div class="card"><div class="card-h"><h2>Resumo por usina</h2><span class="hint">clique numa usina para abrir o resumo do rateio</span></div><div class="table-wrap">${tabelaUsinas(state.res.usinas)}</div></div>`;
+  const us = state.res.usinas, p = state.res.params;
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Usinas${ajuda(`Clique numa usina para abrir o resumo do rateio. Barra laranja = carga nova · traço azul = carga atual · marca = mínimo ${pct(p.cargaMinima)}`)}</h2></div><div class="table-wrap">${tabelaUsinas(us)}</div></div>`;
   bindUsinaRows(el);
 }
 
@@ -642,22 +667,22 @@ function telaUsina(id) {
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
   const row = (k, a, b) => `<span class="k">${k}</span><span class="v">${a}</span><span class="v">${b}</span>`;
   el.innerHTML = `
-  <div class="page-head" style="margin-bottom:10px"><a class="btn sm" href="#/rateio/usinas">‹ Usinas</a><h1 style="font-size:17px">${esc(u.nome)}</h1><span class="sub">${esc(u.distribuidora)} · média ${esc(u.periodoMedia)}</span>
-  <div class="actions"><button class="btn sm" id="verAnalise">Ver linhas na Análise do Rateio</button></div></div>
+  <div class="usina-head"><a class="btn sm" href="#/rateio/usinas" aria-label="Voltar para Usinas">‹ Usinas</a><h2>${esc(u.nome)}</h2><span class="sub">${esc(u.distribuidora)} · média ${esc(u.periodoMedia)}</span>
+  <div class="actions"><button class="btn sm" id="verAnalise" title="Ver as linhas desta usina na Análise do Rateio">Ver linhas</button></div></div>
   ${u.alertas.length ? `<div class="alerts" style="margin-bottom:12px">${u.alertas.map((a) => `<div class="alert"><div>${esc(a)}</div></div>`).join('')}</div>` : ''}
   <div class="bloco">
-    <div class="mini"><h3>Usina: geração × contrato</h3><div class="kv"><span></span><span class="h">kWh/mês</span><span class="h"></span>
+    <div class="mini"><h3>Geração × contrato</h3><div class="kv"><span></span><span class="h">kWh/mês</span><span class="h"></span>
       ${row('Contratada', kwh(u.contratadaKwhMes), '')}${row('Gerada (média)', kwh(u.geradaMediaKwh), pct(u.performance))}${row(u.injetadaProxy ? 'Injetada (proxy)' : 'Injetada (faturas)', kwh(u.injetadaMediaKwh), seloInjecao(u.id))}</div></div>
     <div class="mini"><h3>Consumo e carga</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
       ${row('Compensável (kWh/mês)', kwh(u.compensavelAtualKwh), kwh(u.compensavelNovoKwh))}${row('Carga do contrato', pct(u.cargaAtual), pct(u.cargaNova))}${row('Total concessão', pct(conc.cargaAtual), pct(conc.cargaNova))}</div></div>
     <div class="mini"><h3>Saldo (kWh)</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
       ${row('Saldo das UCs', kwh(u.saldoAtualKwh), kwh(u.saldoNovoKwh))}${row(`Em ${p.horizonteMeses} meses`, kwh(proj.pontos.at(-1).saldoAtualKwh), kwh(proj.pontos.at(-1).saldoNovoKwh))}${row('Total concessão', kwh(conc.saldoAtualKwh), kwh(conc.saldoAberturaNovoKwh))}</div></div>
-    <div class="mini"><h3>Movimentação de UCs</h3><div class="kv"><span></span><span class="h">UCs</span><span class="h">MWh/mês</span>
+    <div class="mini"><h3>UCs</h3><div class="kv"><span></span><span class="h">UCs</span><span class="h">MWh/mês</span>
       ${row('No rateio', `${u.ucsAtual} → ${u.ucsNovo}`, '')}${row('Incluídas', u.incluidas, mwh(soma(ls.filter((l) => l.acao === 'Incluir'), (l) => l.compensavelKwhMes)))}${row('Retiradas', ret.length, mwh(soma(ret, (l) => l.compensavelKwhMes)))}${row('Transferidas', transf.length, mwh(soma(transf, (l) => l.compensavelKwhMes)))}</div></div>
   </div>
   <div class="grid-2" style="margin-top:14px">
-    <div class="card"><div class="card-h"><h2>Saldo das UCs da usina em ${p.horizonteMeses} meses (MWh)</h2></div><div class="card-b" id="chUsina"></div></div>
-    <div class="card"><div class="card-h"><h2>Observações para o e-mail</h2><span class="hint">formato aprovado</span></div><div class="card-b" style="font-size:12.5px;line-height:1.6">${observacoes(u, ls, ret, novas, transf)}</div></div>
+    <div class="card"><div class="card-h"><h2>Saldo projetado · MWh${ajuda(`Saldo das UCs da usina em ${p.horizonteMeses} meses, rateio atual × novo.`)}</h2></div><div class="card-b" id="chUsina"></div></div>
+    <div class="card"><div class="card-h"><h2>Observações para o e-mail${ajuda('Formato aprovado para o e-mail à distribuidora.')}</h2></div><div class="card-b" style="font-size:12.5px;line-height:1.6">${observacoes(u, ls, ret, novas, transf)}</div></div>
   </div>`;
   barras($('#chUsina'), proj.pontos.map((x) => x.mes), proj.pontos.map((x) => x.saldoAtualKwh), proj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
   $('#verAnalise').onclick = () => { Object.assign(state.analise, { usina: id, acao: '', motivo: '', q: '', page: 0 }); location.hash = '#/rateio/analise'; };
@@ -687,9 +712,9 @@ function analise(el) {
       <label>Usina<select id="fUsina"><option value="">Todas</option>${r.usinas.map((u) => `<option value="${esc(u.id)}" ${f.usina === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
       <label>Ação<select id="fAcao"><option value="">Todas</option>${['Incluir', 'Manter', 'Zerar'].map((a) => `<option ${f.acao === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
       <label>Motivo<select id="fMotivo"><option value="">Todos</option>${motivos.map((m) => `<option value="${m}" ${f.motivo === m ? 'selected' : ''}>${esc(MOTIVO[m] ?? m)}</option>`).join('')}</select></label>
-      <label>Instalação ou apelido<input id="fQ" type="search" value="${esc(f.q)}" placeholder="Buscar"></label>
+      <label>UC<input id="fQ" type="search" value="${esc(f.q)}" placeholder="Instalação ou apelido" aria-label="Instalação ou apelido"></label>
       <button class="btn sm" id="fLimpar">Limpar</button>
-      <span class="note" style="margin-left:auto">L = uso mensal do próprio saldo · M = demanda de crédito novo · N = novo rateio</span>
+      <span class="legenda-cols">Colunas${ajuda('G = saldo · H = consumo compensável · L = uso mensal do próprio saldo · M = demanda de crédito novo · N = novo rateio')}</span>
     </div>
     <div class="table-wrap" id="gridWrap"></div>
     <div class="pager" id="pager"></div>
@@ -703,15 +728,15 @@ const COLS = [
   ['usinaId', 'Usina', (l) => esc(nomeUsina(l.usinaId))],
   ['instalacao', 'Instalação', (l) => `<span class="mono">${esc(l.instalacao)}</span>`],
   ['apelido', 'Apelido', (l) => esc(l.apelido)],
-  ['saldoKwh', 'Saldo (G) kWh', (l) => kwh(l.saldoKwh), 'num'],
-  ['compensavelKwhMes', 'Compensável (H) kWh/mês', (l) => kwh(l.compensavelKwhMes), 'num'],
-  ['mesesSaldo', 'Meses de saldo', (l) => (l.mesesSaldo ? nf1.format(l.mesesSaldo) : '–'), 'num'],
-  ['usoSaldoKwh', 'L', (l) => kwh(l.usoSaldoKwh), 'num'],
-  ['demandaKwh', 'M', (l) => kwh(l.demandaKwh), 'num'],
-  ['pctAtual', 'Rateio atual', (l) => pp(l.pctAtual), 'num'],
-  ['pctNovo', 'Novo rateio (N)', (l) => `<b>${pp(l.pctNovo)}</b>`, 'num'],
+  ['saldoKwh', 'Saldo G', (l) => kwh(l.saldoKwh), 'num', 'Saldo (G), kWh'],
+  ['compensavelKwhMes', 'Comp. H', (l) => kwh(l.compensavelKwhMes), 'num', 'Consumo compensável (H), kWh/mês'],
+  ['mesesSaldo', 'Meses', (l) => (l.mesesSaldo ? nf1.format(l.mesesSaldo) : '–'), 'num', 'Meses de saldo'],
+  ['usoSaldoKwh', 'L', (l) => kwh(l.usoSaldoKwh), 'num', 'L: uso mensal do próprio saldo, kWh'],
+  ['demandaKwh', 'M', (l) => kwh(l.demandaKwh), 'num', 'M: demanda de crédito novo, kWh'],
+  ['pctAtual', 'Atual', (l) => pp(l.pctAtual), 'num', 'Rateio atual'],
+  ['pctNovo', 'Novo N', (l) => `<b>${pp(l.pctNovo)}</b>`, 'num', 'Novo rateio (N)'],
   ['delta', 'Δ p.p.', (l) => { const d = l.pctNovo - l.pctAtual; return `<span class="delta-pp ${d > 0.004 ? 'pos' : d < -0.004 ? 'neg' : ''}">${d > 0 ? '+' : ''}${nf2.format(d)}</span>`; }, 'num'],
-  ['creditoNovoKwh', 'Crédito novo kWh/mês', (l) => kwh(l.creditoNovoKwh), 'num'],
+  ['creditoNovoKwh', 'Crédito', (l) => kwh(l.creditoNovoKwh), 'num', 'Crédito novo, kWh/mês'],
   ['acao', 'Ação', (l) => pill(l.acao)],
   ['motivoTexto', 'Motivo', (l) => esc(l.motivoTexto), 'wrap'],
 ];
@@ -730,13 +755,13 @@ function desenharGrid() {
   f.page = Math.min(f.page, pages - 1);
   const pg = ls.slice(f.page * f.size, (f.page + 1) * f.size);
   const sum = (k) => ls.reduce((s, l) => s + l[k], 0);
-  $('#gridWrap').innerHTML = `<table class="grid"><thead><tr>${COLS.map(([k, n, , c]) => `<th class="sortable ${c === 'num' ? 'num' : ''}" data-k="${k}" tabindex="0" aria-sort="${f.sort === k ? (f.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="Ordenar por ${esc(n)}">${n}${f.sort === k ? (f.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+  $('#gridWrap').innerHTML = `<table class="grid"><thead><tr>${COLS.map(([k, n, , c, t]) => `<th class="sortable ${c === 'num' ? 'num' : ''}" data-k="${k}" tabindex="0" aria-sort="${f.sort === k ? (f.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="${esc(t || n)} · ordenar">${n}${f.sort === k ? (f.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
   <tbody>${pg.map((l) => `<tr>${COLS.map(([, , fn, c]) => `<td class="${c || ''}">${fn(l)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length}" class="muted">Nenhuma linha com esses filtros.</td></tr>`}</tbody>
-  <tfoot><tr><td colspan="3">Total filtrado (${nf0.format(ls.length)} linhas)</td><td class="num">${kwh(sum('saldoKwh'))}</td><td class="num">${kwh(sum('compensavelKwhMes'))}</td><td></td><td class="num">${kwh(sum('usoSaldoKwh'))}</td><td class="num">${kwh(sum('demandaKwh'))}</td><td class="num">${f.usina ? pp(sum('pctAtual')) : ''}</td><td class="num">${f.usina ? pp(sum('pctNovo')) : ''}</td><td></td><td class="num">${kwh(sum('creditoNovoKwh'))}</td><td colspan="2"></td></tr></tfoot></table>`;
-  $('#pager').innerHTML = `Mostrando ${ls.length ? f.page * f.size + 1 : 0}–${Math.min((f.page + 1) * f.size, ls.length)} de ${nf0.format(ls.length)}
-    <div class="right"><select id="pgSize">${[25, 50, 100, 500].map((n) => `<option ${n === f.size ? 'selected' : ''}>${n}</option>`).join('')}</select>
-    <button class="btn sm" id="pgPrev" ${f.page ? '' : 'disabled'}>‹</button><span>${f.page + 1} / ${pages}</span><button class="btn sm" id="pgNext" ${f.page < pages - 1 ? '' : 'disabled'}>›</button>
-    <button class="btn sm" id="pgExport">⇩ Excel (filtrado)</button></div>`;
+  <tfoot><tr><td colspan="3">Total · ${nf0.format(ls.length)} linhas</td><td class="num">${kwh(sum('saldoKwh'))}</td><td class="num">${kwh(sum('compensavelKwhMes'))}</td><td></td><td class="num">${kwh(sum('usoSaldoKwh'))}</td><td class="num">${kwh(sum('demandaKwh'))}</td><td class="num">${f.usina ? pp(sum('pctAtual')) : ''}</td><td class="num">${f.usina ? pp(sum('pctNovo')) : ''}</td><td></td><td class="num">${kwh(sum('creditoNovoKwh'))}</td><td colspan="2"></td></tr></tfoot></table>`;
+  $('#pager').innerHTML = `${ls.length ? f.page * f.size + 1 : 0}–${Math.min((f.page + 1) * f.size, ls.length)} de ${nf0.format(ls.length)}
+    <div class="right"><select id="pgSize" aria-label="Linhas por página">${[25, 50, 100, 500].map((n) => `<option ${n === f.size ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <button class="btn sm" id="pgPrev" aria-label="Página anterior" ${f.page ? '' : 'disabled'}>‹</button><span>${f.page + 1} / ${pages}</span><button class="btn sm" id="pgNext" aria-label="Próxima página" ${f.page < pages - 1 ? '' : 'disabled'}>›</button>
+    <button class="btn sm" id="pgExport" title="Exportar as linhas filtradas para Excel">⇩ Excel</button></div>`;
   const ordenar = (th) => { const k = th.dataset.k; f.dir = f.sort === k ? -f.dir : 1; f.sort = k; desenharGrid(); $(`th.sortable[data-k="${k}"]`)?.focus(); };
   $$('th.sortable').forEach((th) => {
     th.onclick = () => ordenar(th);
@@ -754,35 +779,42 @@ function projecao(el) {
   if (!r.projecoes.find((x) => x.escopo === state.escopo)) state.escopo = 'TOTAL';
   const pj = r.projecoes.find((x) => x.escopo === state.escopo);
   const s = (k) => pj.pontos.reduce((a, x) => a + x[k], 0);
-  el.innerHTML = `<div class="card"><div class="card-h"><h2>Evolução do saldo de créditos em ${r.params.horizonteMeses} meses (${pj.pontos[0].mes} a ${pj.pontos.at(-1).mes}): rateio atual × novo rateio (MWh)</h2>
-    <div class="right"><select id="escopo" class="btn">${opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.escopo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
-    <div class="card-b"><div class="grid-2"><div id="chProj"></div>
-    <div class="stack"><div class="mini"><h3>Ponte do saldo</h3><div class="kv"><span></span><span class="h">Atual</span><span class="h">Novo</span>
-      <span class="k">Saldo de abertura</span><span class="v">${mwh(pj.aberturaAtualKwh)}</span><span class="v">${mwh(pj.aberturaNovoKwh)}</span>
-      <span class="k">Saldo em ${pj.pontos.at(-1).mes}</span><span class="v">${mwh(pj.pontos.at(-1).saldoAtualKwh)}</span><span class="v">${mwh(pj.pontos.at(-1).saldoNovoKwh)}</span>
-      <span class="k">Crédito que sobra (vira saldo)</span><span class="v">${mwh(s('sobraAtualKwh'))}</span><span class="v">${mwh(s('sobraNovoKwh'))}</span>
-      <span class="k">Consumo sem crédito</span><span class="v">${mwh(s('descobertoAtualKwh'))}</span><span class="v">${mwh(s('descobertoNovoKwh'))}</span></div><p class="note">MWh. Memorial por UC e mês: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Créditos novos iguais nos dois cenários.</p></div></div></div></div></div>
-  <div class="card" style="margin-top:14px"><div class="table-wrap"><table class="grid"><thead><tr><th>Mês</th><th class="num">Saldo atual (MWh)</th><th class="num">Saldo novo (MWh)</th><th class="num">Sobra atual</th><th class="num">Sobra novo</th><th class="num">Sem crédito atual</th><th class="num">Sem crédito novo</th></tr></thead><tbody>${pj.pontos.map((x) => `<tr><td>${x.mes}</td><td class="num">${mwh(x.saldoAtualKwh)}</td><td class="num"><b>${mwh(x.saldoNovoKwh)}</b></td><td class="num">${mwh(x.sobraAtualKwh)}</td><td class="num">${mwh(x.sobraNovoKwh)}</td><td class="num">${mwh(x.descobertoAtualKwh)}</td><td class="num">${mwh(x.descobertoNovoKwh)}</td></tr>`).join('')}</tbody></table></div></div>`;
-  barras($('#chProj'), pj.pontos.map((x) => x.mes), pj.pontos.map((x) => x.saldoAtualKwh), pj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
+  const fimA = pj.pontos.at(-1).saldoAtualKwh, fimN = pj.pontos.at(-1).saldoNovoKwh;
+  el.innerHTML = `<div class="kpis">
+    ${kpi('Saldo hoje', `${mwh(pj.aberturaNovoKwh)} <small>MWh</small>`, `atual ${mwh(pj.aberturaAtualKwh)}`, null, '', 'Saldo de abertura: novo rateio (atual = rateio da base).')}
+    ${kpi(`Saldo em ${pj.pontos.at(-1).mes}`, `${mwh(fimN)} <small>MWh</small>`, `atual ${mwh(fimA)}`, { c: fimN <= fimA ? 'up' : 'down', t: `${fimN <= fimA ? '−' : '+'}${mwh(Math.abs(fimA - fimN))} MWh` }, 'accent')}
+    ${kpi('Sobra', `${mwh(s('sobraNovoKwh'))} <small>MWh</small>`, `atual ${mwh(s('sobraAtualKwh'))}`, null, '', 'Crédito que sobra no período e vira saldo.')}
+    ${kpi('Sem crédito', `${mwh(s('descobertoNovoKwh'))} <small>MWh</small>`, `atual ${mwh(s('descobertoAtualKwh'))}`, null, '', 'Consumo compensável sem crédito no período.')}
+  </div>
+  <div class="card"><div class="card-h"><h2>Saldo · ${pj.pontos[0].mes} a ${pj.pontos.at(-1).mes} · MWh${ajuda(`Evolução do saldo de créditos em ${r.params.horizonteMeses} meses, rateio atual × novo. Memorial por UC e mês: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Créditos novos iguais nos dois cenários.`)}</h2>
+    <div class="right"><select id="escopo" class="btn" aria-label="Escopo da projeção">${opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.escopo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+    <div class="card-b"><div id="chProj" class="ch-largo"></div></div>
+    <div class="table-wrap"><table class="grid"><thead><tr><th>Mês</th><th class="num" title="Saldo atual, MWh">Saldo atual</th><th class="num" title="Saldo novo, MWh">Saldo novo</th><th class="num" title="Sobra atual, MWh">Sobra atual</th><th class="num" title="Sobra novo, MWh">Sobra novo</th><th class="num" title="Sem crédito atual, MWh">Sem créd. atual</th><th class="num" title="Sem crédito novo, MWh">Sem créd. novo</th></tr></thead><tbody>${pj.pontos.map((x) => `<tr><td>${x.mes}</td><td class="num">${mwh(x.saldoAtualKwh)}</td><td class="num"><b>${mwh(x.saldoNovoKwh)}</b></td><td class="num">${mwh(x.sobraAtualKwh)}</td><td class="num">${mwh(x.sobraNovoKwh)}</td><td class="num">${mwh(x.descobertoAtualKwh)}</td><td class="num">${mwh(x.descobertoNovoKwh)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  barras($('#chProj'), pj.pontos.map((x) => x.mes), pj.pontos.map((x) => x.saldoAtualKwh), pj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', semTabela: true });
   $('#escopo').onchange = (e) => { state.escopo = e.target.value; projecao(el); };
 }
 
 function concessoes(el) {
   const r = state.res;
-  el.innerHTML = `<div class="card"><div class="card-h"><h2>Totais por concessão</h2><span class="hint">UC em duas usinas conta uma vez</span></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num">Contratada (MWh/mês)</th><th class="num">Injetada (MWh/mês)</th><th>Carga atual → nova</th><th class="num">Saldo atual</th><th class="num">− Saídas</th><th class="num">+ Entradas</th><th class="num">= Abertura novo (MWh)</th><th class="num">UCs novas alocadas</th><th class="num">Novas disponíveis</th><th class="num">Liberadas sem destino</th></tr></thead><tbody>${r.concessoes
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Concessões${ajuda('Totais por concessão. UC em duas usinas conta uma vez. Saldo em MWh: atual − saídas + entradas = abertura do novo rateio.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada, MWh/mês">Injetada</th><th title="Carga atual → nova">Carga</th><th class="num" title="Saldo atual, MWh">Saldo</th><th class="num" title="Saídas de saldo, MWh">− Saídas</th><th class="num" title="Entradas de saldo, MWh">+ Entradas</th><th class="num" title="Abertura do novo rateio, MWh">= Abertura</th><th class="num" title="UCs novas alocadas">Novas</th><th class="num" title="UCs novas disponíveis (não alocadas)">Disponíveis</th><th class="num" title="Liberadas sem destino">Sem destino</th></tr></thead><tbody>${r.concessoes
     .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td></tr>`)
     .join('')}</tbody></table></div></div>
-  <div class="card" style="margin-top:14px"><div class="card-h"><h2>UCs da base de faturas fora do rateio</h2><span class="hint">${r.novasNaoAlocadas.length} UCs: disponíveis para outros projetos ou recusadas pela regra</span></div><div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num">Compensável (kWh/mês)</th><th class="num">Saldo (kWh)</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
+  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Fora do rateio${ajuda('UCs da base de faturas fora do rateio: disponíveis para outros projetos ou recusadas pela regra.')}</h2><span class="count">${nf0.format(r.novasNaoAlocadas.length)}</span></div><div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num" title="Compensável, kWh/mês">Compensável</th><th class="num" title="Saldo, kWh">Saldo</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
     .map((l) => `<tr><td class="mono">${esc(l.instalacao)}</td><td>${esc(l.apelido)}</td><td>${esc(l.distribuidora)}</td><td class="num">${kwh(l.compensavelKwhMes)}</td><td class="num">${kwh(l.saldoKwh)}</td><td>${esc(l.motivoTexto)}</td></tr>`)
     .join('')}</tbody></table></div></div>`;
 }
 
 function validacao(el) {
   const r = state.res;
-  el.innerHTML = `<div class="card"><div class="card-h"><h2>Validação do lote</h2><span class="hint">critério de pronto: 0 erro; cada alerta explicado</span></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th><th>Fundamento</th></tr></thead><tbody>${r.validacoes
-    .map((v) => `<tr><td class="mono">${v.codigo}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td><td class="wrap note">${esc(v.fonte)}</td></tr>`)
-    .join('')}</tbody></table></div></div>
-  <p class="note" style="margin-top:10px">Fundamentos regulatórios extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação.</p>`;
+  const n = (sev) => r.validacoes.filter((v) => v.severidade === sev).length;
+  el.innerHTML = `<div class="kpis">
+    ${kpi('Erros', nf0.format(n('erro')), n('erro') ? 'bloqueia o envio' : '', null, n('erro') ? 'critico' : '')}
+    ${kpi('Alertas', nf0.format(n('alerta')), '', null, n('alerta') ? 'alerta' : '')}
+    ${kpi('OK', nf0.format(n('ok')), `de ${nf0.format(r.validacoes.length)}`)}
+  </div>
+  <div class="card"><div class="card-h"><h2>Validação${ajuda('Critério de pronto: 0 erro; cada alerta explicado. Fundamentos extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação. Passe o mouse no ⓘ de cada linha para ver o fundamento.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>${r.validacoes
+    .map((v) => `<tr><td class="mono">${v.codigo}${v.fonte ? ajuda(`Fundamento: ${v.fonte}`) : ''}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td></tr>`)
+    .join('')}</tbody></table></div></div>`;
 }
 
 // ---------------------------------------------------------------- cadastros duplicados na base
@@ -847,47 +879,46 @@ function telaDuplicados(el) {
   const data = (iso) => (iso ? new Date(iso).toLocaleDateString('pt-BR') : '—');
   const fica = (d) => {
     const l = r.linhas.find((x) => chaveDup(x.instalacao) === d.chave && x.pctNovo > 0);
-    return l ? esc(r.usinas.find((u) => u.id === l.usinaId)?.nome || l.usinaId) : '<span class="note">nenhuma (zerada por critério)</span>';
+    return l ? esc(r.usinas.find((u) => u.id === l.usinaId)?.nome || l.usinaId) : '<span class="note" title="Zerada por critério">nenhuma</span>';
   };
   const usinasTxt = (us) => us.map((u) => `${esc(u.nome)} <span class="note">(${nf2.format(u.pct)}%)</span>`).join('<br>');
   el.innerHTML = `
-    <div class="card"><div class="card-h"><h2>Abertas · corrigir na base</h2><span class="hint">${lista.length} UC(s) com rateio em mais de uma usina na foto de ${compBR(r.competencia)}</span></div>
-    ${lista.length ? `<div class="table-wrap" style="max-height:520px"><table class="grid"><thead><tr><th>Instalação</th><th>Usinas na base (% atual)</th><th>Fica no novo rateio</th><th>Aberta desde</th><th>Situação</th></tr></thead><tbody>${lista
-      .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${fica(d)}</td><td>${data(hist.get(d.chave)?.primeiraVez)}</td><td><span class="pill alerta">⚠ Corrigir na base</span></td></tr>`)
-      .join('')}</tbody></table></div>` : '<div class="card-b"><p>Nenhuma UC com rateio em mais de uma usina nesta foto.</p></div>'}</div>
-    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Corrigidas</h2><span class="hint">sumiram da foto da base nos últimos 90 dias</span></div>
-    ${corrigidas.length ? `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Estava em</th><th>Aberta em</th><th>Corrigida em</th></tr></thead><tbody>${corrigidas
+    <div class="card"><div class="card-h"><h2>Abertas${ajuda(`UCs com rateio em mais de uma usina na foto de ${compBR(r.competencia)}. A ferramenta só lê a base: aponta a duplicidade e acompanha a correção, que é feita na base. No novo rateio a UC fica numa usina só (motivo "Atendida pela usina X").`)}</h2><span class="count ${lista.length ? 'alerta' : ''}">${nf0.format(lista.length)}</span></div>
+    ${lista.length ? `<div class="table-wrap" style="max-height:520px"><table class="grid"><thead><tr><th>Instalação</th><th title="Usinas na base (% atual)">Na base</th><th title="Usina onde a UC fica no novo rateio">Fica em</th><th>Desde</th><th>Situação</th></tr></thead><tbody>${lista
+      .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${fica(d)}</td><td>${data(hist.get(d.chave)?.primeiraVez)}</td><td><span class="pill alerta" title="Corrigir o cadastro na base">⚠ Corrigir</span></td></tr>`)
+      .join('')}</tbody></table></div>` : '<div class="card-b muted">Nenhuma</div>'}</div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>Corrigidas${ajuda('Sumiram da foto da base nos últimos 90 dias.')}</h2><span class="count">${nf0.format(corrigidas.length)}</span></div>
+    ${corrigidas.length ? `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Estava em</th><th>Aberta</th><th>Corrigida</th></tr></thead><tbody>${corrigidas
       .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${data(d.primeiraVez)}</td><td><span class="pill ok">✓ ${data(d.corrigidaEm)}</span></td></tr>`)
-      .join('')}</tbody></table></div>` : `<div class="card-b"><p class="note">${state.duplicados?.erro ? `Não foi possível ler o histórico: ${esc(state.duplicados.erro)}` : state.aferi ? 'Nenhuma correção registrada ainda. A rotina diária confere a foto da base e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).'}</p></div>`}</div>
-    <p class="note" style="margin-top:10px">A ferramenta só lê a base: aponta a duplicidade e acompanha a correção. No novo rateio a UC fica numa usina só (motivo "Atendida pela usina X").</p>`;
+      .join('')}</tbody></table></div>` : `<div class="card-b muted">${state.duplicados?.erro ? `Histórico indisponível: ${esc(state.duplicados.erro)}` : `Nenhuma${ajuda(state.aferi ? 'A rotina diária confere a foto da base e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).')}`}</div>`}</div>`;
 }
 
 function dados(el) {
   const p = state.entrada.params;
-  const campo = (k, lbl, step, ajuda, fator = 1) => `<label>${lbl}<input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+((p[k] ?? 0) * fator).toFixed(4)}"><small>${ajuda}</small></label>`;
+  const campo = (k, lbl, step, dica, fator = 1) => `<label><span>${lbl}${ajuda(dica)}</span><input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+((p[k] ?? 0) * fator).toFixed(4)}"></label>`;
+  const MODELO = 'Abas do modelo. Usinas: id, nome, distribuidora, contratada (kWh/mês), gerada média, injetada média (vazio = sem fatura → proxy), período da média, potência kW, modalidade, CNPJ raiz. UCs: instalação, apelido, usina (id; vazio = UC nova da base de faturas), rateio atual (%), saldo, consumo compensável (kWh/mês), distribuidora, ativa, tem fatura, tarifa, fixa zero, CNPJ raiz. Uma linha por UC e usina: UC em duas usinas aparece duas vezes.';
   el.innerHTML = `<div class="stack">
   ${state.aferi ? cardAferi() : ''}
-  <div class="card"><div class="card-h"><h2>Método de cálculo do percentual</h2></div><div class="card-b metodo-box">
-    <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado"><b>Otimizado (water-filling)</b><span>Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta.</span></button>
-    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico"><b>Fórmula clássica (padrão ALFA)</b><span>N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio.</span></button>
+  <div class="card"><div class="card-h"><h2>Método</h2></div><div class="card-b metodo-box">
+    <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado" aria-pressed="${p.metodo === 'otimizado'}" title="Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta."><b>Otimizado</b><span>water-filling</span></button>
+    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico" aria-pressed="${p.metodo === 'classico'}" title="N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio."><b>Fórmula clássica</b><span>padrão ALFA</span></button>
   </div></div>
-  <div class="card"><div class="card-h"><h2>Parâmetros da metodologia</h2><button class="btn primary sm right" id="btnRecalc">Recalcular</button></div><div class="card-b form">
-    ${campo('cargaMinima', 'Carga mínima (% do contrato)', 1, 'contrato bilateral: 90%', 100)}
-    ${campo('cargaAlvoMax', 'Teto ao completar carga (%)', 1, 'UCs do pool entram até este teto', 100)}
-    ${campo('performanceMinima', 'Performance mínima (%)', 1, 'abaixo disso a carga fica no mínimo', 100)}
-    ${campo('saldoMesesMax', 'Zerar saldo acima de (meses)', 1, 'UC consome o próprio saldo')}
-    ${campo('usoSaldoMensal', 'Uso mensal do saldo, L (%)', 1, '30% do saldo por mês', 100)}
-    ${campo('pisoDemanda', 'Piso da demanda, M (% de H)', 1, '10% de H quando L > H', 100)}
-    ${campo('pctMinimo', 'Rateio mínimo (p.p.)', 0.01, 'quem fica nunca tem 0,00%')}
-    ${campo('horizonteMeses', 'Horizonte da projeção (meses)', 1, 'cenário atual × novo')}
-    ${campo('validadeCreditoMeses', 'Validade do crédito (meses)', 1, 'Lei 14.300/2022: 60 meses')}
-    ${campo('mesesAteVigencia', 'Meses até o novo rateio valer', 1, 'REN 1.000: ciclo seguinte ao pedido')}
-    ${campo('reincluirSaldoMeses', 'Reincluir UC 0% com saldo até (meses)', 1, 'energia consumida; 0 = desligado')}
+  <div class="card"><div class="card-h"><h2>Parâmetros</h2><button class="btn primary sm right" id="btnRecalc">Recalcular</button></div><div class="card-b form">
+    ${campo('cargaMinima', 'Carga mínima %', 1, 'Carga mínima (% do contrato). Contrato bilateral: 90%', 100)}
+    ${campo('cargaAlvoMax', 'Teto da carga %', 1, 'Teto ao completar carga: UCs do pool entram até este teto', 100)}
+    ${campo('performanceMinima', 'Performance mín. %', 1, 'Performance mínima: abaixo disso a carga fica no mínimo', 100)}
+    ${campo('saldoMesesMax', 'Zerar saldo > meses', 1, 'Zerar UC com saldo acima de N meses: a UC consome o próprio saldo')}
+    ${campo('usoSaldoMensal', 'Uso do saldo L %', 1, 'Uso mensal do saldo, L: 30% do saldo por mês', 100)}
+    ${campo('pisoDemanda', 'Piso M % de H', 1, 'Piso da demanda, M: 10% de H quando L > H', 100)}
+    ${campo('pctMinimo', 'Rateio mín. p.p.', 0.01, 'Rateio mínimo: quem fica nunca tem 0,00%')}
+    ${campo('horizonteMeses', 'Horizonte meses', 1, 'Horizonte da projeção: cenário atual × novo')}
+    ${campo('validadeCreditoMeses', 'Validade crédito meses', 1, 'Validade do crédito. Lei 14.300/2022: 60 meses')}
+    ${campo('mesesAteVigencia', 'Meses até valer', 1, 'Meses até o novo rateio valer. REN 1.000: ciclo seguinte ao pedido')}
+    ${campo('reincluirSaldoMeses', 'Reincluir 0% até meses', 1, 'Reincluir UC 0% com saldo até N meses de energia consumida; 0 = desligado')}
   </div></div>
-  <div class="card"><div class="card-h"><h2>Dados do ciclo</h2><span class="hint">fonte única: export da base + base de faturas + tabela de contratos</span></div><div class="card-b stack">
-    <div class="drop" id="drop"><b>Arraste o arquivo aqui</b> ou <a href="#" id="pick">escolha no computador</a><br><span class="note">Excel com as abas <b>Usinas</b> e <b>UCs</b> (baixe o modelo abaixo) ou JSON do contrato de dados. Processado no navegador: nada é enviado para servidor.</span></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnModelo">⇩ Baixar modelo de importação (Excel)</button><button class="btn" id="btnDemo">↻ Recarregar dados fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
-    <p class="note">Abas do modelo. <b>Usinas</b>: id, nome, distribuidora, contratada (kWh/mês), gerada média, injetada média (vazio = sem fatura → proxy), período da média, potência kW, modalidade, CNPJ raiz. <b>UCs</b>: instalação, apelido, usina (id; vazio = UC nova da base de faturas), rateio atual (%), saldo, consumo compensável (kWh/mês), distribuidora, ativa, tem fatura, tarifa, fixa zero, CNPJ raiz. Uma linha por UC e usina: UC em duas usinas aparece duas vezes.</p>
+  <div class="card"><div class="card-h"><h2>Importar${ajuda('Fonte única: export da base + base de faturas + tabela de contratos. Excel com as abas Usinas e UCs (baixe o modelo) ou JSON do contrato de dados. Processado no navegador: nada é enviado para servidor.')}</h2></div><div class="card-b stack">
+    <div class="drop" id="drop"><b>Arraste o arquivo</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel ou JSON</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="btnModelo" title="${esc(MODELO)}">⇩ Modelo Excel</button><button class="btn" id="btnDemo" title="Recarregar dados fictícios">↻ Fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
   </div></div></div>`;
   $$('.metodo', el).forEach((b) => (b.onclick = () => { state.entrada.params.metodo = b.dataset.m; recalcular(b.dataset.m === 'otimizado' ? 'Método otimizado' : 'Fórmula clássica'); }));
   $('#btnRecalc').onclick = () => {
@@ -1048,7 +1079,7 @@ function precisaPDF() {
   return pdfCarregando;
 }
 async function exportarDossie() {
-  const bt = $('#btnDossie');
+  const bt = $('#btnExportar');
   const antes = bt?.textContent;
   if (bt) { bt.disabled = true; bt.textContent = 'Gerando PDF…'; }
   try {
@@ -1198,19 +1229,18 @@ function cardAferi() {
   const av = (b.avisos || []).slice(0, 30);
   const ciclos = Array.isArray(state.ciclos) ? state.ciclos : [];
   const linhaCiclo = (c) => `<tr><td>${compBR(c.competencia)}</td><td>${new Date(c.criadoEm).toLocaleString('pt-BR')}</td><td>${c.metodo === 'otimizado' ? 'Otimizado' : 'Clássica'}</td><td class="num">${nf0.format(c.usinas)}</td><td class="num">${nf0.format(c.ucs)}</td><td class="num">${pct(c.kpis?.cargaNova ?? 0)}</td><td class="num">${pct(c.kpis?.eficienciaNova ?? 0)}</td><td>${esc(c.fonte)}</td></tr>`;
-  return `<div class="card"><div class="card-h"><h2>Dados da base (banco da Aferi)</h2><span class="hint">o robô lê a base em modo somente leitura e guarda aqui</span></div><div class="card-b stack">
-    ${b.erro ? `<p class="note"><b>Não foi possível ler o banco:</b> ${esc(b.erro)}</p>` : ''}
-    <p>${state.fonte === 'base'
-      ? `Usando a foto de <b>${compBR(b.competenciaDados)}</b> da <b>${esc(nomeEmpresa(b.empresa || state.empresa))}</b> (${nf0.format(state.entrada.usinas.length)} usinas, ${nf0.format(state.entrada.ucs.length)} UCs)${b.atualizadoEm ? `, lida em ${new Date(b.atualizadoEm).toLocaleString('pt-BR')}` : ''}.`
-      : 'Ainda não há UCs da base guardadas para esta competência: a tela mostra dados <b>fictícios</b>. Clique em <b>Coletar agora</b> ou rode um rateio em "Buscar na base" no Rateio GD da Aferi.'}</p>
-    ${(b.disponiveis || []).length ? `<p class="note">Competências guardadas: ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' · ')}</p>` : ''}
-    ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s) dos dados</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
-    <p class="note">UCs novas vêm da base de faturas do mês, que o robô não traz: importe a planilha em "Dados do ciclo" para incluir UCs novas.</p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase">↻ Recarregar do banco</button><button class="btn" id="btnColetar2">⟳ Coletar agora na base</button><button class="btn primary" id="btnSalvar2">Salvar este rateio</button></div>
-    <h3 style="margin:8px 0 0">Rateios salvos</h3>
+  return `<div class="card"><div class="card-h"><h2>Dados da base${ajuda('O robô lê a base em modo somente leitura e guarda no banco da Aferi. UCs novas vêm da base de faturas do mês, que o robô não traz: importe a planilha em Importar para incluir UCs novas.')}</h2></div><div class="card-b stack">
+    ${b.erro ? `<p class="note"><b>Banco indisponível:</b> ${esc(b.erro)}</p>` : ''}
+    ${state.fonte === 'base'
+      ? `<div class="kv-linha"><span><small>Foto</small><b>${compBR(b.competenciaDados)}</b></span><span><small>Empresa</small><b>${esc(nomeEmpresa(b.empresa || state.empresa))}</b></span><span><small>Usinas</small><b>${nf0.format(state.entrada.usinas.length)}</b></span><span><small>UCs</small><b>${nf0.format(state.entrada.ucs.length)}</b></span>${b.atualizadoEm ? `<span><small>Lida em</small><b>${new Date(b.atualizadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></span>` : ''}</div>`
+      : `<p><b>Dados fictícios</b>${ajuda('Ainda não há UCs da base guardadas para esta competência. Clique em Coletar na base ou rode um rateio em "Buscar na base" no Rateio GD da Aferi.')}</p>`}
+    ${(b.disponiveis || []).length ? `<p class="comps"><small>Competências</small> ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' ')}</p>` : ''}
+    ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s)</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase" title="Recarregar do banco">↻ Recarregar</button><button class="btn" id="btnColetar2" title="Ler a base agora (somente leitura)">⟳ Coletar na base</button><button class="btn primary" id="btnSalvar2" title="Salvar este rateio no banco da Aferi, por competência">Salvar rateio</button></div>
+    <h3 class="sub-tit">Rateios salvos</h3>
     ${state.ciclos?.erro ? `<p class="note">${esc(state.ciclos.erro)}</p>` : ciclos.length
-      ? `<div class="grid-wrap"><table class="grid"><thead><tr><th>Competência</th><th>Salvo em</th><th>Método</th><th class="num">Usinas</th><th class="num">UCs</th><th class="num">Carga nova</th><th class="num">Eficiência</th><th>Fonte</th></tr></thead><tbody>${ciclos.map(linhaCiclo).join('')}</tbody></table></div>`
-      : '<p class="note">Nenhum rateio salvo ainda.</p>'}
+      ? `<div class="grid-wrap"><table class="grid"><thead><tr><th>Comp.</th><th>Salvo em</th><th>Método</th><th class="num">Usinas</th><th class="num">UCs</th><th class="num" title="Carga nova">Carga</th><th class="num">Eficiência</th><th>Fonte</th></tr></thead><tbody>${ciclos.map(linhaCiclo).join('')}</tbody></table></div>`
+      : '<p class="muted">Nenhum</p>'}
   </div></div>`;
 }
 function ligarCardAferi(el) {
@@ -1276,9 +1306,10 @@ function pintarLog() {
   const ol = $('#logLista', d);
   ol.innerHTML = logColeta.linhas.length
     ? logColeta.linhas.map((l) => `<li class="lg ${l.tipo}"><time>${hora(l.t)}</time><span>${esc(l.texto)}</span></li>`).join('')
-    : '<li class="lg info"><span>Clique em Coletar agora para ler a base. O log mostra cada etapa: usinas, UCs e saldos, geração e o rateio calculado.</span></li>';
+    : '<li class="lg info"><span title="O log mostra cada etapa: usinas, UCs e saldos, geração e o rateio calculado.">Nenhuma coleta registrada</span></li>';
   ol.scrollTop = ol.scrollHeight;
   $$('#btnColetar, #btnColetar2').forEach((b) => { if (logColeta.ativo && logColeta.fase !== 'rateio') b.textContent = `⟳ Coletando · ${logColeta.pct}%`; });
+  pintarBotaoDados();
 }
 /** Lê a base (somente leitura) em rodadas até terminar todas as usinas; depois roda o rateio automático. */
 async function coletarAgora() {
@@ -1346,7 +1377,8 @@ async function coletarAgora() {
     coletando = false;
     Object.assign(logColeta, { ativo: false, fimEm: Date.now() });
     salvarLog(); pintarLog();
-    botoes().forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar agora na base'; });
+    botoes().forEach((b) => { b.disabled = false; b.textContent = b.id === 'btnColetar' ? '⟳ Coletar agora' : '⟳ Coletar na base'; });
+    pintarBotaoDados();
   }
 }
 async function carregarRotina() {
@@ -1356,13 +1388,14 @@ async function carregarRotina() {
 function pintarRotina() {
   const el = $('#rotina'); if (!el) return;
   const c = state.rotina?.coleta;
-  if (state.rotina?.erro) { el.textContent = 'Rotina diária: não foi possível ler o status'; el.className = 'rotina atencao'; el.title = state.rotina.erro; return; }
-  if (!c) { el.textContent = 'Rotina diária: aguardando a primeira leitura'; el.className = 'rotina'; return; }
+  const base = 'Rotina diária: perto de 0h e de 6h o robô lê a base (somente leitura), guarda no banco e recalcula o rateio. Clique para ver o log.';
+  if (state.rotina?.erro) { el.textContent = 'Rotina indisponível'; el.className = 'rotina atencao'; el.title = `${base}\nNão foi possível ler o status: ${state.rotina.erro}`; return; }
+  if (!c) { el.textContent = 'Sem leitura'; el.className = 'rotina'; el.title = `${base}\nAguardando a primeira leitura.`; return; }
   const quando = new Date(c.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const hoje = new Date(c.em).toDateString() === new Date().toDateString();
-  el.textContent = `Rotina diária · base lido ${quando}${c.pendentes ? ` · ${c.pendentes} pendente(s)` : ''}`;
+  el.textContent = `Lido ${quando}${c.pendentes ? ` · ${c.pendentes} pend.` : ''}`;
   el.className = `rotina ${hoje && !c.pendentes ? 'ok' : 'atencao'}`;
-  el.title = 'Todo dia, perto de 0h e de 6h, o robô lê a base (somente leitura), guarda no banco e recalcula o rateio.' + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
+  el.title = `${base}\nbase lido em ${quando}${c.pendentes ? ` · ${c.pendentes} usina(s) pendente(s)` : ''}.` + (c.erros?.length ? `\nAvisos: ${c.erros.join(' | ')}` : '');
 }
 let salvando = false;
 async function salvarRateio() {
@@ -1387,7 +1420,41 @@ async function salvarRateio() {
   }
 }
 
+// ---------------------------------------------------------------- topo enxuto: Dados ▾ (atualizar, coletar, log) + Salvar
+function montarModbar() {
+  const salvar = $('#btnSalvar');
+  if (!salvar || $('#ddDados')) return;
+  $('#buscaQ').placeholder = 'Buscar usina, UC…';
+  const dd = document.createElement('div');
+  dd.className = 'dropdown'; dd.id = 'ddDados';
+  dd.innerHTML = '<button type="button" class="btn sm" id="btnDados" aria-haspopup="true" aria-expanded="false" aria-controls="ddDadosMenu" aria-label="Dados" title="Atualizar, coletar da base e log"><span class="dd-txt">Dados</span><span class="dd-ico" aria-hidden="true">⋯</span></button><div class="dropdown-menu" id="ddDadosMenu" role="menu"></div>';
+  const menu = dd.lastElementChild;
+  for (const [id, txt] of [['btnAtualizar', '↻ Atualizar'], ['btnColetar', '⟳ Coletar agora'], ['btnLog', '☰ Log da coleta']]) {
+    const b = $('#' + id);
+    if (!b) continue;
+    b.className = ''; b.setAttribute('role', 'menuitem'); b.textContent = txt;
+    menu.append(b);
+  }
+  salvar.before(dd);
+  salvar.textContent = 'Salvar';
+  ligarDropdown(dd);
+  const rod = $('#rodape');
+  if (rod) {
+    const ver = $('#ver')?.textContent || '';
+    rod.innerHTML = `Rateio GD · v<span id="ver">${esc(ver)}</span> · <a href="/admin/rateio">Painel Aferi</a> · <button type="button" class="link-stack" id="btnStack">Metodologia</button>${$('#btnClaude', rod) ? ' · <button type="button" class="link-stack" id="btnClaude">Conectar o Claude</button>' : ''}`;
+    rod.title = 'Dados lidos da base pelo robô (somente leitura) e guardados no banco da Aferi';
+  }
+}
+/** Rótulo do botão Dados: mostra o andamento da coleta. */
+function pintarBotaoDados() {
+  const b = $('#btnDados');
+  if (!b) return;
+  b.classList.toggle('coletando', logColeta.ativo);
+  $('.dd-txt', b).textContent = logColeta.ativo ? `⟳ ${logColeta.pct}%` : 'Dados';
+}
+
 // ---------------------------------------------------------------- início
+montarModbar();
 await init({ module_or_path: new URL(`./pkg/rateio_core_bg.wasm${new URL(import.meta.url).search}`, import.meta.url) });
 $('#ver').textContent = versao();
 carregarDemo();
@@ -1424,7 +1491,7 @@ $('#competencia').onchange = (e) => {
 let idxBusca = { res: null, idx: null };
 const ICO_BUSCA = { usina: '⚡', uc: '#', concessao: '◎', competencia: '▦', tela: '›' };
 function indiceAtual() {
-  if (idxBusca.res !== state.res) idxBusca = { res: state.res, idx: indiceBusca(state.res, { competencias: state.fonte === 'base' ? state.banco?.disponiveis || [] : [], telas: TABS }) };
+  if (idxBusca.res !== state.res) idxBusca = { res: state.res, idx: indiceBusca(state.res, { competencias: state.fonte === 'base' ? state.banco?.disponiveis || [] : [], telas: TABS.map(([k, , l]) => [k, l]) }) };
   return idxBusca.idx;
 }
 function abrirResultado(it) {

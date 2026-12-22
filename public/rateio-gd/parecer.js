@@ -30,43 +30,45 @@ export function parecerExecutivo(r, c) {
   const proxy = r.usinas.filter((u) => u.injetadaProxy);
   const reducao = t.semCreditoAtualRs > 0 ? 1 - t.semCreditoNovoRs / t.semCreditoAtualRs : 0;
 
-  const manchete =
-    t.recuperavelRs > 0
-      ? `Novo rateio economiza ${brl(t.recuperavelRs)}/mês (−${N0.format(reducao * 100)}% do consumo pago sem crédito).`
-      : 'Rateio atual já está no melhor ponto.';
+  // manchete curta: o número que decide; o detalhe fica nos KPIs logo abaixo
+  const manchete = t.recuperavelRs > 0 ? `Novo rateio economiza ${brl(t.recuperavelRs)}/mês` : 'Rateio atual já está no melhor ponto';
 
   const kpis = [
     {
       k: 'economia',
-      rotulo: 'Economia do novo rateio',
+      rotulo: 'Economia',
       valor: `${brl(t.recuperavelRs)}`,
       unidade: '/mês',
-      apoio: `bruta · média de ${p.horizonteMeses ?? 6} meses`,
+      apoio: `média ${p.horizonteMeses ?? 6} meses`,
+      ajuda: `Economia bruta do novo rateio: consumo pago à distribuidora sem crédito a menos, média dos ${p.horizonteMeses ?? 6} meses projetados (parte é saldo acumulado sendo usado).`,
       tom: t.recuperavelRs > 0 ? 'bom' : 'neutro',
     },
     {
       k: 'semCredito',
-      rotulo: 'Consumo pago sem crédito',
+      rotulo: 'Pago sem crédito',
       valor: brl(t.semCreditoNovoRs),
       unidade: '/mês',
-      apoio: `hoje ${brl(t.semCreditoAtualRs)}`,
+      apoio: `hoje ${brl(t.semCreditoAtualRs)}${reducao > 0 ? ` · −${N0.format(reducao * 100)}%` : ''}`,
+      ajuda: 'Consumo compensável pago à distribuidora sem crédito, com o novo rateio (hoje = rateio atual).',
       tom: t.semCreditoNovoRs < t.semCreditoAtualRs ? 'bom' : 'neutro',
     },
     {
       k: 'carga',
-      rotulo: 'Carga dos contratos',
+      rotulo: 'Carga',
       valor: pct(k.cargaNova),
       unidade: '',
-      apoio: abaixoCarga.length ? `${plural(abaixoCarga.length, 'usina')} abaixo de ${pct(minimo)}` : `mínimo ${pct(minimo)}`,
+      apoio: abaixoCarga.length ? `${plural(abaixoCarga.length, 'usina')} < ${pct(minimo)}` : `mínimo ${pct(minimo)}`,
+      ajuda: `Carga dos contratos com o novo rateio: consumo compensável ÷ energia contratada. Mínimo ALFA ${pct(minimo)}.`,
       tom: abaixoCarga.length ? 'atencao' : 'bom',
     },
     {
       k: 'validacao',
-      rotulo: 'Pronto para protocolar',
+      rotulo: 'Protocolar',
       valor: erros.length ? 'Não' : ressalvas.length ? 'Com ressalvas' : 'Sim',
       unidade: '',
       apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? ressalvas.map((v) => v.codigo).join(' · ') : 'sem erros',
       tom: erros.length ? 'critico' : ressalvas.length ? 'atencao' : 'bom',
+      ajuda: 'Pronto para protocolar: sem erro de validação. Ressalvas = concessão não conferida (V18) ou GD III (V14).',
     },
   ];
 

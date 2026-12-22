@@ -25,6 +25,16 @@ describe("parecer executivo", () => {
     expect(p.manchete).toContain("economiza");
   });
 
+  it("rótulos curtos (até 3 palavras), manchete de uma linha e explicação no ⓘ", () => {
+    const p: any = parecerExecutivo(r, curvaAgressoras(r, alt));
+    for (const k of p.kpis) {
+      expect(k.rotulo.split(/\s+/).length).toBeLessThanOrEqual(3);
+      expect(k.ajuda.length).toBeGreaterThan(20);
+    }
+    expect(p.manchete.length).toBeLessThanOrEqual(60);
+    expect(p.manchete).not.toMatch(/\(/);
+  });
+
   it("ordena as recomendações por prioridade e impacto, e aponta o método melhor", () => {
     const c = curvaAgressoras(r, alt);
     const p: any = parecerExecutivo(r, c);
