@@ -14,10 +14,10 @@ describe("distribuidora canônica", () => {
   });
 
   it("usina da fatura Neoenergia aceita UCs da Celpe/Coelba pelo estado", () => {
-    const serra azul = usina("NEOENERGIA", ["PEAAA_0029", "PEBBB_0660", "PECCC_0001"]);
-    expect(ufDaUsina(serra azul)).toBe("PE");
-    expect(mesmaDistribuidora(cand("CELPE", "PEBBB_0999"), serra azul)).toBe(true);
-    expect(mesmaDistribuidora(cand("COELBA", "BAAAA_0001"), serra azul)).toBe(false);
+    const serraAzul = usina("NEOENERGIA", ["PEAAA_0029", "PEBBB_0660", "PECCC_0001"]);
+    expect(ufDaUsina(serraAzul)).toBe("PE");
+    expect(mesmaDistribuidora(cand("CELPE", "PEBBB_0999"), serraAzul)).toBe(true);
+    expect(mesmaDistribuidora(cand("COELBA", "BAAAA_0001"), serraAzul)).toBe(false);
   });
 
   it("não mistura estados do mesmo grupo", () => {
