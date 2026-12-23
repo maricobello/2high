@@ -515,11 +515,6 @@ function visao(el) {
   ];
   el.innerHTML = `
   ${cardParecer(r)}
-  <div class="kpis kpis-sec">
-    ${kpi('Aproveitamento', pct(k.eficienciaNova), `atual ${pct(k.eficienciaAtual)}`, { c: dEf >= 0 ? 'up' : 'down', t: `${dEf >= 0 ? '+' : ''}${nf1.format(dEf * 100)} p.p.` }, '', 'Aproveitamento do crédito: crédito compensado no mês ÷ crédito gerado. O que sobra vira saldo (vale 60 meses).')}
-    ${kpi(`Saldo em ${p.horizonteMeses} meses`, `${mwh(k.saldoFimUniversoNovoKwh)} <small>MWh</small>`, `atual ${mwh(k.saldoFimUniversoAtualKwh)} · hoje ${mwh(k.saldoAtualKwh)}`, { c: k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? 'up' : 'down', t: `${k.saldoFimUniversoNovoKwh <= k.saldoFimUniversoAtualKwh ? '−' : '+'}${mwh(Math.abs(k.saldoFimUniversoAtualKwh - k.saldoFimUniversoNovoKwh))} MWh` }, '', 'Mesmo universo de UCs nos dois cenários (inclui as UCs retiradas, que consomem o próprio saldo).')}
-    ${kpi('UCs no rateio', nf0.format(k.ucsNovo), `atual ${nf0.format(k.ucsAtual)}`, { c: '', t: `<span class="up">+${k.incluidas}</span> · <span class="down">−${k.zeradas}</span> · ${k.realocadas} transf.` }, '', 'Incluídas · zeradas · transferidas')}
-  </div>
   <div class="grid-2">
     <div class="card"><div class="card-h"><h2>Saldo projetado · MWh${ajuda(`Saldo de créditos em ${p.horizonteMeses} meses, rateio atual × novo, com as UCs do rateio em cada cenário. ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas.`)}</h2></div><div class="card-b" id="chTotal"></div></div>
     <div class="stack">
@@ -548,7 +543,8 @@ function ponteVigente() {
   const daBase = state.entrada.ucs.filter((u) => u.usinaId != null);
   const naSugestao = new Set(r.linhas.map((l) => chaveLinha(l.usinaId, l.instalacao)));
   const fora = daBase.filter((u) => !naSugestao.has(chaveLinha(u.usinaId, u.instalacao)));
-  const novas = r.linhas.filter((l) => l.motivo === 'novaSemSaldo').length;
+  // entram na sugestão: UCs novas e as transferidas de outra usina (linha nova na usina de destino)
+  const novas = r.linhas.filter((l) => l.motivo === 'novaSemSaldo' || l.motivo === 'realocada').length;
   return { base: f.linhas, lidas: daBase.length, fora: fora.length, foraComSaldo: fora.filter((u) => Math.abs(u.saldoKwh) > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
 }
 const ok = (b) => (b ? '<span class="pill ok">✓</span>' : '<span class="pill erro">✕ não confere</span>');
@@ -563,7 +559,7 @@ function telaVigente(el) {
     ...(f.negativos?.linhas ? [['Saldo sem sinal', 'Saldo sem o sinal (export) = com o sinal + 2 × negativos', `${nf0.format(Math.round(f.saldoAbsKwh))} = ${nf0.format(Math.round(f.saldoKwh))} + ${nf0.format(Math.round(-2 * f.negativos.kwh))}`, ok(Math.abs(f.saldoAbsKwh - (f.saldoKwh - 2 * f.negativos.kwh)) < 1)]] : []),
     ['Soma 100%', 'Usinas com rateio somando 100% na base', `${somaOk} de ${f.usinas}`, somaOk === f.usinas ? ok(true) : `<span class="pill alerta" title="Soma diferente de 100% está assim no próprio base">⚠ ${f.usinas - somaOk} fora</span>`],
     ['Com rateio fora', 'Toda linha com rateio na base está na sugestão', nf0.format(pt.foraComRateio), ok(pt.foraComRateio === 0)],
-    ['Ponte fecha', 'Ponte Base → sugestão fecha', `${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(fechaPonte)],
+    ['Ponte fecha', 'Ponte Base → sugestão fecha (− fora + novas e transferidas)', `${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(fechaPonte)],
   ];
   el.innerHTML = `
   <div class="kpis">
@@ -573,19 +569,9 @@ function telaVigente(el) {
     ${kpi('Saldo', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} negativa${f.negativos.linhas === 1 ? '' : 's'}` : '', null, '', `Saldo de créditos: ${nf0.format(Math.round(f.saldoAbsKwh ?? f.saldoKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
     ${kpi('Compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, '')}
   </div>
-  <div class="grid-2">
-    <div class="card"><div class="card-h"><h2>Base → sugestão · linhas${ajuda('Nenhuma UC com rateio na base sai da lista: as que zeram aparecem na sugestão com a ação "Zerar" e o motivo.')}</h2></div><div class="card-b">
-      <div class="ponte">
-        <div class="pz"><small>base</small><b>${nf0.format(pt.base)}</b></div>
-        <div class="pz menos" title="Linhas com 0% que ficam de fora"><small>Saem (0%)</small><b>− ${nf0.format(pt.fora)}</b><span>${nf0.format(pt.foraComSaldo)} c/ saldo · ${nf0.format(pt.fora - pt.foraComSaldo)} s/ saldo</span></div>
-        <div class="pz mais" title="UCs novas da base de faturas"><small>Novas</small><b>+ ${nf0.format(pt.novas)}</b></div>
-        <div class="pz fim"><small>Sugestão</small><b>${nf0.format(pt.sugestao)}</b>${fechaPonte ? '<span>✓ fecha</span>' : ''}</div>
-      </div>
-    </div></div>
     <div class="card"><div class="card-h"><h2>Conferência</h2>${conf.every((x) => !x[3].includes('erro') && !x[3].includes('alerta')) ? '<span class="pill ok">✓ tudo confere</span>' : ''}</div>
       <table class="grid conf"><tbody>${conf.map(([n, t, v, st]) => `<tr title="${esc(t)}"><td>${n}</td><td class="num">${v}</td><td>${st}</td></tr>`).join('')}</tbody></table>
     </div>
-  </div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas · em vigor${ajuda('Clique na usina para ver a sugestão dela.')}</h2></div>
   <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Linhas</th><th class="num">Com rateio</th><th class="num" title="Soma do rateio">Soma</th><th class="num" title="Saldo, MWh">Saldo</th><th class="num" title="Compensável, MWh/mês">Compensável</th></tr></thead><tbody>${f.porUsina
     .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${nf0.format(u.linhas)}</td><td class="num">${nf0.format(u.comRateio)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? `<span class="pill ok">${pp(u.somaPct)}</span>` : `<span class="pill alerta">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh((u.saldoAbsKwh ?? u.saldoKwh))}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
@@ -839,6 +825,7 @@ function concessoes(el) {
     .join('')}</tbody></table></div></div>`;
 }
 
+const linhaVal = (v) => `<tr><td class="mono">${v.codigo}${v.fonte ? ajuda(`Fundamento: ${v.fonte}`) : ''}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td></tr>`;
 function validacao(el) {
   const r = state.res;
   const n = (sev) => r.validacoes.filter((v) => v.severidade === sev).length;
@@ -847,9 +834,8 @@ function validacao(el) {
     ${kpi('Alertas', nf0.format(n('alerta')), '', null, n('alerta') ? 'alerta' : '')}
     ${kpi('OK', nf0.format(n('ok')), `de ${nf0.format(r.validacoes.length)}`)}
   </div>
-  <div class="card"><div class="card-h"><h2>Validação${ajuda('Critério de pronto: 0 erro; cada alerta explicado. Fundamentos extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação. Passe o mouse no ⓘ de cada linha para ver o fundamento.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>${r.validacoes
-    .map((v) => `<tr><td class="mono">${v.codigo}${v.fonte ? ajuda(`Fundamento: ${v.fonte}`) : ''}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td></tr>`)
-    .join('')}</tbody></table></div></div>`;
+  <div class="card"><div class="card-h"><h2>Validação${ajuda('Critério de pronto: 0 erro; cada alerta explicado. Fundamentos extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação. Passe o mouse no ⓘ de cada linha para ver o fundamento.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>${r.validacoes.filter((v) => v.severidade !== 'ok').map(linhaVal).join('')}</tbody></table></div>
+  ${n('ok') ? `<details class="card-b"><summary>${nf0.format(n('ok'))} OK</summary><table class="grid"><tbody>${r.validacoes.filter((v) => v.severidade === 'ok').map(linhaVal).join('')}</tbody></table></details>` : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- cadastros duplicados na base
