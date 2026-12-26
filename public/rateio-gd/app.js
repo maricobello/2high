@@ -761,10 +761,23 @@ function telaUsina(id) {
   </div>
   <div class="grid-2" style="margin-top:14px">
     <div class="card"><div class="card-h"><h2>Saldo projetado · MWh${ajuda(`Saldo das UCs da usina em ${p.horizonteMeses} meses, rateio atual × novo.`)}</h2></div><div class="card-b" id="chUsina"></div></div>
-    <div class="card"><div class="card-h"><h2>Observações para o e-mail${ajuda('Formato aprovado para o e-mail à distribuidora.')}</h2></div><div class="card-b" style="font-size:12.5px;line-height:1.6">${observacoes(u, ls, ret, novas, transf)}</div></div>
+    <div class="card"><div class="card-h"><h2>Observações para o e-mail${ajuda('Formato aprovado para o e-mail à distribuidora.')}</h2><button class="btn sm right" id="copiarObs" title="Copiar com a formatação, para colar no e-mail">Copiar</button></div><div class="card-b" id="obsEmail" style="font-size:12.5px;line-height:1.6">${observacoes(u, ls, ret, novas, transf)}</div></div>
   </div>`;
   barras($('#chUsina'), proj.pontos.map((x) => x.mes), proj.pontos.map((x) => x.saldoAtualKwh), proj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
   $('#verAnalise').onclick = () => { Object.assign(state.analise, { usina: id, acao: '', motivo: '', q: '', page: 0 }); location.hash = '#/rateio/analise'; };
+  $('#copiarObs').onclick = () => copiarHtml(`<b>${esc(u.nome)}</b><br><br>${$('#obsEmail').innerHTML}`);
+}
+/** Copia HTML (cola formatado no e-mail) com o texto simples junto (cola em qualquer lugar). */
+async function copiarHtml(html) {
+  const corpo = `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`;
+  const texto = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, '\n'), 'text/html').body.textContent.replace(/\u00a0/g, ' ');
+  try {
+    if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([corpo], { type: 'text/html' }), 'text/plain': new Blob([texto], { type: 'text/plain' }) })]);
+    else await navigator.clipboard.writeText(texto);
+    toast('Copiado: cole no e-mail com Ctrl+V.');
+  } catch {
+    toast('Não foi possível copiar: selecione o texto e use Ctrl+C.', 6000);
+  }
 }
 function observacoes(u, ls, ret, novas, transf) {
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
@@ -778,7 +791,12 @@ function observacoes(u, ls, ret, novas, transf) {
   const entr = ls.filter((l) => l.motivo === 'realocada');
   if (entr.length) out.push(`<b>UCs Transferidas, de outras usinas da concessão:</b><br>&nbsp;&nbsp;– ${entr.length} UCs, com ${mwh(soma(entr, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, sem saldo de créditos.`);
   const dup = ls.filter((l) => l.motivo === 'duplicidade');
-  if (dup.length) out.push(`<b>UCs Transferidas, em duplicidade de alocação em usinas:</b><br>&nbsp;&nbsp;– ${dup.length} UCs, com ${mwh(soma(dup, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, ${esc(dup.map((l) => l.motivoTexto.replace('Atendida pela usina ', 'para ')).join('; '))}.`);
+  if (dup.length) {
+    // formato aprovado: "N UCs, com X MWh/mês de energia compensável, sem saldo de créditos (ou com Y MWh), de A para B"
+    const destinos = [...new Set(dup.map((l) => l.motivoTexto.replace('Atendida pela usina ', '')))].join(', ');
+    const s = soma(dup, (l) => l.saldoKwh);
+    out.push(`<b>UCs Transferidas, em duplicidade de alocação em usinas:</b><br>&nbsp;&nbsp;– ${dup.length} UCs, com ${mwh(soma(dup, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, ${s > 0 ? `com ${mwh(s)} MWh de créditos` : 'sem saldo de créditos'}, de ${esc(u.nome)} para ${esc(destinos)}.`);
+  }
   out.push(`<b>Atendimento do contrato:</b><br>&nbsp;&nbsp;– Percentual de energia consumida pela contratada: ${pct(u.cargaAtual)} → ${pct(u.cargaNova)}.`);
   return out.join('<br><br>');
 }
