@@ -822,11 +822,22 @@ function concessoes(el) {
   el.innerHTML = `<div class="card"><div class="card-h"><h2>Concessões${ajuda('Totais por concessão. UC em duas usinas conta uma vez. Saldo em MWh: atual − saídas + entradas = abertura do novo rateio.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada, MWh/mês">Injetada</th><th title="Carga atual → nova">Carga</th><th class="num" title="Saldo atual, MWh">Saldo</th><th class="num" title="Saídas de saldo, MWh">− Saídas</th><th class="num" title="Entradas de saldo, MWh">+ Entradas</th><th class="num" title="Abertura do novo rateio, MWh">= Abertura</th><th class="num" title="UCs novas alocadas">Novas</th><th class="num" title="UCs novas disponíveis (não alocadas)">Disponíveis</th><th class="num" title="Liberadas sem destino">Sem destino</th></tr></thead><tbody>${r.concessoes
     .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td></tr>`)
     .join('')}</tbody></table></div></div>
-  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Fora do rateio${ajuda('UCs da base de faturas fora do rateio: disponíveis para outros projetos ou recusadas pela regra.')}</h2><span class="count">${nf0.format(r.novasNaoAlocadas.length)}</span></div><div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num" title="Compensável, kWh/mês">Compensável</th><th class="num" title="Saldo, kWh">Saldo</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
-    .map((l) => `<tr><td class="mono">${esc(l.instalacao)}</td><td>${esc(l.apelido)}</td><td>${esc(l.distribuidora)}</td><td class="num">${kwh(l.compensavelKwhMes)}</td><td class="num">${kwh(l.saldoKwh)}</td><td>${esc(l.motivoTexto)}</td></tr>`)
-    .join('')}</tbody></table></div></div>`;
+  <div class="card" style="margin-top:14px"><div class="card-h"><h2>Fora do rateio${ajuda('UCs da base de faturas fora do rateio: disponíveis para outros projetos ou recusadas pela regra.')}</h2><span class="count">${nf0.format(r.novasNaoAlocadas.length)}</span></div>${foraDoRateio(r)}</div>`;
 }
 
+/** UCs fora do rateio; com todas as empresas as novas não entram (mesmo titular), então explica em vez da lista vazia. */
+function foraDoRateio(r) {
+  if (state.empresa === '*' && !r.novasNaoAlocadas.length) return '<p class="note" style="padding:12px 16px">Com todas as empresas, as UCs novas ficam de fora: cada uma só vai para usina do mesmo titular. Escolha uma empresa para vê-las.</p>';
+  return `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num" title="Compensável, kWh/mês">Compensável</th><th class="num" title="Saldo, kWh">Saldo</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
+    .map((l) => `<tr><td class="mono">${esc(l.instalacao)}</td><td>${esc(l.apelido)}</td><td>${esc(l.distribuidora)}</td><td class="num">${kwh(l.compensavelKwhMes)}</td><td class="num">${kwh(l.saldoKwh)}</td><td title="${esc(l.motivoTexto)}">${situacaoCurta(l.motivoTexto)}</td></tr>`)
+    .join('')}</tbody></table></div>`;
+}
+/** Situação da UC fora do rateio numa palavra (a frase do motor fica no título). */
+function situacaoCurta(t = '') {
+  if (t.startsWith('Disponível')) return '<span class="pill ok">Disponível</span>';
+  const curto = [['com saldo', 'Com saldo'], ['desativada', 'Desativada'], ['Sem fatura', 'Sem fatura'], ['Sem consumo', 'Sem consumo']].find(([k]) => t.includes(k));
+  return esc(curto ? curto[1] : t);
+}
 const linhaVal = (v) => `<tr><td class="mono">${v.codigo}${v.fonte ? ajuda(`Fundamento: ${v.fonte}`) : ''}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td></tr>`;
 function validacao(el) {
   const r = state.res;

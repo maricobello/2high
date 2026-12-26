@@ -51,4 +51,14 @@ describe("pipeline com a carteira simulada", () => {
     const d = await entradaDoBanco(antes, "ALFA");
     expect(d.avisos.some((x) => /já fechada/.test(x.texto))).toBe(true);
   }, 60_000);
+
+  it("todas as empresas: UCs novas ficam de fora (mesmo titular) e a entrada avisa", async () => {
+    const comp = competenciaAnterior();
+    const [alfa, beta, todas] = await Promise.all([entradaDoBanco(comp, "ALFA"), entradaDoBanco(comp, "BETA"), entradaDoBanco(comp, "*")]);
+    const novas = (d: typeof alfa) => d.entrada!.ucs.filter((u) => !u.usinaId).length;
+    expect(novas(alfa) + novas(beta)).toBeGreaterThan(0);
+    expect(novas(todas)).toBe(0);
+    expect(todas.avisos.some((x) => /Todas as empresas: .* UCs novas ficam de fora/.test(x.texto))).toBe(true);
+    expect(alfa.avisos.some((x) => /Todas as empresas/.test(x.texto))).toBe(false);
+  }, 60_000);
 });

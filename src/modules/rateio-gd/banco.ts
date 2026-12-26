@@ -118,6 +118,10 @@ export async function entradaDoBanco(competenciaPedida: string, empresaPedidaNaT
   if (ids.size && empresa !== TODAS_EMPRESAS) {
     candidatas.linhas = dados.candidatas.get(empresa) ?? [];
     candidatas.rotulo = `faturas ${mmaa(dados.ultima)}`;
+  } else if (ids.size) {
+    // sem o CNPJ do titular nos dois lados, juntar empresas mandaria UC de uma para usina de outra
+    const n = [...dados.candidatas.values()].reduce((s, l) => s + l.length, 0);
+    if (n) avisos0.push({ texto: `Todas as empresas: ${n.toLocaleString("pt-BR")} UCs novas ficam de fora (só entram no rateio de cada empresa, mesmo titular). Escolha uma empresa para incluí-las.` });
   }
   const faturasDe = (de: string, ate: string) => dados.faturas.filter((f) => ids.has(f.id_usina) && f.competencia >= de && f.competencia <= ate);
   // faturas por UC da foto: tarifa, "sem fatura" e UC sem média
