@@ -848,7 +848,7 @@ function desenharGrid() {
   $('#pgSize').onchange = (e) => { f.size = +e.target.value; f.page = 0; desenharGrid(); };
   $('#pgPrev').onclick = () => { f.page--; desenharGrid(); };
   $('#pgNext').onclick = () => { f.page++; desenharGrid(); };
-  $('#pgExport').onclick = async () => { try { await precisaXLSX(); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); return; } const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); XLSX.writeFile(wb, `analise_rateio_${state.res.competencia}.xlsx`); };
+  $('#pgExport').onclick = async () => { try { await precisaXLSX(); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); return; } const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); baixarXlsx(wb, `analise_rateio_${state.res.competencia}.xlsx`); };
 }
 
 function projecao(el) {
@@ -1138,6 +1138,26 @@ function formatarFolha(ws) {
   return ws;
 }
 const folha = (rows) => formatarFolha(XLSX.utils.json_to_sheet(rows));
+/** Baixa o Excel com a linha de títulos congelada em todas as abas (a biblioteca não grava o painel:
+ *  entra no XML de cada aba depois de gerado; o conteúdo não muda). */
+function baixarXlsx(wb, nome) {
+  let bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
+  try {
+    const zip = XLSX.CFB.read(new Uint8Array(bytes), { type: 'array' });
+    const de = new TextDecoder(), para = new TextEncoder();
+    zip.FileIndex.forEach((f, i) => {
+      if (!f.content || !/xl\/worksheets\/sheet\d+\.xml$/.test(zip.FullPaths[i])) return;
+      const xml = de.decode(f.content);
+      const novo = xml.replace('<sheetView workbookViewId="0"/>', '<sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft"/></sheetView>');
+      if (novo !== xml) { f.content = para.encode(novo); f.size = f.content.length; }
+    });
+    bytes = XLSX.CFB.write(zip, { fileType: 'zip', type: 'array', compression: true });
+  } catch { /* sem o painel congelado, o arquivo segue válido */ }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = nome; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
 function folhaAnalise(ls) {
   const rows = ls.map((l) => ({
     Usina: nomeUsina(l.usinaId), Instalação: l.instalacao, Apelido: l.apelido, 'Saldo (G) kWh': Math.round(l.saldoKwh), 'Compensável (H) kWh/mês': Math.round(l.compensavelKwhMes),
@@ -1235,7 +1255,7 @@ function exportarSemErro(tipo) {
       rows.push({ Instalação: 'TOTAL', 'Percentual (%)': +rows.reduce((s, x) => s + x['Percentual (%)'], 0).toFixed(2) });
       XLSX.utils.book_append_sheet(wb, folha(rows), nomeAba(u.nome, usados));
     }
-    XLSX.writeFile(wb, `lista_rateio_distribuidora_${r.competencia}.xlsx`);
+    baixarXlsx(wb, `lista_rateio_distribuidora_${r.competencia}.xlsx`);
     return;
   }
   const resumo = r.usinas.map((u) => {
@@ -1257,7 +1277,7 @@ function exportarSemErro(tipo) {
   const agr = curvaAgressoras(r, state.alt?.res || null).itens.map((it, i) => ({ '#': i + 1, Usina: it.nome, Distribuidora: it.distribuidora, Classe: it.classe, Performance: +it.performance.toFixed(4), 'Carga atual': +it.cargaAtual.toFixed(4), 'Carga nova': +it.cargaNova.toFixed(4), 'Crédito parado atual kWh/mês': Math.round(it.sobraAtualKwh), 'Crédito parado novo kWh/mês': Math.round(it.sobraNovoKwh), 'Sem crédito atual kWh/mês': Math.round(it.descobertoAtualKwh), 'Sem crédito novo kWh/mês': Math.round(it.descobertoNovoKwh), 'Tarifa R$/kWh': +it.tarifa.toFixed(4), 'Perda evitável atual R$/mês': Math.round(it.perdaAtualRs), 'Perda evitável nova R$/mês': Math.round(it.perdaNovoRs), 'Redução da perda evitável R$/mês': Math.round(it.recuperavelRs), 'Falta de geração kWh/mês': Math.round(it.faltaGeracaoAtualKwh), 'Saldo ocioso kWh': Math.round(it.saldoOciosoKwh), Acumulado: +it.acumulado.toFixed(4), Ações: it.acoes.map((x) => x.texto).join(' | ') }));
   XLSX.utils.book_append_sheet(wb, folha(agr), 'Usinas agressoras');
   XLSX.utils.book_append_sheet(wb, folha(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
-  XLSX.writeFile(wb, `rateio_${r.competencia}.xlsx`);
+  baixarXlsx(wb, `rateio_${r.competencia}.xlsx`);
 }
 async function baixarModelo() {
   try { await precisaXLSX(); } catch (err) { toast(`Não foi possível gerar o modelo: ${err.message}`, 8000); return; }
@@ -1265,7 +1285,7 @@ async function baixarModelo() {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.usinas.map((u) => ({ id: u.id, nome: u.nome, distribuidora: u.distribuidora, cliente: u.cliente, contratada: u.contratadaKwhMes, 'gerada media': u.geradaMediaKwh, 'injetada media': u.injetadaMediaKwh || '', 'periodo da media': u.periodoMedia, 'potencia kw': u.potenciaKw, modalidade: u.modalidade, 'cnpj raiz': u.titularCnpjRaiz }))), 'Usinas');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.ucs.map((u) => ({ instalacao: u.instalacao, apelido: u.apelido, usina: u.usinaId ?? '', 'rateio atual': u.pctAtual, saldo: u.saldoKwh, 'consumo compensavel': u.compensavelKwhMes, distribuidora: u.distribuidora, ativa: u.ativa ? 'sim' : 'nao', 'tem fatura': u.temFatura ? 'sim' : 'nao', subgrupo: u.subgrupo, tarifa: u.tarifaRsKwh, 'fixa zero': u.fixaZero ? 'sim' : '', 'cnpj raiz': u.titularCnpjRaiz }))), 'UCs');
-  XLSX.writeFile(wb, 'modelo_importacao_rateio_gd.xlsx');
+  baixarXlsx(wb, 'modelo_importacao_rateio_gd.xlsx');
 }
 
 // ---------------------------------------------------------------- utilidades
