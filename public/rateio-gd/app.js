@@ -573,11 +573,13 @@ function telaVigente(el) {
       <table class="grid conf"><tbody>${conf.map(([n, t, v, st]) => `<tr title="${esc(t)}"><td>${n}</td><td class="num">${v}</td><td>${st}</td></tr>`).join('')}</tbody></table>
     </div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas · em vigor${ajuda('Clique na usina para ver a sugestão dela.')}</h2></div>
-  <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num">Linhas</th><th class="num">Com rateio</th><th class="num" title="Soma do rateio">Soma</th><th class="num" title="Saldo, MWh">Saldo</th><th class="num" title="Compensável, MWh/mês">Compensável</th></tr></thead><tbody>${f.porUsina
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${nf0.format(u.linhas)}</td><td class="num">${nf0.format(u.comRateio)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? `<span class="pill ok">${pp(u.somaPct)}</span>` : `<span class="pill alerta">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh((u.saldoAbsKwh ?? u.saldoKwh))}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
-    .join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${nf0.format(f.linhas)}</b></td><td class="num"><b>${nf0.format(f.comRateio)}</b></td><td></td><td class="num"><b>${mwh((f.saldoAbsKwh ?? f.saldoKwh))}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
+  <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num" title="UCs com rateio > 0 de todas as linhas da usina na base">Com rateio</th><th class="num" title="Soma do rateio">Soma</th><th class="num" title="Saldo, MWh">Saldo</th><th class="num" title="Compensável, MWh/mês">Compensável</th></tr></thead><tbody>${f.porUsina
+    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${comDe(u.comRateio, u.linhas)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? pp(u.somaPct) : `<span class="pill alerta" title="Soma diferente de 100% na base">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh((u.saldoAbsKwh ?? u.saldoKwh))}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
+    .join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${comDe(f.comRateio, f.linhas)}</b></td><td></td><td class="num"><b>${mwh((f.saldoAbsKwh ?? f.saldoKwh))}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
   bindUsinaRows(el);
 }
+/** "34 de 36": UCs com rateio de todas as linhas (só "34" quando todas têm rateio). */
+const comDe = (com, linhas) => (linhas > com ? `${nf0.format(com)} <span class="note">de ${nf0.format(linhas)}</span>` : nf0.format(com));
 // ---------------------------------------------------------------- usinas agressoras
 const CLASSE_TXT = { A: 'A · prioridade', B: 'B · acompanhar', C: 'C · baixa' };
 function curvaAbcSvg(itens) {
