@@ -648,7 +648,7 @@ export function importarSheets(sheets: Sheet[]): Importacao {
   return imp;
 }
 
-/** Nome da usina num título da aba (ex.: "Rateio Otimizado GD — UFV Jade (#399 …)" → "UFV JADE"). */
+/** Nome da usina num título da aba (ex.: "Rateio Otimizado GD — UFV Cedro (#101 …)" → "UFV CEDRO"). */
 function nomeNoTitulo(grid: Grid): string {
   for (let r = 0; r < Math.min(6, grid.length); r++)
     for (const c of grid[r] ?? []) {

@@ -2373,7 +2373,7 @@ function DestinoDialog({
     if (mesmasUcs) return mesmasUcs.id;
     // o arquivo diz o nome de uma usina (UFV, CGH…) que não existe ainda: nova
     if (/\b(ufv|cgh|pch|eol|ute)\b/i.test(nova.nome)) return "nova";
-    // nome de uma usina aberta aparece no nome do arquivo (ex.: "... UFV JADE ....xlsx")
+    // nome de uma usina aberta aparece no nome do arquivo (ex.: "... UFV CEDRO ....xlsx")
     const peloArquivo = usinas.find((u) => {
       const chave = norm(u.nome).replace(/^(ufv|cgh|pch|eol|ute)\s+/, "");
       return chave.length >= 3 && arquivos.includes(chave);

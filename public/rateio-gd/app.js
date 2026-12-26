@@ -564,7 +564,7 @@ function telaVigente(el) {
   el.innerHTML = `
   <div class="kpis">
     ${kpi('Usinas', nf0.format(f.usinas), '')}
-    ${kpi('Linhas', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com rateio`, null, 'accent', 'Linhas da tela Unidade Rateio GD da base.')}
+    ${kpi('Linhas', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com rateio`, null, 'accent', 'Linhas do cadastro de rateio da base.')}
     ${kpi('UCs distintas', nf0.format(f.ucsDistintas), f.emMaisDeUmaUsina ? `${nf0.format(f.emMaisDeUmaUsina)} em 2+ usinas` : '')}
     ${kpi('Saldo', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} negativa${f.negativos.linhas === 1 ? '' : 's'}` : '', null, '', `Saldo de créditos: ${nf0.format(Math.round(f.saldoAbsKwh ?? f.saldoKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
     ${kpi('Compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, '')}

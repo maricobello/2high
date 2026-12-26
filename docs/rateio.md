@@ -131,8 +131,7 @@ modelo acompanha UC por UC, mês a mês:
 **Refino exato** (`refinar.ts`): o objetivo se separa por UC e o ganho de cada UC é côncavo no
 percentual. Partindo do ótimo contínuo arredondado, o refino troca 1%, 0,1% … até a última
 casa decimal entre pares de UCs enquanto houver ganho; sem troca que melhore, é o ótimo global
-na grade da distribuidora (teste confere com força bruta). Na Jade: +1.428 kWh em 12 meses
-sobre o simples arredondamento.
+na grade da distribuidora (teste confere com força bruta).
 
 **Limite físico**: nenhum rateio compensa mais que Σ min(consumo, saldo) + min(injeção, consumo
 que o saldo não cobre). A comparação mostra quanto de cada rateio chega a esse teto.

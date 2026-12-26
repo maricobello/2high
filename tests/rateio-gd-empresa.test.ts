@@ -4,7 +4,7 @@ import { cicloDaEmpresa, contarEmpresas, daEmpresa, empresaDoNome, empresaPedida
 describe("empresa da usina (cadastro da base)", () => {
   it("lê a primeira palavra do nome, com espaço, _ ou -", () => {
     expect(empresaDoNome("ALFA NORTE CPFL PAULISTA UFV ILHA SERENA XI")).toBe("ALFA");
-    expect(empresaDoNome("  alfa lumen emt ufv lumen")).toBe("ALFA");
+    expect(empresaDoNome("  alfa brilho emt ufv brilho")).toBe("ALFA");
     expect(empresaDoNome("CGX01_UFV_SOLARIS")).toBe("CGX01");
     expect(empresaDoNome("GAMA-ÁGUAS X")).toBe("GAMA");
     expect(empresaDoNome("")).toBe("");
@@ -12,7 +12,7 @@ describe("empresa da usina (cadastro da base)", () => {
   });
 
   it("não confunde ALFA com empresa que começa com as mesmas letras", () => {
-    expect(daEmpresa("TIMBAUBA UFV X", "ALFA")).toBe(false);
+    expect(daEmpresa("ALFAVILLE UFV X", "ALFA")).toBe(false);
     expect(daEmpresa("ALFA X", "ALFA")).toBe(true);
     expect(daEmpresa("GAMA X", "*")).toBe(true);
   });

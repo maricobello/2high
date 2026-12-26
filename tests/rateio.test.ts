@@ -33,7 +33,7 @@ describe("normalização", () => {
   });
   it("nome curto da usina", () => {
     expect(nomeCurtoUsina("#299 - ALFA CAMERGE CELESC CGH PEDREIRA")).toBe("CGH PEDREIRA");
-    expect(nomeCurtoUsina("ALFA THOPEN CELESC UFV JADE (ALF1)")).toBe("UFV JADE");
+    expect(nomeCurtoUsina("ALFA SOLARIS CELESC UFV CEDRO (ALF1)")).toBe("UFV CEDRO");
   });
 });
 
@@ -134,7 +134,7 @@ describe("leitura de planilhas", () => {
       ["Análise"],
       [],
       ["Nome da Usina", "ID da Unidade", "N° de Instalação", "Apelido da Unidade", "Subgrupo", "% do Rateio", "Saldo kWh", "Consumo Compensável kWh", "Zerar  Saldo", "Consumo Compensado kWh"],
-      ["#1 - ALFA X CELESC UFV JADE", 1, "1.234.567.890-12", "SCAAA_0005", "B3", 2.45, 27632, 7499.75, 3.68, 7002.09],
+      ["#1 - ALFA X CELESC UFV CEDRO", 1, "1.234.567.890-12", "SCAAA_0005", "B3", 2.45, 27632, 7499.75, 3.68, 7002.09],
       ["Totais"],
     ])!;
     expect(ucs).toHaveLength(1);
@@ -149,11 +149,11 @@ describe("leitura de planilhas", () => {
     const imp = importarSheets([
       {
         name: "export",
-        grid: [head, ["ALFA THOPEN CELESC UFV JADE", "111", 60, 0, 100], ["ALFA THOPEN CELESC UFV JADE", "112", 40, 0, 100], ["ALFA THOPEN CELESC UFV OPALA", "113", 100, 0, 100]],
+        grid: [head, ["ALFA SOLARIS CELESC UFV CEDRO", "111", 60, 0, 100], ["ALFA SOLARIS CELESC UFV CEDRO", "112", 40, 0, 100], ["ALFA SOLARIS CELESC UFV OPALA", "113", 100, 0, 100]],
       },
     ]);
     expect(imp.usinas.map((u) => [u.nome, u.ucs.length, u.distribuidora])).toEqual([
-      ["UFV JADE", 2, "CELESC"],
+      ["UFV CEDRO", 2, "CELESC"],
       ["UFV OPALA", 1, "CELESC"],
     ]);
   });
