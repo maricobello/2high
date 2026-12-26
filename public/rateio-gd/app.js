@@ -985,7 +985,7 @@ function telaDuplicados(el) {
 function dados(el) {
   const p = state.entrada.params;
   const campo = (k, lbl, step, dica, fator = 1) => `<label><span>${lbl}${ajuda(dica)}</span><input type="number" step="${step}" data-p="${k}" data-f="${fator}" value="${+((p[k] ?? 0) * fator).toFixed(4)}"></label>`;
-  const MODELO = 'Abas do modelo. Usinas: id, nome, distribuidora, contratada (kWh/mês), gerada média, injetada média (vazio = sem fatura → proxy), período da média, potência kW, modalidade, CNPJ raiz. UCs: instalação, apelido, usina (id; vazio = UC nova da base de faturas), rateio atual (%), saldo, consumo compensável (kWh/mês), distribuidora, ativa, tem fatura, tarifa, fixa zero, CNPJ raiz. Uma linha por UC e usina: UC em duas usinas aparece duas vezes.';
+  const MODELO = 'Abas do modelo. Usinas: id, nome, distribuidora, contratada (kWh/mês), gerada média, injetada média (vazio = sem fatura → proxy), período da média, potência kW, modalidade, CNPJ raiz. UCs: instalação, apelido, usina (id; vazio = UC nova da base de faturas), rateio atual (%), saldo, consumo compensável (kWh/mês), distribuidora, ativa, tem fatura, tarifa, fixa zero, CNPJ raiz. Uma linha por UC e usina: UC em duas usinas aparece duas vezes. Opcionais (o motor usa quando vêm): injetada prevista MM/AAAA nos 12 meses seguintes à competência (sazonalidade), fatura meses / fatura período e consumo MM/AAAA nos 6 meses até a competência (sazonalidade e cenário Estável).';
   el.innerHTML = `<div class="stack">
   ${state.aferi ? cardAferi() : ''}
   <div class="card"><div class="card-h"><h2>Método</h2></div><div class="card-b metodo-box">
@@ -1052,6 +1052,12 @@ function num(v) {
   return +s || 0;
 }
 const bool = (v, d = true) => (v == null || v === '' ? d : !/^(n|nao|false|0|inativ|desativ)/.test(semAcento(v)));
+/** Colunas mês a mês ("injetada prevista 12/2026", "consumo 06/2026"): índice do mês em relação a `base` (AAAA-MM). */
+const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
+const mesBR = (base, k) => { const t = mesIdx(base) + k; return `${String((t % 12) + 1).padStart(2, '0')}/${Math.floor(t / 12)}`; };
+function colunasMes(cab, prefixo) {
+  return cab.flatMap((h) => { const m = semAcento(h).match(new RegExp(`^${prefixo} (\\d{1,2}) (\\d{4})$`)); return m ? [{ h, t: +m[2] * 12 + +m[1] - 1 }] : []; });
+}
 function mapear(linhas, alias) {
   if (!linhas.length) return [];
   const cab = Object.keys(linhas[0]);
@@ -1069,22 +1075,35 @@ async function importar(file) {
       const wb = XLSX.read(await file.arrayBuffer());
       const aba = (n) => wb.SheetNames.find((s) => semAcento(s).startsWith(n));
       if (!aba('usina') || !aba('uc')) throw new Error('o Excel precisa das abas "Usinas" e "UCs" (baixe o modelo em Parâmetros e dados)');
-      const us = mapear(XLSX.utils.sheet_to_json(wb.Sheets[aba('usina')], { defval: '' }), ALIAS_USINA);
-      const ucs = mapear(XLSX.utils.sheet_to_json(wb.Sheets[aba('uc')], { defval: '' }), ALIAS_UC);
-      const usinas = us.filter((u) => u.id !== '' || u.nome).map((u) => ({
+      const brutoUs = XLSX.utils.sheet_to_json(wb.Sheets[aba('usina')], { defval: '' });
+      const brutoUcs = XLSX.utils.sheet_to_json(wb.Sheets[aba('uc')], { defval: '' });
+      const us = mapear(brutoUs, ALIAS_USINA);
+      const ucs = mapear(brutoUcs, ALIAS_UC);
+      const comp = state.entrada.competencia;
+      // previsão: mês k = k meses depois do seguinte à competência; para no primeiro mês vazio
+      const colPrev = colunasMes(Object.keys(brutoUs[0] || {}), 'injetada prevista');
+      const previsao = (l) => { const v = []; for (let k = 0; k < 24; k++) { const c = colPrev.find((x) => x.t === mesIdx(comp) + 1 + k); if (!c || l[c.h] === '' || l[c.h] == null) break; v.push(num(l[c.h])); } return v; };
+      const cabUs = Object.fromEntries(Object.keys(brutoUs[0] || {}).map((h) => [semAcento(h), h]));
+      // histórico de consumo: do mês mais antigo ao mais recente, até a competência; vazio = sem fatura
+      const colHist = colunasMes(Object.keys(brutoUcs[0] || {}), 'consumo').filter((x) => x.t <= mesIdx(comp)).sort((x, y) => x.t - y.t);
+      const historico = (l) => { const v = colHist.map((c) => (l[c.h] === '' || l[c.h] == null ? null : num(l[c.h]))); return v.some((x) => x != null) ? v : undefined; };
+      const usinas = us.map((u, i) => ({ u, l: brutoUs[i] })).filter(({ u }) => u.id !== '' || u.nome).map(({ u, l }) => ({
         id: String(u.id || u.nome), nome: String(u.nome || u.id), distribuidora: String(u.distribuidora || ''), cliente: String(u.cliente || ''),
         contratadaKwhMes: num(u.contratadaKwhMes), geradaMediaKwh: num(u.geradaMediaKwh), injetadaMediaKwh: num(u.injetadaMediaKwh),
         periodoMedia: String(u.periodoMedia || ''), potenciaKw: num(u.potenciaKw), modalidade: String(u.modalidade || ''), titularCnpjRaiz: String(u.titularCnpjRaiz || ''),
+        injetadaPrevistaKwh: previsao(l),
+        ...(cabUs['fatura meses'] && l[cabUs['fatura meses']] !== '' ? { faturaUsina: { meses: num(l[cabUs['fatura meses']]), periodo: num(l[cabUs['fatura periodo']] ?? l[cabUs['fatura meses']]) } } : {}),
       }));
       const porNome = Object.fromEntries(usinas.map((u) => [semAcento(u.nome), u.id]));
       const ids = new Set(usinas.map((u) => u.id));
-      let linhas = ucs.filter((u) => u.instalacao !== '' && u.instalacao != null).map((u) => {
+      let linhas = ucs.map((u, i) => ({ ...u, historicoCompensavelKwh: historico(brutoUcs[i]) })).filter((u) => u.instalacao !== '' && u.instalacao != null).map((u) => {
         const ref = String(u.usinaId ?? '').trim();
         const usinaId = !ref ? null : ids.has(ref) ? ref : porNome[semAcento(ref)] || ref;
         return {
           instalacao: String(u.instalacao).trim(), apelido: String(u.apelido || ''), usinaId, pctAtual: num(u.pctAtual), saldoKwh: num(u.saldoKwh),
           compensavelKwhMes: num(u.compensavelKwhMes), distribuidora: String(u.distribuidora || ''), ativa: bool(u.ativa), temFatura: bool(u.temFatura),
           subgrupo: String(u.subgrupo || ''), tarifaRsKwh: num(u.tarifaRsKwh), fixaZero: bool(u.fixaZero, false), titularCnpjRaiz: String(u.titularCnpjRaiz || ''),
+          ...(u.historicoCompensavelKwh ? { historicoCompensavelKwh: u.historicoCompensavelKwh } : {}),
         };
       });
       // rateio em fração (0–1)? converte para p.p.
@@ -1282,9 +1301,24 @@ function exportarSemErro(tipo) {
 async function baixarModelo() {
   try { await precisaXLSX(); } catch (err) { toast(`Não foi possível gerar o modelo: ${err.message}`, 8000); return; }
   const e = state.entrada;
+  const comp = e.competencia;
+  const nHist = Math.max(0, ...e.ucs.map((u) => u.historicoCompensavelKwh?.length || 0));
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.usinas.map((u) => ({ id: u.id, nome: u.nome, distribuidora: u.distribuidora, cliente: u.cliente, contratada: u.contratadaKwhMes, 'gerada media': u.geradaMediaKwh, 'injetada media': u.injetadaMediaKwh || '', 'periodo da media': u.periodoMedia, 'potencia kw': u.potenciaKw, modalidade: u.modalidade, 'cnpj raiz': u.titularCnpjRaiz }))), 'Usinas');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.ucs.map((u) => ({ instalacao: u.instalacao, apelido: u.apelido, usina: u.usinaId ?? '', 'rateio atual': u.pctAtual, saldo: u.saldoKwh, 'consumo compensavel': u.compensavelKwhMes, distribuidora: u.distribuidora, ativa: u.ativa ? 'sim' : 'nao', 'tem fatura': u.temFatura ? 'sim' : 'nao', subgrupo: u.subgrupo, tarifa: u.tarifaRsKwh, 'fixa zero': u.fixaZero ? 'sim' : '', 'cnpj raiz': u.titularCnpjRaiz }))), 'UCs');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.usinas.map((u) => ({
+    id: u.id, nome: u.nome, distribuidora: u.distribuidora, cliente: u.cliente, contratada: u.contratadaKwhMes, 'gerada media': u.geradaMediaKwh, 'injetada media': u.injetadaMediaKwh || '',
+    'periodo da media': u.periodoMedia, 'potencia kw': u.potenciaKw, modalidade: u.modalidade, 'cnpj raiz': u.titularCnpjRaiz,
+    'fatura meses': u.faturaUsina?.meses ?? '', 'fatura periodo': u.faturaUsina?.periodo ?? '',
+    ...Object.fromEntries(Array.from({ length: 12 }, (_, k) => [`injetada prevista ${mesBR(comp, 1 + k)}`, u.injetadaPrevistaKwh?.[k] ?? ''])),
+  }))), 'Usinas');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(e.ucs.map((u) => {
+    const h = u.historicoCompensavelKwh || [];
+    return {
+      instalacao: u.instalacao, apelido: u.apelido, usina: u.usinaId ?? '', 'rateio atual': u.pctAtual, saldo: u.saldoKwh, 'consumo compensavel': u.compensavelKwhMes, distribuidora: u.distribuidora,
+      ativa: u.ativa ? 'sim' : 'nao', 'tem fatura': u.temFatura ? 'sim' : 'nao', subgrupo: u.subgrupo, tarifa: u.tarifaRsKwh, 'fixa zero': u.fixaZero ? 'sim' : '', 'cnpj raiz': u.titularCnpjRaiz,
+      // histórico alinhado pelo fim: o último valor é a competência
+      ...Object.fromEntries(Array.from({ length: nHist }, (_, i) => [`consumo ${mesBR(comp, i - nHist + 1)}`, h[i - (nHist - h.length)] ?? ''])),
+    };
+  })), 'UCs');
   baixarXlsx(wb, 'modelo_importacao_rateio_gd.xlsx');
 }
 
