@@ -1,0 +1,138 @@
+# Gera o aplicativo offline do Rateio GD (RateioGD.exe), testa num Windows de verdade e publica
+# na release "rateio-gd-app" (exe + print + resultado do teste). Link fixo para baixar:
+# https://github.com/maricobello/2high/releases/download/rateio-gd-app/RateioGD.exe
+name: Rateio GD · app Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "public/rateio-gd/**"
+      - "src/modules/rateio-gd/**"
+      - "src/app/admin/rateio-gd/route.ts"
+      - ".github/workflows/rateio-gd-windows.yml"
+
+concurrency:
+  group: rateio-gd-windows
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Rust para Windows (MinGW)
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
+      - run: node desktop/build.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RateioGD
+          path: desktop/dist/RateioGD.exe
+          retention-days: 30
+
+  teste-windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RateioGD
+      - name: Abre o app e confere as telas
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = New-Object System.Collections.Generic.List[string]
+          function Ok($m) { $log.Add("OK    $m"); Write-Host "OK    $m" }
+          function Falha($m) { $log.Add("FALHA $m"); $log | Set-Content teste-windows.txt; throw $m }
+          $exe = (Resolve-Path .\RateioGD.exe).Path
+          $base = 'http://127.0.0.1:47391'
+          $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { $edge = 'C:\Program Files\Microsoft\Edge\Application\msedge.exe' }
+
+          # 1) servidor local (sem abrir janela)
+          $env:RATEIO_GD_SEM_JANELA = '1'
+          $p = Start-Process -FilePath $exe -PassThru
+          $no_ar = $false
+          for ($i = 0; $i -lt 30; $i++) { try { Invoke-WebRequest "$base/" -UseBasicParsing -TimeoutSec 2 | Out-Null; $no_ar = $true; break } catch { Start-Sleep 1 } }
+          if (-not $no_ar) { Falha 'servidor local não respondeu em 30 s' }
+          Ok "servidor no ar em $base"
+          $html = (Invoke-WebRequest "$base/" -UseBasicParsing).Content
+          if ($html -notmatch 'offline\.js') { Falha 'página sem offline.js' }
+          $w = Invoke-WebRequest "$base/rateio-gd/pkg/rateio_core_bg.wasm" -UseBasicParsing
+          if ($w.Headers['Content-Type'] -ne 'application/wasm') { Falha "wasm com tipo $($w.Headers['Content-Type'])" }
+          Ok "motor wasm servido ($($w.RawContentLength) bytes)"
+
+          # 2) telas no Edge (headless): a visão geral precisa calcular o rateio
+          $dom = & $edge --headless=new --disable-gpu --no-first-run --virtual-time-budget=40000 --dump-dom "$base/#/rateio/visao" 2>$null | Out-String
+          if ($dom -notmatch 'economiza') { $dom | Set-Content dom.html; Falha 'visão geral não calculou o rateio no Edge' }
+          Ok 'Edge abriu a visão geral e o motor calculou o rateio'
+          & $edge --headless=new --disable-gpu --no-first-run --virtual-time-budget=40000 --window-size=1440,900 --screenshot="$PWD\tela-windows.png" "$base/#/rateio/visao" 2>$null | Out-Null
+          if (-not (Test-Path tela-windows.png)) { Falha 'print não gerado' }
+          Ok 'print da tela gerado'
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep 1
+
+          # 3) uso normal: dois cliques abrem a janela do Edge em modo aplicativo
+          Remove-Item Env:RATEIO_GD_SEM_JANELA
+          $p = Start-Process -FilePath $exe -PassThru
+          $janela = $null
+          for ($i = 0; $i -lt 20 -and -not $janela; $i++) {
+            Start-Sleep 1
+            $janela = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*--app=$base*" } | Select-Object -First 1
+          }
+          if (-not $janela) { Falha 'a janela do Edge (modo aplicativo) não abriu' }
+          Ok 'dois cliques abriram a janela do Edge em modo aplicativo'
+          Start-Sleep 25
+          if ($p.HasExited) { Falha 'o app fechou com a janela aberta' }
+          Invoke-WebRequest "$base/__vivo" -UseBasicParsing -TimeoutSec 5 | Out-Null
+          Ok 'app segue aberto com a janela (25 s depois)'
+
+          # 4) abrir de novo com o app aberto: não duplica o servidor
+          $p2 = Start-Process -FilePath $exe -PassThru
+          Start-Sleep 3
+          if (-not $p2.HasExited) { Falha 'segunda instância ficou aberta' }
+          Ok 'segunda abertura reaproveita o app aberto'
+
+          Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $log.Insert(0, "Teste do RateioGD.exe em $((Get-CimInstance Win32_OperatingSystem).Caption) · $(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC · commit $env:GITHUB_SHA")
+          $log | Set-Content teste-windows.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: teste-windows
+          path: |
+            teste-windows.txt
+            tela-windows.png
+            dom.html
+          if-no-files-found: ignore
+
+  publicar:
+    needs: teste-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: saida
+          merge-multiple: true
+      - name: Release rateio-gd-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notas="Aplicativo offline do Rateio GD (dados fictícios, sem internet). Testado no Windows: veja teste-windows.txt. Commit ${GITHUB_SHA::7}."
+          gh release view rateio-gd-app >/dev/null 2>&1 \
+            || gh release create rateio-gd-app --prerelease --title "Rateio GD · app Windows" --notes "$notas" --target "$GITHUB_SHA"
+          gh release edit rateio-gd-app --notes "$notas"
+          gh release upload rateio-gd-app saida/RateioGD.exe saida/teste-windows.txt saida/tela-windows.png --clobber

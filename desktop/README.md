@@ -3,6 +3,12 @@
 Um único `RateioGD.exe` (~3 MB) com as telas, o motor (Rust/wasm) e a carteira simulada dentro.
 Não usa internet, banco nem login: os dados são fictícios e os rateios salvos ficam no próprio computador.
 
+## Baixar
+
+Cada mudança no main gera o exe, testa num Windows de verdade e publica na release `rateio-gd-app`
+(workflow `.github/workflows/rateio-gd-windows.yml`, com o print e o resultado do teste):
+https://github.com/maricobello/2high/releases/download/rateio-gd-app/RateioGD.exe
+
 ## Gerar
 
 ```bash
