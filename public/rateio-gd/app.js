@@ -1020,7 +1020,7 @@ function dados(el) {
     pr.reincluirSaldoMeses = Math.max(0, Math.min(pr.saldoMesesMax ?? 12, pr.reincluirSaldoMeses || 0));
     recalcular('Parâmetros aplicados');
   };
-  $('#btnDemo').onclick = () => { state.seed = +$('#seed').value || 7; carregarDemo(); recalcular('Dados fictícios recarregados'); };
+  $('#btnDemo').onclick = () => { state.seed = +$('#seed').value || 7; carregarDemo(); esquecerImportada(); recalcular('Dados fictícios recarregados'); };
   $('#btnModelo').onclick = baixarModelo;
   if (state.aferi) ligarCardAferi(el);
   $('#pick').onclick = (e) => { e.preventDefault(); $('#fileInput').click(); };
@@ -1058,6 +1058,19 @@ function mapear(linhas, alias) {
   const idx = {};
   for (const [campo, nomes] of Object.entries(alias)) { const h = cab.find((c) => nomes.includes(semAcento(c))); if (h) idx[campo] = h; }
   return linhas.map((l) => Object.fromEntries(Object.entries(idx).map(([k, h]) => [k, l[h]])));
+}
+// App offline: a última planilha importada fica guardada neste computador e reabre com o app;
+// voltar aos dados simulados (Recarregar, Fictícios, outra empresa) esquece a planilha.
+const CHAVE_IMPORTADA = 'rgd-offline-importada';
+function guardarImportada(nome, entrada) {
+  if (!window.RGD_OFFLINE) return;
+  try { localStorage.setItem(CHAVE_IMPORTADA, JSON.stringify({ nome, em: new Date().toISOString(), entrada })); }
+  catch { toast('Planilha grande demais para guardar neste computador: importe de novo ao reabrir o app.', 8000); }
+}
+function esquecerImportada() { if (window.RGD_OFFLINE) localStorage.removeItem(CHAVE_IMPORTADA); }
+function lerImportada() {
+  if (!window.RGD_OFFLINE) return null;
+  try { const g = JSON.parse(localStorage.getItem(CHAVE_IMPORTADA) || 'null'); return g?.entrada?.usinas?.length ? g : null; } catch { return null; }
 }
 async function importar(file) {
   try {
@@ -1114,6 +1127,7 @@ async function importar(file) {
     state.fonte = file.name;
     state.analise = { ...state.analise, usina: '', page: 0 };
     recalcular(`${file.name}: ${entrada.usinas.length} usinas, ${entrada.ucs.length} linhas de UC`);
+    guardarImportada(file.name, entrada);
     location.hash = '#/rateio/visao';
   } catch (err) {
     toast('Não foi possível importar: ' + err.message, 6000);
@@ -1345,6 +1359,7 @@ let pedidoDados = 0;
 async function carregarAferi(comp, params, valido = () => true) {
   const meu = ++pedidoDados, empresa = state.empresa;
   const vale = () => meu === pedidoDados && empresa === state.empresa && valido();
+  const deImportada = state.fonte !== 'base' && state.fonte !== 'demo';
   try {
     const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}&empresa=${encodeURIComponent(empresa)}`);
     if (!vale()) return null;
@@ -1354,6 +1369,7 @@ async function carregarAferi(comp, params, valido = () => true) {
     state.banco = j;
     state.entrada = { ...j.entrada, competencia: comp, params: params || state.entrada?.params || JSON.parse(paramsPadrao()) };
     state.fonte = 'base';
+    if (deImportada) esquecerImportada();
     return true;
   } catch (e) {
     if (!vale()) return null;
@@ -1582,6 +1598,13 @@ if (!state.aferi) $('#empresaBox')?.remove();
 if (state.aferi) {
   const ok = await comCarga($('#content'), 'Montando a carteira simulada…', () => carregarAferi(competenciaAnterior(), state.entrada.params));
   if (!ok) state.entrada.competencia = competenciaAnterior();
+  const importada = lerImportada();
+  if (importada) {
+    state.entrada = { ...importada.entrada, params: { ...state.entrada.params, ...(importada.entrada.params || {}) } };
+    state.fonte = importada.nome;
+    const em = new Date(importada.em);
+    setTimeout(() => toast(`Reaberta a planilha ${importada.nome}, importada em ${em.toLocaleDateString('pt-BR')} às ${em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Para voltar aos dados simulados: Parâmetros › Recarregar.`, 9000), 400);
+  }
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
   carregarRotina();
   carregarDuplicados();
