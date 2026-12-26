@@ -1,7 +1,8 @@
 /**
  * Aplicativo offline do Rateio GD: responde no navegador às mesmas rotas /api/... que o site usa,
  * com a carteira simulada montada aqui mesmo (sem servidor, sem internet, sem banco).
- * Os rateios salvos ficam neste computador (localStorage). O MCP precisa do servidor e fica de fora.
+ * Os rateios salvos da carteira simulada ficam neste computador (localStorage); planilha importada nunca é gravada.
+ * O MCP precisa do servidor e fica de fora.
  */
 /** Mesma fonte da rotina do site (cicloDaEmpresa lê a empresa dela). */
 const FONTE_ROTINA = "Rateio automático";
@@ -25,6 +26,7 @@ function motor(): Promise<MotorWasm> {
 import { acompanhamentoDoPlano, entradaDoBanco } from "@/modules/rateio-gd/banco";
 import { acharDuplicados } from "@/modules/rateio-gd/duplicados";
 import { cicloDaEmpresa, empresaPedida, TODAS_EMPRESAS } from "@/modules/rateio-gd/empresa";
+import { ehImportada, NAO_GRAVA } from "@/modules/rateio-gd/gravacao";
 import { competenciaAnterior, resumoSimulado } from "@/modules/rateio-gd/simulado";
 
 declare global {
@@ -80,6 +82,11 @@ function gravar(lista: Guardado[]): boolean {
   }
   return false;
 }
+// versões antigas guardavam a última planilha importada e os rateios dela: apaga o que ficou neste computador
+localStorage.removeItem("rgd-offline-importada");
+const simulados = ler().filter((c) => !ehImportada(String(c.fonte)));
+if (simulados.length < ler().length && !gravar(simulados)) localStorage.removeItem(CHAVE);
+
 const resumo = (g: Guardado) => {
   const c: Partial<Guardado> = { ...g };
   delete c.resultado;
@@ -103,6 +110,7 @@ async function responder(url: URL, init?: RequestInit): Promise<Response> {
         const c = JSON.parse(String(init?.body ?? "{}")) as { competencia?: string; fonte?: string; resultado?: Guardado["resultado"] };
         const r = c.resultado;
         if (!c.competencia || !COMPETENCIA.test(c.competencia) || !r) return resposta({ ok: false, erro: "Rateio inválido." }, 400);
+        if (ehImportada(String(c.fonte ?? ""))) return resposta({ ok: false, erro: NAO_GRAVA }, 422);
         const lista = ler();
         const id = Math.max(0, ...lista.map((x) => x.id)) + 1;
         const novo: Guardado = {

@@ -1,7 +1,8 @@
 # Rateio GD: aplicativo offline (Windows)
 
 Um único `RateioGD.exe` (~3 MB) com as telas, o motor (Rust/wasm) e a carteira simulada dentro.
-Não usa internet, banco nem login: os dados são fictícios e os rateios salvos ficam no próprio computador.
+Não usa internet, banco nem login: os dados são fictícios e os rateios salvos (só da carteira simulada)
+ficam no próprio computador.
 
 ## Baixar
 
@@ -25,9 +26,11 @@ Sai em `desktop/dist/RateioGD.exe`. Precisa do Rust com o alvo `x86_64-pc-window
 - `launcher/` é um servidor HTTP só em `127.0.0.1:47391` que entrega os arquivos embutidos e abre a
   janela no Edge em modo aplicativo. Fecha sozinho 3 minutos depois que a janela é fechada.
 - A página é a mesma do site (`src/modules/rateio-gd/pagina.ts`, com `offline: true`).
-- Carteira própria: Parâmetros › Modelo Excel, preencher e importar. A última planilha importada
-  fica guardada no computador (`localStorage`) e reabre com o app; Parâmetros › Recarregar volta à
-  carteira simulada e esquece a planilha.
+- Carteira própria: Parâmetros › Modelo Excel, preencher e importar. A planilha importada fica **só na
+  memória**: nunca é gravada (nem no navegador, nem em banco) nem enviada, e some ao fechar. Para
+  continuar depois, Exportar › JSON guarda o arquivo onde a pessoa escolher, e ele importa de volta.
+- A página tem uma política de segurança (CSP em `pagina.ts`) que faz o próprio navegador barrar
+  qualquer envio para fora do endereço que a entregou.
 
 ## Limites
 

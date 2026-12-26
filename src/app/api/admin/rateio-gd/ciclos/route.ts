@@ -2,6 +2,7 @@ import { z } from "zod";
 import { errorResponse, json } from "@/lib/api";
 import { requireAdmin } from "@/modules/auth/admin";
 import { lerCiclo, listarCiclos, salvarCiclo, SemBanco } from "@/modules/rateio-gd/banco";
+import { ehImportada, NAO_GRAVA } from "@/modules/rateio-gd/gravacao";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +41,7 @@ export async function POST(req: Request) {
   try {
     const s = await requireAdmin();
     const c = Ciclo.parse(await req.json());
+    if (ehImportada(c.fonte)) return json({ ok: false, erro: NAO_GRAVA }, 422);
     const r = c.resultado;
     const id = await salvarCiclo({
       competencia: c.competencia,

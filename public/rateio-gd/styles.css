@@ -144,6 +144,7 @@ body.em-home .footer { display: none; }
 .btn:hover { border-color: #c9ced6; }
 .btn.primary { background: var(--primary-btn); border-color: var(--primary-btn); color: var(--primary-fg); font-weight: 600; }
 .btn.primary:hover { background: var(--primary-btn-hover); border-color: var(--primary-btn-hover); }
+.btn[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
 .btn.sm { padding: 3px 9px; font-size: 12px; }
 .dropdown { position: relative; }
 .dropdown-menu { position: absolute; right: 0; top: calc(100% + 4px); background: #fff; border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.12); min-width: 260px; z-index: 30; display: none; padding: 4px 0; }

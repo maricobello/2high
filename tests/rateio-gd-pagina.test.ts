@@ -23,6 +23,19 @@ describe("página do Rateio GD", () => {
     expect(h).toContain('id="btnStack"');
   });
 
+  it("o navegador só fala com quem entregou a página: sem envio para fora, tradutor ou corretor on-line", () => {
+    for (const offline of [false, true]) {
+      const h = paginaRateioGd({ v: "1", offline });
+      const politica = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(h)?.[1] ?? "";
+      expect(politica).toContain("default-src 'self'");
+      expect(politica).toContain("connect-src 'self'");
+      expect(politica).not.toMatch(/https?:|\*|'unsafe-eval'/);
+      expect(h.indexOf("Content-Security-Policy")).toBeLessThan(h.indexOf("<link"));
+      expect(h).toMatch(/<html[^>]* translate="no"/);
+      expect(h).toMatch(/<body[^>]* spellcheck="false"/);
+    }
+  });
+
   it("sem textos da fase com sistema de origem e coleta", () => {
     for (const offline of [false, true]) {
       const h = paginaRateioGd({ v: "1", offline });

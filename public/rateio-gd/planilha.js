@@ -121,6 +121,8 @@ const SIM = /^(s|sim|true|verdadeiro|1|x|ok|ativ[ao]|normal|regular|ligad[ao]|em
 const NAO = /^(n|nao|false|falso|0|inativ[ao]|desativad[ao]|cancelad[ao]|encerrad[ao]|desligad[ao]|cortad[ao]|suspens[ao]|baixad[ao])\b/;
 /** Id, nome ou instalação; erro do Excel e fórmula sem valor não identificam nada. */
 const identificador = (v) => (/^[#=]/.test(texto(v)) ? '' : texto(v));
+/** Id da planilha que serve de id no app: código curto. Ele aparece no endereço da página, que fica no histórico do navegador; nome, não. */
+const CODIGO = /^(?=.*\d)[\w./-]{1,20}$/;
 
 /**
  * Abas "Usinas" e "UCs" como matriz de células (linha i = linha i + 1 do Excel) → usinas e UCs da entrada do motor.
@@ -164,11 +166,14 @@ export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competenci
     return false;
   });
 
-  const usinas = [];
+  const usinas = [], porId = new Map(), porNome = new Map(); // id e nome na planilha → id no app
   const linhasUsina = identificadas(U, (l) => identificador(l.v('id')) || identificador(l.v('nome')));
   for (const l of linhasUsina) {
-    const id = identificador(l.v('id')) || identificador(l.v('nome')), nome = identificador(l.v('nome')) || id;
-    if (usinas.some((u) => u.id === id)) { conf.anotar('P02', `${nome}:`, l.n); continue; }
+    const codigo = identificador(l.v('id')), nome = identificador(l.v('nome')) || codigo;
+    if (codigo ? porId.has(codigo) : porNome.has(semAcento(nome))) { conf.anotar('P02', `${nome}:`, l.n); continue; }
+    const id = CODIGO.test(codigo) ? codigo : `usina-${usinas.length + 1}`;
+    if (codigo) porId.set(codigo, id);
+    porNome.set(semAcento(nome), id);
     // previsão: do mês seguinte à competência em diante, até o primeiro mês vazio
     const previsao = [];
     for (let k = 1; ; k++) {
@@ -185,8 +190,6 @@ export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competenci
     });
   }
 
-  const ids = new Set(usinas.map((u) => u.id));
-  const idPorNome = new Map(usinas.map((u) => [semAcento(u.nome), u.id]));
   // histórico: do mês mais antigo ao mais recente, até a competência; vazio = mês sem fatura
   const mesesHist = C.meses.filter((x) => x.t <= mes0).sort((x, y) => x.t - y.t);
   const linhasUc = identificadas(C, (l) => { const v = identificador(l.v('instalacao')); return /\d/.test(v) ? v : ''; });
@@ -194,7 +197,7 @@ export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competenci
     const ref = texto(l.v('usinaId'));
     const historico = mesesHist.map((c) => doMes(C, l, c));
     return {
-      instalacao: texto(l.v('instalacao')), apelido: texto(l.v('apelido')), usinaId: !ref ? null : ids.has(ref) ? ref : idPorNome.get(semAcento(ref)) || ref,
+      instalacao: texto(l.v('instalacao')), apelido: texto(l.v('apelido')), usinaId: !ref ? null : porId.get(ref) ?? porNome.get(semAcento(ref)) ?? ref,
       pctAtual: numero(C, l, 'pctAtual'), saldoKwh: numero(C, l, 'saldoKwh'), compensavelKwhMes: numero(C, l, 'compensavelKwhMes'), distribuidora: texto(l.v('distribuidora')),
       ativa: simNao(l, 'ativa', true), temFatura: simNao(l, 'temFatura', true), subgrupo: texto(l.v('subgrupo')), tarifaRsKwh: numero(C, l, 'tarifaRsKwh'),
       fixaZero: simNao(l, 'fixaZero', false), titularCnpjRaiz: texto(l.v('titularCnpjRaiz')),
@@ -203,7 +206,7 @@ export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competenci
   });
   if (!usinas.length || !ucs.length) throw new Error(`a aba "${usinas.length ? 'UCs' : 'Usinas'}" não tem nenhuma ${usinas.length ? 'UC' : 'usina'} preenchida`);
   // rateio em fração (0 a 1) → percentual, usina por usina
-  for (const id of ids) {
+  for (const { id } of usinas) {
     const g = ucs.filter((l) => l.usinaId === id);
     const soma = g.reduce((a, l) => a + l.pctAtual, 0);
     if (soma > 0 && soma <= 1.0001) g.forEach((l) => (l.pctAtual *= 100));

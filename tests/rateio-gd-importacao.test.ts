@@ -81,8 +81,20 @@ describe("importação: colunas", () => {
       usinas().map((l) => l.slice(1)),
       ucs().map((l, i) => (i ? [l[0], l[1] === 101 ? "Usina Um" : "Usina Dois", ...l.slice(2)] : l)),
     );
-    expect(r.usinas.map((u) => u.id)).toEqual(["Usina Um", "Usina Dois"]);
-    expect(r.ucs.map((u) => u.usinaId)).toEqual(["Usina Um", "Usina Um", "Usina Dois"]);
+    expect(r.usinas.map((u) => u.nome)).toEqual(["Usina Um", "Usina Dois"]);
+    const [um, dois] = r.usinas.map((u) => u.id);
+    expect(r.ucs.map((u) => u.usinaId)).toEqual([um, um, dois]);
+  });
+
+  it("o id vai para o endereço da página: nome não serve de id, código curto da planilha sim", () => {
+    const comId = (id: Celula) => usinas().map((l, i) => (i === 1 ? [id, ...l.slice(1)] : l));
+    const ucsDe = (id: Celula) => ucs().map((l) => (l[1] === 101 ? [l[0], id, ...l.slice(2)] : l));
+    expect(ler(comId("RJ-01"), ucsDe("RJ-01")).usinas[0].id).toBe("RJ-01");
+    for (const id of ["Usina do Fulano", "FULANO", ""]) {
+      const r = ler(comId(id), ucsDe(id || "Usina Um"));
+      expect(r.usinas[0].id).toMatch(/^usina-\d+$/);
+      expect(r.ucs.filter((u) => u.usinaId === r.usinas[0].id)).toHaveLength(2);
+    }
   });
 });
 

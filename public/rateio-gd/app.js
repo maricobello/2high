@@ -34,7 +34,9 @@ const MOTIVO = {
 const state = {
   entrada: null,
   res: null,
+  /** 'demo' (semente), 'base' (carteira simulada do servidor) ou 'arquivo' (planilha importada: nome em `arquivo`) */
   fonte: 'demo',
+  arquivo: '',
   seed: 7,
   analise: { usina: '', acao: '', motivo: '', q: '', page: 0, size: 25, sort: null, dir: 1 },
   escopo: 'TOTAL',
@@ -46,6 +48,11 @@ const state = {
   empresa: (() => { try { return localStorage.getItem('rgd-empresa') || 'ALFA'; } catch { return 'ALFA'; } })(),
 };
 const nomeEmpresa = (e) => (e === '*' ? 'todas as empresas' : e);
+/** Planilha da pessoa na tela: pode ter dado real, então fica só na memória (nunca é gravada nem enviada). */
+const importada = () => state.fonte === 'arquivo';
+const NAO_GRAVA = 'Planilha importada não é gravada. Para continuar depois: Exportar › JSON.';
+/** Atualizar e Gerar rateio com planilha na tela: recalculam a própria planilha, sem trocar pela carteira simulada. */
+const recalcularImportada = () => importada() && (recalcular('Planilha recalculada'), true);
 
 const METODOS = ['personalizado', 'otimizado', 'classico'];
 /** R$/mês pago à distribuidora no novo rateio (consumo sem crédito × tarifa da UC). */
@@ -80,7 +87,8 @@ function recalcular(msg) {
   const b = $('#dataBadge');
   b.textContent = state.fonte === 'demo' ? 'Fictício' : state.fonte === 'base' ? `Foto ${compBR(state.banco.competenciaDados)}` : 'Importado';
   b.classList.toggle('real', state.fonte !== 'demo');
-  b.title = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `Foto da base ${compBR(state.banco.competenciaDados)}${state.banco.atualizadoEm ? ` · lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}` : `Dados importados: ${state.fonte}`;
+  pintarRotina();
+  b.title = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `Foto da base ${compBR(state.banco.competenciaDados)}${state.banco.atualizadoEm ? ` · lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}` : `Dados importados: ${state.arquivo}`;
   render();
 }
 
@@ -123,6 +131,7 @@ async function comCarga(el, texto, fn) {
 }
 async function atualizarTudo() {
   if (coletando) return toast('O rateio está sendo gerado: a tela atualiza ao terminar.');
+  if (recalcularImportada()) return;
   const bt = $('#btnAtualizar');
   bt.disabled = true;
   try {
@@ -198,7 +207,7 @@ function home(c, grupo) {
   c.innerHTML = `<div class="oh-home">
     ${g ? '' : `<h5 class="oh-h">FAVORITOS</h5><hr class="oh-hr"><div class="cm-grid">${FAVORITOS.map((m) => cardModulo(m, true)).join('')}</div><hr class="oh-hr sep">`}
     ${g ? `<h5 class="oh-h">${esc(g.toUpperCase())}</h5><hr class="oh-hr">` : ''}
-    <div class="oh-busca"><input id="buscaModulo" placeholder="Busque por módulo ou agrupador..." aria-label="Busque por módulo ou agrupador"><button aria-label="Buscar">${ICO.lupa}</button></div>
+    <div class="oh-busca"><input id="buscaModulo" autocomplete="off" placeholder="Busque por módulo ou agrupador..." aria-label="Busque por módulo ou agrupador"><button aria-label="Buscar">${ICO.lupa}</button></div>
     <div class="cm-grid" id="cmTodos"></div></div>`;
   const lista = () => {
     const q = semAcento($('#buscaModulo').value || '');
@@ -869,10 +878,10 @@ function analise(el) {
   const motivos = [...new Set(r.linhas.map((l) => l.motivo))];
   el.innerHTML = `<div class="card">
     <div class="filters">
-      <label>Usina<select id="fUsina"><option value="">Todas</option>${r.usinas.map((u) => `<option value="${esc(u.id)}" ${f.usina === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
+      <label>Usina<select id="fUsina" autocomplete="off"><option value="">Todas</option>${r.usinas.map((u) => `<option value="${esc(u.id)}" ${f.usina === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
       <label>Ação<select id="fAcao"><option value="">Todas</option>${['Incluir', 'Manter', 'Zerar'].map((a) => `<option ${f.acao === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
       <label>Motivo<select id="fMotivo"><option value="">Todos</option>${motivos.map((m) => `<option value="${m}" ${f.motivo === m ? 'selected' : ''}>${esc(MOTIVO[m] ?? m)}</option>`).join('')}</select></label>
-      <label>UC<input id="fQ" type="search" value="${esc(f.q)}" placeholder="Instalação ou apelido" aria-label="Instalação ou apelido"></label>
+      <label>UC<input id="fQ" type="search" autocomplete="off" value="${esc(f.q)}" placeholder="Instalação ou apelido" aria-label="Instalação ou apelido"></label>
       <button class="btn sm" id="fLimpar">Limpar</button>
       <span class="legenda-cols">Colunas${ajuda('G = saldo · H = consumo compensável · L = uso mensal do próprio saldo · M = demanda de crédito novo · N = novo rateio')}</span>
     </div>
@@ -947,7 +956,7 @@ function projecao(el) {
     ${kpi('Sem crédito', `${mwh(s('descobertoNovoKwh'))} <small>MWh</small>`, `atual ${mwh(s('descobertoAtualKwh'))}`, null, '', 'Consumo compensável sem crédito no período.')}
   </div>
   <div class="card"><div class="card-h"><h2>Saldo · ${pj.pontos[0].mes} a ${pj.pontos.at(-1).mes} · MWh${ajuda(`Evolução do saldo de créditos em ${r.params.horizonteMeses} meses, rateio atual × novo. Memorial por UC e mês: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Créditos novos iguais nos dois cenários.`)}</h2>
-    <div class="right"><select id="escopo" class="btn" aria-label="Escopo da projeção">${opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.escopo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+    <div class="right"><select id="escopo" class="btn" autocomplete="off" aria-label="Escopo da projeção">${opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.escopo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
     <div class="card-b"><div id="chProj" class="ch-largo"></div></div>
     <div class="table-wrap"><table class="grid"><thead><tr><th>Mês</th><th class="num" title="Saldo atual, MWh">Saldo atual</th><th class="num" title="Saldo novo, MWh">Saldo novo</th><th class="num" title="Sobra atual, MWh">Sobra atual</th><th class="num" title="Sobra novo, MWh">Sobra novo</th><th class="num" title="Sem crédito atual, MWh">Sem créd. atual</th><th class="num" title="Sem crédito novo, MWh">Sem créd. novo</th></tr></thead><tbody>${pj.pontos.map((x) => `<tr><td>${x.mes}</td><td class="num">${mwh(x.saldoAtualKwh)}</td><td class="num"><b>${mwh(x.saldoNovoKwh)}</b></td><td class="num">${mwh(x.sobraAtualKwh)}</td><td class="num">${mwh(x.sobraNovoKwh)}</td><td class="num">${mwh(x.descobertoAtualKwh)}</td><td class="num">${mwh(x.descobertoNovoKwh)}</td></tr>`).join('')}</tbody></table></div></div>`;
   barras($('#chProj'), pj.pontos.map((x) => x.mes), pj.pontos.map((x) => x.saldoAtualKwh), pj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh', semTabela: true });
@@ -1089,7 +1098,7 @@ function dados(el) {
     ${campo('mesesAteVigencia', 'Meses até valer', 1, 'Meses até o novo rateio valer. REN 1.000: ciclo seguinte ao pedido')}
     ${campo('reincluirSaldoMeses', 'Reincluir 0% até meses', 1, 'Reincluir UC 0% com saldo até N meses de energia consumida; 0 = desligado')}
   </div></div>
-  <div class="card"><div class="card-h"><h2>Importar${ajuda('Fonte única: export da base + base de faturas + tabela de contratos. Excel com as abas Usinas e UCs (baixe o modelo) ou JSON do contrato de dados. Processado no navegador: nada é enviado para servidor.')}</h2></div><div class="card-b stack">
+  <div class="card"><div class="card-h"><h2>Importar${ajuda('Fonte única: export da base + base de faturas + tabela de contratos. Excel com as abas Usinas e UCs (baixe o modelo) ou JSON do contrato de dados. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
     <div class="drop" id="drop"><b>Arraste o arquivo</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel ou JSON</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="btnModelo" title="${esc(MODELO)}">⇩ Modelo Excel</button><button class="btn" id="btnDemo" title="Recarregar dados fictícios">↻ Fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
   </div></div></div>`;
@@ -1102,7 +1111,7 @@ function dados(el) {
     pr.reincluirSaldoMeses = Math.max(0, Math.min(pr.saldoMesesMax ?? 12, pr.reincluirSaldoMeses || 0));
     recalcular('Parâmetros aplicados');
   };
-  $('#btnDemo').onclick = () => { state.seed = +$('#seed').value || 7; carregarDemo(); esquecerImportada(); recalcular('Dados fictícios recarregados'); };
+  $('#btnDemo').onclick = () => { state.seed = +$('#seed').value || 7; carregarDemo(); recalcular('Dados fictícios recarregados'); };
   $('#btnModelo').onclick = baixarModelo;
   if (state.aferi) ligarCardAferi(el);
   $('#pick').onclick = (e) => { e.preventDefault(); $('#fileInput').click(); };
@@ -1113,21 +1122,8 @@ function dados(el) {
 }
 
 // ---------------------------------------------------------------- importação
-// App offline: a última planilha importada fica guardada neste computador e reabre com o app;
-// voltar aos dados simulados (Recarregar, Fictícios, outra empresa) esquece a planilha.
-const CHAVE_IMPORTADA = 'rgd-offline-importada';
-function guardarImportada(nome, entrada) {
-  if (!window.RGD_OFFLINE) return;
-  try { localStorage.setItem(CHAVE_IMPORTADA, JSON.stringify({ nome, em: new Date().toISOString(), entrada })); }
-  catch { toast('Planilha grande demais para guardar neste computador: importe de novo ao reabrir o app.', 8000); }
-}
-function esquecerImportada() { if (window.RGD_OFFLINE) localStorage.removeItem(CHAVE_IMPORTADA); }
-function lerImportada() {
-  if (!window.RGD_OFFLINE) return null;
-  try { const g = JSON.parse(localStorage.getItem(CHAVE_IMPORTADA) || 'null'); return g?.entrada?.usinas?.length ? g : null; } catch { return null; }
-}
 async function importar(file) {
-  const antes = { entrada: state.entrada, fonte: state.fonte, analise: state.analise };
+  const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise };
   try {
     const { competencia, params } = state.entrada;
     let lida;
@@ -1139,10 +1135,9 @@ async function importar(file) {
     const entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
     const avisos = (entrada.conferencia || []).filter((c) => c.severidade === 'erro' || c.severidade === 'alerta').length;
     state.entrada = entrada;
-    state.fonte = file.name;
+    Object.assign(state, { fonte: 'arquivo', arquivo: file.name });
     state.analise = { ...state.analise, usina: '', page: 0 };
     recalcular(`${file.name}: ${nf0.format(entrada.usinas.length)} usinas, ${nf0.format(entrada.ucs.length)} linhas de UC${avisos ? ` · ${avisos} ${avisos === 1 ? 'aviso' : 'avisos'} da planilha em Atenção` : ''}`);
-    guardarImportada(file.name, entrada);
     location.hash = '#/rateio/visao';
   } catch (err) {
     if (state.entrada !== antes.entrada) { Object.assign(state, antes); recalcular(); }
@@ -1299,7 +1294,7 @@ async function exportarDossie() {
     const { jsPDF, autoTable, fontes, mod } = await precisaPDF();
     await new Promise((ok) => setTimeout(ok, 30)); // deixa a tela mostrar o "Gerando"
     const empresa = state.fonte === 'base' ? state.banco?.empresa || state.empresa : state.entrada.usinas[0]?.cliente || '';
-    const origem = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Importado: ${state.fonte}`;
+    const origem = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Importado: ${state.arquivo}`;
     const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: (state.res.params.metodo === 'classico' ? state.alt?.res : state.alts?.classico?.res) || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date(), avisos: state.fonte === 'base' ? state.banco?.avisos || [] : [] });
     doc.save(mod.nomeArquivoDossie(empresa, state.res.competencia));
     toast(`Dossiê em PDF pronto · ${doc.getNumberOfPages()} folhas`);
@@ -1406,7 +1401,6 @@ let pedidoDados = 0;
 async function carregarAferi(comp, params, valido = () => true) {
   const meu = ++pedidoDados, empresa = state.empresa;
   const vale = () => meu === pedidoDados && empresa === state.empresa && valido();
-  const deImportada = state.fonte !== 'base' && state.fonte !== 'demo';
   try {
     const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}&empresa=${encodeURIComponent(empresa)}`);
     if (!vale()) return null;
@@ -1416,7 +1410,6 @@ async function carregarAferi(comp, params, valido = () => true) {
     state.banco = j;
     state.entrada = { ...j.entrada, competencia: comp, params: params || state.entrada?.params || JSON.parse(paramsPadrao()) };
     state.fonte = 'base';
-    if (deImportada) esquecerImportada();
     return true;
   } catch (e) {
     if (!vale()) return null;
@@ -1454,7 +1447,13 @@ async function trocarEmpresa(e) {
 async function carregarCiclos() {
   try { state.ciclos = (await api('/api/admin/rateio-gd/ciclos')).ciclos; } catch (e) { state.ciclos = { erro: e.message }; }
 }
+/** Planilha importada na tela: qual é, onde fica e como sair dela. */
+const cardImportada = () => `<div class="card"><div class="card-h"><h2>Dados${ajuda('A planilha fica só na memória desta janela: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
+    <div class="kv-linha"><span><small>Planilha</small><b>${esc(state.arquivo)}</b></span><span><small>Usinas</small><b>${nf0.format(state.entrada.usinas.length)}</b></span><span><small>UCs</small><b>${nf0.format(state.entrada.ucs.length)}</b></span><span><small>Gravação</small><b>Nenhuma, só na memória</b></span></div>
+    <div><button class="btn" id="btnRecarregarBase" title="Tira a planilha da memória e volta à carteira simulada">↻ Voltar à carteira simulada</button></div>
+  </div></div>`;
 function cardAferi() {
+  if (importada()) return cardImportada();
   const b = state.banco || {};
   const av = (b.avisos || []).slice(0, 30);
   const ciclos = Array.isArray(state.ciclos) ? state.ciclos : [];
@@ -1476,6 +1475,7 @@ function cardAferi() {
 function ligarCardAferi(el) {
   $$('[data-comp]', el).forEach((a) => (a.onclick = async (e) => { e.preventDefault(); if (await carregarAferi(a.dataset.comp)) recalcular(`Foto ${compBR(a.dataset.comp)} da base`); }));
   $('#btnRecarregarBase', el).onclick = async () => { if (await carregarAferi(state.entrada.competencia)) recalcular('Dados da base recarregados'); else { toast('Sem UCs da base guardadas para esta competência.'); render(); } };
+  if (importada()) return;
   $('#btnColetar2', el).onclick = coletarAgora;
   $('#btnSalvar2', el).onclick = salvarRateio;
 }
@@ -1539,6 +1539,7 @@ function pintarLog() {
 /** Gera o rateio automático com a carteira simulada e recarrega a tela (o protótipo não lê sistemas externos). */
 async function coletarAgora() {
   if (coletando) { abrirLog(); return; }
+  if (recalcularImportada()) return;
   coletando = true;
   const comp = state.entrada.competencia;
   const botoes = () => $$('#btnColetar, #btnColetar2');
@@ -1575,14 +1576,18 @@ async function carregarRotina() {
 }
 function pintarRotina() {
   const el = $('#rotina'); if (!el) return;
-  const r = state.rotina?.rateio;
-  el.textContent = r ? `Rateio nº ${r.id}` : 'Dados simulados';
+  const r = state.rotina?.rateio, imp = importada();
+  el.textContent = imp ? 'Só na memória' : r ? `Rateio nº ${r.id}` : 'Dados simulados';
   el.className = 'rotina ok';
-  el.title = 'Protótipo com carteira simulada (usinas, UCs e faturas fictícias). Clique para ver o log.';
+  el.title = imp ? 'Planilha importada: nada é gravado nem enviado; some ao fechar.' : 'Protótipo com carteira simulada (usinas, UCs e faturas fictícias). Clique para ver o log.';
+  const salvar = $('#btnSalvar');
+  salvar.setAttribute('aria-disabled', imp);
+  salvar.title = imp ? NAO_GRAVA : 'Guarda este rateio, por competência';
 }
 let salvando = false;
 async function salvarRateio() {
   if (salvando) return;
+  if (importada()) { toast(NAO_GRAVA, 6000); return; }
   const r = state.res;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro').length;
   if (state.fonte === 'demo' && !confirm('A tela está com dados fictícios. Salvar mesmo assim?')) return;
@@ -1590,7 +1595,7 @@ async function salvarRateio() {
   salvando = true;
   $$('#btnSalvar, #btnSalvar2').forEach((b) => (b.disabled = true));
   try {
-    const fonte = state.fonte === 'base' ? `base · ${state.banco.empresa === '*' ? 'todas as empresas' : state.banco.empresa || state.empresa} · foto ${compBR(state.banco.competenciaDados)}` : state.fonte === 'demo' ? 'Dados fictícios' : `Importado: ${state.fonte}`;
+    const fonte = state.fonte === 'base' ? `base · ${state.banco.empresa === '*' ? 'todas as empresas' : state.banco.empresa || state.empresa} · foto ${compBR(state.banco.competenciaDados)}` : 'Dados fictícios';
     const j = await api('/api/admin/rateio-gd/ciclos', { method: 'POST', body: JSON.stringify({ competencia: r.competencia, fonte, resultado: r }) });
     toast(`Rateio ${compBR(r.competencia)} salvo (nº ${j.id}).`);
     await carregarCiclos();
@@ -1621,7 +1626,7 @@ function montarModbar() {
   // carteira própria: importar a planilha e baixar o modelo também daqui (seguem em Exportar e Parâmetros)
   menu.append(document.createElement('hr'));
   for (const [txt, titulo, acao] of [
-    ['⇪ Importar planilha', 'Excel (abas Usinas e UCs) ou JSON; processado neste computador', () => $('#fileInput').click()],
+    ['⇪ Importar planilha', 'Excel (abas Usinas e UCs) ou JSON; fica só na memória, nada é gravado nem enviado', () => $('#fileInput').click()],
     ['⇩ Modelo Excel', 'Planilha modelo com a carteira da tela, para preencher e importar', () => baixarModelo()],
   ]) {
     const b = document.createElement('button');
@@ -1655,13 +1660,6 @@ if (!state.aferi) $('#empresaBox')?.remove();
 if (state.aferi) {
   const ok = await comCarga($('#content'), 'Montando a carteira simulada…', () => carregarAferi(competenciaAnterior(), state.entrada.params));
   if (!ok) state.entrada.competencia = competenciaAnterior();
-  const importada = lerImportada();
-  if (importada) {
-    state.entrada = { ...importada.entrada, params: { ...state.entrada.params, ...(importada.entrada.params || {}) } };
-    state.fonte = importada.nome;
-    const em = new Date(importada.em);
-    setTimeout(() => toast(`Reaberta a planilha ${importada.nome}, importada em ${em.toLocaleDateString('pt-BR')} às ${em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Para voltar aos dados simulados: Parâmetros › Recarregar.`, 9000), 400);
-  }
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
   carregarRotina();
   carregarDuplicados();
@@ -1669,7 +1667,7 @@ if (state.aferi) {
   $('#empresa').onchange = (e) => trocarEmpresa(e.target.value);
   $('#btnSalvar').onclick = salvarRateio;
   $('#btnLog').onclick = abrirLog;
-  $('#rotina').onclick = abrirLog;
+  $('#rotina').onclick = () => { if (importada()) location.hash = '#/rateio/validacao'; else abrirLog(); };
 }
 $('#btnStack').onclick = abrirStack;
 if ($('#btnClaude')) $('#btnClaude').onclick = abrirClaude;
