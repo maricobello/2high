@@ -51,7 +51,7 @@ export function paginaRateioGd({ v, offline = false }: { v: string; offline?: bo
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div class="tooltip" id="tooltip" role="tooltip"></div>
+<div class="tooltip" id="tooltip" aria-hidden="true"></div>
 <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.json" hidden>
 
 ${offline ? `<script src="/rateio-gd/offline.js?v=${v}"></script>\n` : ""}<script type="module" src="/rateio-gd/app.js?v=${v}"></script>

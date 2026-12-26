@@ -232,6 +232,9 @@ function ligarDropdown(dd, aoEscolher) {
   };
   if (aoEscolher) itens().forEach((b) => b.addEventListener('click', () => { fecharMenus(); aoEscolher(b); }));
 }
+/** Área com rolagem própria precisa receber foco para rolar pelo teclado (WCAG 2.1.1). */
+const focarRolagens = () => $$('.alerts, .grid-wrap, .table-wrap[style*="max-height"]').forEach((e) => { if (!e.hasAttribute('tabindex')) e.tabIndex = 0; });
+new MutationObserver(focarRolagens).observe(document.getElementById('content'), { childList: true, subtree: true });
 function render() {
   renderMenu();
   const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -358,7 +361,7 @@ function barras(el, labels, a, b, opts = {}) {
     const yy = m.t + ih - h;
     return `<path data-i="${i}" data-s="${s}" fill="${cor}" d="M${x},${m.t + ih} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${m.t + ih} Z"/>`;
   };
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.titulo || '')}"><g class="axis">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.titulo || 'Saldo por mês, rateio atual × novo')}"><g class="axis">`;
   for (let k = 0; k <= ticks; k++) {
     const v = (max / ticks) * k;
     svg += `<line class="${k ? 'grid-line' : 'baseline'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${nf0.format(v / (opts.div || 1))}</text>`;
