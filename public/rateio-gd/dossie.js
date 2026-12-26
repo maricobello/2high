@@ -41,7 +41,7 @@ const TRIAGEM = [
 ];
 const TRI = Object.fromEntries(TRIAGEM.map((t) => [t.k, t]));
 
-const nf = (d) => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const nf = (d) => new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', minimumFractionDigits: d, maximumFractionDigits: d });
 const N0 = nf(0);
 const N1 = nf(1);
 const N2 = nf(2);

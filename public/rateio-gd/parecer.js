@@ -4,7 +4,7 @@
 
 const TOL_CARGA = 0.0005; // mesma tolerância do motor (0,05 p.p.)
 
-const nf = (d) => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const nf = (d) => new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', minimumFractionDigits: d, maximumFractionDigits: d });
 const N0 = nf(0);
 const N1 = nf(1);
 const brl = (v) => `R$ ${N0.format(Math.round(v))}`;

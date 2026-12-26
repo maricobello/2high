@@ -13,11 +13,13 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------------------------------------------------------------- formatação pt-BR
-const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
-const nf1 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+// signDisplay 'negative': zero arredondado sai "0,0", nunca "-0,0"
+const nf0 = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const brl = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const kwh = (v) => nf0.format(v);
+const nUcs = (n, nova = '') => `${nf0.format(n)} ${nova && (n === 1 ? 'nova ' : 'novas ')}${n === 1 ? 'UC' : 'UCs'}`;
 const mwh = (v) => nf1.format(v / 1000);
 const pct = (v) => nf1.format(v * 100) + '%';
 const pp = (v) => nf2.format(v) + '%';
@@ -840,17 +842,17 @@ function observacoes(u, ls, ret, novas, transf) {
   if (ret.length) {
     const motivos = [...new Set(ret.map((l) => (MOTIVO[l.motivo] ?? l.motivo).toLowerCase()))].join(', ');
     const s = soma(ret, (l) => l.saldoKwh);
-    out.push(`<b>UCs Retiradas:</b> ${esc(motivos)}.<br>&nbsp;&nbsp;– ${ret.length} UCs, com ${mwh(soma(ret, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável e ${s > 0 ? mwh(s) + ' MWh de créditos' : 'sem saldo de créditos'}.`);
+    out.push(`<b>UCs Retiradas:</b> ${esc(motivos)}.<br>&nbsp;&nbsp;– ${nUcs(ret.length)}, com ${mwh(soma(ret, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável e ${s > 0 ? mwh(s) + ' MWh de créditos' : 'sem saldo de créditos'}.`);
   }
-  if (novas.length) out.push(`<b>UCs adicionadas:</b><br>&nbsp;&nbsp;– ${novas.length} novas UCs, com ${mwh(soma(novas, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável.`);
+  if (novas.length) out.push(`<b>UCs adicionadas:</b><br>&nbsp;&nbsp;– ${nUcs(novas.length, 'nova')}, com ${mwh(soma(novas, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável.`);
   const entr = ls.filter((l) => l.motivo === 'realocada');
-  if (entr.length) out.push(`<b>UCs Transferidas, de outras usinas da concessão:</b><br>&nbsp;&nbsp;– ${entr.length} UCs, com ${mwh(soma(entr, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, sem saldo de créditos.`);
+  if (entr.length) out.push(`<b>UCs Transferidas, de outras usinas da concessão:</b><br>&nbsp;&nbsp;– ${nUcs(entr.length)}, com ${mwh(soma(entr, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, sem saldo de créditos.`);
   const dup = ls.filter((l) => l.motivo === 'duplicidade');
   if (dup.length) {
     // formato aprovado: "N UCs, com X MWh/mês de energia compensável, sem saldo de créditos (ou com Y MWh), de A para B"
     const destinos = [...new Set(dup.map((l) => l.motivoTexto.replace('Atendida pela usina ', '')))].join(', ');
     const s = soma(dup, (l) => l.saldoKwh);
-    out.push(`<b>UCs Transferidas, em duplicidade de alocação em usinas:</b><br>&nbsp;&nbsp;– ${dup.length} UCs, com ${mwh(soma(dup, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, ${s > 0 ? `com ${mwh(s)} MWh de créditos` : 'sem saldo de créditos'}, de ${esc(u.nome)} para ${esc(destinos)}.`);
+    out.push(`<b>UCs Transferidas, em duplicidade de alocação em usinas:</b><br>&nbsp;&nbsp;– ${nUcs(dup.length)}, com ${mwh(soma(dup, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, ${s > 0 ? `com ${mwh(s)} MWh de créditos` : 'sem saldo de créditos'}, de ${esc(u.nome)} para ${esc(destinos)}.`);
   }
   out.push(`<b>Atendimento do contrato:</b><br>&nbsp;&nbsp;– Percentual de energia consumida pela contratada: ${pct(u.cargaAtual)} → ${pct(u.cargaNova)}.`);
   return out.join('<br><br>');
