@@ -280,12 +280,15 @@ pub fn otimizar(ucs: &[UcOtim], inj: &[f64], pct_min: f64) -> Vec<f64> {
     let mut fila: BinaryHeap<Reverse<Chave>> = (0..n).map(|i| Reverse(Chave(prox[i] - atual[i], i))).collect();
     let mut faltam = UNIDADES - minimo * n as i64;
     while faltam > 0 {
-        let Reverse(Chave(_, i)) = fila.pop().expect("fila vazia");
+        // atualiza o topo no lugar (uma descida na fila em vez de tirar e pôr de volta); chaves
+        // nunca empatam (o índice desempata), então a ordem das escolhas é a mesma
+        let mut topo = fila.peek_mut().expect("fila vazia");
+        let i = topo.0 .1;
         k[i] += 1;
         faltam -= 1;
         atual[i] = prox[i];
         prox[i] = av.custo(&ucs[i], r[i], k[i] + 1);
-        fila.push(Reverse(Chave(prox[i] - atual[i], i)));
+        *topo = Reverse(Chave(prox[i] - atual[i], i));
     }
     k.into_iter().map(|u| u as f64 / 100.0).collect()
 }
@@ -361,37 +364,77 @@ fn custo_rs(ucs: &[UcOtim], saldos: &[f64], consumo_ini: usize, inj: &[f64], pct
 /// trocar os percentuais atuais pelos re-otimizados (a lista de um pedido na competência + k vale
 /// a partir do mês k do plano). ≥ 0: o re-otimizado é ótimo e manter é uma das opções.
 pub fn curva_ganho(ucs: &[UcOtim], inj: &[f64], pcts: &[f64], w: usize, max: usize, pct_min: f64) -> Vec<f64> {
-    let mut saldos: Vec<f64> = ucs.iter().map(|u| u.saldo.max(0.0)).collect();
-    let mut curva = Vec::with_capacity(max);
-    for k in 0..=max {
-        if k >= 1 {
-            let fim = (k + w).min(inj.len());
-            if fim <= k {
-                curva.push(0.0);
-                continue;
-            }
-            let janela = &inj[k..fim];
-            let manter = custo_rs(ucs, &saldos, k, janela, pcts);
-            let novos: Vec<UcOtim> = ucs
-                .iter()
-                .zip(&saldos)
-                .map(|(u, s)| UcOtim { tarifa: u.tarifa, saldo: *s, consumo: u.consumo[k..fim.min(u.consumo.len())].to_vec(), h_media: u.h_media })
-                .collect();
-            let reot = otimizar(&novos, janela, pct_min);
-            let refazer = custo_rs(&novos, &saldos, 0, janela, &reot);
-            curva.push(((manter - refazer) / janela.len() as f64).max(0.0));
-        }
-        // avança um mês do plano com os percentuais atuais
-        if k < max {
-            for ((u, g), pct) in ucs.iter().zip(saldos.iter_mut()).zip(pcts) {
-                let mut s = Sim::default();
-                if let (Some(h), Some(i)) = (u.consumo.get(k), inj.get(k)) {
-                    passo(g, pct / 100.0 * i, *h, &mut s);
+    let mut c = CurvaGanho::nova(ucs, inj, pcts, w, max, pct_min);
+    c.seguir(|_, _| false);
+    c.pontos
+}
+
+/// A curva de `curva_ganho` calculada aos poucos (cada ponto re-otimiza a usina inteira): o ponto
+/// fixo do horizonte só precisa dela até o primeiro mês que passa do limiar, e completa no fim.
+pub struct CurvaGanho<'a> {
+    ucs: &'a [UcOtim],
+    inj: &'a [f64],
+    pcts: &'a [f64],
+    w: usize,
+    max: usize,
+    pct_min: f64,
+    /// saldo de cada UC no início do mês `k` do plano
+    saldos: Vec<f64>,
+    /// próximo mês a calcular (0 = só avança os saldos)
+    k: usize,
+    /// pontos já calculados (k = 1..)
+    pub pontos: Vec<f64>,
+}
+
+impl<'a> CurvaGanho<'a> {
+    pub fn nova(ucs: &'a [UcOtim], inj: &'a [f64], pcts: &'a [f64], w: usize, max: usize, pct_min: f64) -> Self {
+        let saldos = ucs.iter().map(|u| u.saldo.max(0.0)).collect();
+        CurvaGanho { ucs, inj, pcts, w, max, pct_min, saldos, k: 0, pontos: Vec::with_capacity(max) }
+    }
+
+    /// Calcula os pontos seguintes até `parar(k, ganho)` ser verdade (k = 1..=máx) ou até o máximo.
+    pub fn seguir(&mut self, parar: impl Fn(usize, f64) -> bool) {
+        while self.k <= self.max {
+            let k = self.k;
+            self.k += 1;
+            let mut ponto = None;
+            if k >= 1 {
+                let fim = (k + self.w).min(self.inj.len());
+                if fim <= k {
+                    self.pontos.push(0.0);
+                    if parar(k, 0.0) {
+                        return;
+                    }
+                    continue;
                 }
+                let janela = &self.inj[k..fim];
+                let manter = custo_rs(self.ucs, &self.saldos, k, janela, self.pcts);
+                let novos: Vec<UcOtim> = self
+                    .ucs
+                    .iter()
+                    .zip(&self.saldos)
+                    .map(|(u, s)| UcOtim { tarifa: u.tarifa, saldo: *s, consumo: u.consumo[k..fim.min(u.consumo.len())].to_vec(), h_media: u.h_media })
+                    .collect();
+                let reot = otimizar(&novos, janela, self.pct_min);
+                let refazer = custo_rs(&novos, &self.saldos, 0, janela, &reot);
+                let g = ((manter - refazer) / janela.len() as f64).max(0.0);
+                self.pontos.push(g);
+                ponto = Some(g);
+            }
+            // avança um mês do plano com os percentuais atuais
+            if k < self.max {
+                for ((u, g), pct) in self.ucs.iter().zip(self.saldos.iter_mut()).zip(self.pcts) {
+                    let mut s = Sim::default();
+                    if let (Some(h), Some(i)) = (u.consumo.get(k), self.inj.get(k)) {
+                        passo(g, pct / 100.0 * i, *h, &mut s);
+                    }
+                }
+            }
+            if ponto.is_some_and(|g| parar(k, g)) {
+                return;
             }
         }
     }
-    curva
 }
 
 /// Limiar do re-rateio (R$/mês): máx(valor absoluto, fração do valor mensal do crédito da usina).
@@ -424,21 +467,24 @@ pub fn planejar(p: &Params, ucs: &[UcOtim], inj: &[f64], saldo_ref: &[f64], pcts
             (h, pc, c)
         }
         None if p.horizonte_por_usina => {
+            // ponto fixo: otimiza com H, mede a curva só até o primeiro mês que passa do limiar
+            // (é o que decide o próximo H) e, na volta final, completa a curva
+            let atinge = |k: usize, g: f64| k >= min && g >= limiar;
             let mut h = padrao.clamp(min, max);
-            let mut pc = otim(h);
-            let mut c = curva(&pc);
             let mut vistos = vec![h];
             loop {
-                let k = primeiro(&c);
+                let pc = otim(h);
+                let mut cg = CurvaGanho::nova(ucs, inj, &pc, w, max, p.pct_minimo);
+                cg.seguir(atinge);
+                let k = primeiro(&cg.pontos);
                 if k == h || vistos.contains(&k) {
-                    break;
+                    cg.seguir(|_, _| false);
+                    let c = std::mem::take(&mut cg.pontos);
+                    break (h, pc, c);
                 }
                 vistos.push(k);
                 h = k;
-                pc = otim(h);
-                c = curva(&pc);
             }
-            (h, pc, c)
         }
         None => {
             let pc = otim(padrao);
