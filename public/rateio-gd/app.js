@@ -581,7 +581,15 @@ function telaVigente(el) {
 /** "34 de 36": UCs com rateio de todas as linhas (só "34" quando todas têm rateio). */
 const comDe = (com, linhas) => (linhas > com ? `${nf0.format(com)} <span class="note">de ${nf0.format(linhas)}</span>` : nf0.format(com));
 // ---------------------------------------------------------------- usinas agressoras
-const CLASSE_TXT = { A: 'A · prioridade', B: 'B · acompanhar', C: 'C · baixa' };
+const CLASSE_TXT = { A: 'prioridade', B: 'acompanhar', C: 'baixa' };
+/** Ação da regra numa etiqueta curta; a frase completa fica no título. */
+const ROTULO_ACAO = { performance: 'Cobrar geração', carga: 'Receber UCs', saldo: 'Zerar saldo alto', sobra: 'Incluir UCs', descoberto: 'Cobrir consumo', cadastro: 'Corrigir cadastro', dados: 'Conferir dados' };
+function chipsAcoes(acoes) {
+  if (!acoes.length) return '<span class="pill ok" title="Dentro das regras">✓</span>';
+  const por = new Map();
+  for (const a of acoes) por.set(a.regra, [...(por.get(a.regra) || []), a.texto]);
+  return [...por].map(([regra, textos]) => `<span class="pill alerta" title="${esc(textos.join(' · '))}">${ROTULO_ACAO[regra] || regra}</span>`).join(' ');
+}
 function curvaAbcSvg(itens) {
   const W = 640, H = 240, m = { t: 18, r: 14, b: 30, l: 46 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b, n = itens.length;
@@ -606,7 +614,7 @@ function telaAgressoras(el) {
   const maxTop = Math.max(1, ...top.map((x) => Math.max(x.perdaAtualRs, x.perdaNovoRs)));
   const nA = k.usinasA;
   const metodoTxt = (m) => nomeMetodo(m).toLowerCase();
-  const nota = `Perda evitável = consumo compensável pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa, medido em cada concessão com todas as UCs (a UC zerada ou liberada continua consumindo, então não vira economia). Redução = perda evitável a menos na usina. O consumo sem crédito acima da sobra é falta de geração (${nf0.format(total.faltaGeracaoAtualKwh / 1000)} MWh/mês hoje; ação: cobrar a geradora ou buscar mais GD) e o crédito que sobra vira saldo da própria ALFA; nenhum dos dois entra na perda. É estimativa, não garantia. * tarifa estimada. † UC com tarifa fora da faixa plausível na base (R$ ${nf2.format(TARIFA_MIN)}–${nf2.format(TARIFA_MAX)}/kWh ou mais de ${TARIFA_FATOR}× a mediana da distribuidora): no cálculo vale a mediana da distribuidora${total.ucsTarifaCorrigida ? ` (${nf0.format(total.ucsTarifaCorrigida)} UCs nesta competência)` : ''}; nada muda na base.`;
+  const nota = `Perda evitável = consumo compensável pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa média das UCs, média mensal da projeção de ${r.projecoes?.[0]?.pontos?.length || 6} meses do motor: é o que o rateio resolve. Economia = consumo sem crédito a menos com o novo rateio × tarifa, medido em cada concessão com todas as UCs (a UC zerada ou liberada continua consumindo, então não vira economia). Redução = perda evitável a menos na usina. O consumo sem crédito acima da sobra é falta de geração (${nf0.format(total.faltaGeracaoAtualKwh / 1000)} MWh/mês hoje; ação: cobrar a geradora ou buscar mais GD) e o crédito que sobra vira saldo da própria empresa; nenhum dos dois entra na perda. É estimativa, não garantia. * tarifa estimada. † UC com tarifa fora da faixa plausível na base (R$ ${nf2.format(TARIFA_MIN)}–${nf2.format(TARIFA_MAX)}/kWh ou mais de ${TARIFA_FATOR}× a mediana da distribuidora): no cálculo vale a mediana da distribuidora${total.ucsTarifaCorrigida ? ` (${nf0.format(total.ucsTarifaCorrigida)} UCs nesta competência)` : ''}; nada muda na base.`;
   el.innerHTML = `
     <div class="kpis">
       ${kpi('Perda hoje', `${brl.format(total.perdaAtualRs)} <small>/mês</small>`, '', null, '', 'Perda evitável hoje: consumo pago à distribuidora enquanto sobra crédito na mesma usina.')}
@@ -626,15 +634,14 @@ function telaAgressoras(el) {
         <div class="legend"><span><i style="background:var(--series-atual)"></i>Rateio atual</span><span><i style="background:var(--series-novo)"></i>Novo rateio</span></div></div></div>
     </div>
     <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas e ações${ajuda(`Regras do rateio: carga mínima ${pct(r.params.cargaMinima)} · performance mínima ${pct(r.params.performanceMinima)} · saldo até ${r.params.saldoMesesMax ?? 12} meses. ${nota}`)}</h2></div>
-    <div class="table-wrap"><table class="grid agr-tab"><thead><tr><th>#</th><th>Usina</th><th>Classe</th><th class="num" title="Performance">Perf.</th><th title="Carga atual → nova">Carga</th><th class="num" title="Crédito parado, MWh/mês: atual → novo">Parado</th><th class="num" title="Sem crédito, MWh/mês: atual → novo">Sem crédito</th><th class="num" title="Tarifa, R$/kWh">Tarifa</th><th class="num" title="Perda evitável hoje, R$/mês">Perda hoje</th><th class="num" title="Perda evitável nova, R$/mês">Perda nova</th><th class="num" title="Redução da perda evitável, R$/mês">Redução</th><th class="num" title="% acumulado da perda">Acum.</th></tr></thead>
+    <div class="table-wrap"><table class="grid agr-tab"><thead><tr><th>#</th><th>Usina</th><th>Classe</th><th class="num" title="Performance">Perf.</th><th title="Carga atual → nova">Carga</th><th class="num" title="Crédito parado, MWh/mês: atual → novo">Parado</th><th class="num" title="Sem crédito, MWh/mês: atual → novo">Sem crédito</th><th class="num" title="Tarifa, R$/kWh">Tarifa</th><th class="num" title="Perda evitável hoje, R$/mês">Perda hoje</th><th class="num" title="Perda evitável nova, R$/mês">Perda nova</th><th class="num" title="Redução da perda evitável, R$/mês">Redução</th><th title="Ações pelas regras do rateio (passe o mouse para o detalhe)">Ações</th></tr></thead>
     <tbody>${itens.map((it, i) => `<tr class="clickable" data-usina="${esc(it.id)}"><td>${i + 1}</td><td><b>${esc(it.nome)}</b><div class="note">${esc(it.distribuidora || '—')}</div></td>
-      <td><span class="pill cls${it.classe}">${CLASSE_TXT[it.classe]}</span></td>
+      <td><span class="pill cls${it.classe}" title="Classe ${it.classe}: ${CLASSE_TXT[it.classe]}">${it.classe}</span></td>
       <td class="num ${it.performance < r.params.performanceMinima ? 'down' : ''}">${pct(it.performance)}</td>
       <td>${cargaBar(it.cargaAtual, it.cargaNova, r.params.cargaMinima)}<span class="note">${pct(it.cargaAtual)} → <b>${pct(it.cargaNova)}</b></span></td>
       <td class="num">${mwhm(it.sobraAtualKwh)} → ${mwhm(it.sobraNovoKwh)}</td><td class="num">${mwhm(it.descobertoAtualKwh)} → ${mwhm(it.descobertoNovoKwh)}</td>
       <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: mediana das demais">*</span>' : it.ucsTarifaCorrigida ? ` <span title="${it.ucsTarifaCorrigida} UC(s) com tarifa implausível na base (média da base ${nf2.format(it.tarifabase)}): usamos a mediana da distribuidora">†</span>` : ''}</td>
-      <td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${brl.format(it.perdaNovoRs)}</td><td class="num ${it.recuperavelRs > 0 ? 'up' : it.recuperavelRs < 0 ? 'down' : ''}">${brl.format(it.recuperavelRs)}</td><td class="num">${pct(it.acumulado)}</td></tr>
-      <tr class="agr-sub"><td></td><td colspan="11">${it.acoes.length ? `<ul class="agr-acoes">${it.acoes.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul>` : '<span class="pill ok">✓ dentro das regras</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
+      <td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${brl.format(it.perdaNovoRs)}</td><td class="num ${it.recuperavelRs > 0 ? 'up' : it.recuperavelRs < 0 ? 'down' : ''}">${brl.format(it.recuperavelRs)}</td><td class="agr-chips">${chipsAcoes(it.acoes)}</td></tr>`).join('')}</tbody></table></div></div>`;
   const tip = $('#tooltip');
   $$('#chAbc .hit', el).forEach((h) => {
     h.onmousemove = (e) => {
@@ -648,7 +655,6 @@ function telaAgressoras(el) {
   const bt = $('#btnMetodoAgr', el);
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(nomeMetodo(bt.dataset.m)); };
 }
-/** Selo da injeção: meses do período com a fatura da própria usina lida na base (só "validada" se todos). */
 /** Aviso ao lado da injetada só quando falta fatura da usina no período (completa = nada). */
 function seloInjecao(id) {
   const f = state.entrada?.usinas?.find((x) => String(x.id) === String(id))?.faturaUsina;

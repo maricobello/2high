@@ -388,11 +388,7 @@ body:has(.log-drawer.open) .toast { right: calc(min(440px, 100vw) + 18px); }
 .pill.clsA { background: #FDECEC; color: #A61E22; border-color: #F5C6C7; }
 .pill.clsB { background: #FFF4DE; color: #8A5A00; border-color: #F3DDB0; }
 .pill.clsC { background: #EEF2F7; color: #374151; border-color: #D9DEE6; }
-.agr-acoes { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text-card); }
-.agr-tab tr.clickable td { border-bottom: 0; }
-.agr-tab tr.agr-sub td { padding-top: 0; background: transparent; }
-.agr-tab tr.agr-sub:hover td { background: transparent; }
-.agr-acoes li + li { margin-top: 3px; }
+.agr-tab td.agr-chips { white-space: normal; min-width: 160px; max-width: 240px; line-height: 1.9; }
 
 /* conectar o Claude (servidor MCP) */
 .mcp-campo { display: grid; gap: 4px; margin: 6px 0; }
