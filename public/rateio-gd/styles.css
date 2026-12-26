@@ -349,6 +349,10 @@ button.rotina:hover { color: var(--text); text-decoration: underline; }
 .modal-h h2 { font-size: 16px; margin: 0; }
 .modal-h .btn { margin-left: auto; }
 .modal-b { padding: 6px 18px 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 4px 24px; }
+.modal-b.uma { grid-template-columns: minmax(0, 1fr); padding-top: 14px; font-size: 13px; }
+.modal-b.uma p { margin: 0 0 10px; }
+.modal-b.uma p.note { margin: 10px 0 0; }
+.recusa-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .stk h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--bc-ativo); margin: 14px 0 6px; }
 .stk dl { margin: 0; }
 .stk dt { font-weight: 600; font-size: 13px; margin-top: 8px; }

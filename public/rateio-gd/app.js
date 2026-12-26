@@ -5,7 +5,7 @@ import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rat
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { parecerExecutivo } from './parecer.js';
 import { buscar, indiceBusca } from './busca.js';
-import { num } from './planilha.js';
+import { abrirExcel, lerJson, lerPlanilha, mesBR, semAcento } from './planilha.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -52,16 +52,22 @@ const METODOS = ['personalizado', 'otimizado', 'classico'];
 const custoSemCredito = (res) => { try { return curvaAgressoras(res, null).total.semCreditoNovoRs ?? Infinity; } catch { return Infinity; } };
 const nomeMetodo = (m) => ({ personalizado: 'Personalizado', otimizado: 'Otimizado', classico: 'Fórmula clássica' })[m] || m;
 
+/** Roda o motor. O que a planilha importada trouxe com ressalva entra na lista de validações (tela, Excel e PDF). */
+function calcular(entrada) {
+  const r = JSON.parse(calcularRateio(JSON.stringify(entrada)));
+  if (entrada.conferencia) r.validacoes.unshift(...entrada.conferencia);
+  return r;
+}
 function recalcular(msg) {
   const t0 = performance.now();
-  state.res = JSON.parse(calcularRateio(JSON.stringify(state.entrada)));
+  state.res = calcular(state.entrada);
   const ms = performance.now() - t0;
   // mesma entrada no outro método: comparação lado a lado (trava de segurança da metodologia)
   try {
     state.alts = {};
     for (const m of METODOS) {
       if (m === state.res.params.metodo) continue;
-      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, metodo: m, agendaRerateio: false } })));
+      const res = calcular({ ...state.entrada, params: { ...state.res.params, metodo: m, agendaRerateio: false } });
       state.alts[m] = { metodo: m, kpis: res.kpis, res, custoRs: custoSemCredito(res) };
     }
     state.alt = Object.values(state.alts).sort((x, y) => x.custoRs - y.custoRs)[0] || null;
@@ -429,7 +435,7 @@ function calcularEstavel() {
   if (!state.res.backtest) return null;
   try {
     const emUso = !!state.res.params.prioridadeEstavel;
-    const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso, agendaRerateio: false } })));
+    const res = calcular({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso, agendaRerateio: false } });
     state.est = { emUso, padrao: emUso ? res : state.res, estavel: emUso ? state.res : res };
   } catch { state.est = null; }
   return state.est;
@@ -1107,34 +1113,6 @@ function dados(el) {
 }
 
 // ---------------------------------------------------------------- importação
-const semAcento = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const ALIAS_USINA = {
-  id: ['id', 'id usina', 'usina id', 'codigo'], nome: ['nome', 'usina', 'nome usina'], distribuidora: ['distribuidora', 'concessao', 'area de concessao'],
-  contratadaKwhMes: ['contratada', 'energia contratada', 'contratada kwh mes', 'contratada kwh'], geradaMediaKwh: ['gerada', 'gerada media', 'geracao media', 'gerada media kwh', 'geracao'],
-  injetadaMediaKwh: ['injetada', 'injetada media', 'injecao media', 'injetada media kwh'], periodoMedia: ['periodo', 'periodo da media', 'periodo media'],
-  potenciaKw: ['potencia', 'potencia kw'], modalidade: ['modalidade'], titularCnpjRaiz: ['cnpj', 'cnpj raiz', 'titular'], cliente: ['cliente', 'empresa'],
-};
-const ALIAS_UC = {
-  instalacao: ['instalacao', 'n instalacao', 'numero instalacao', 'nr instalacao', 'uc'], apelido: ['apelido', 'nome'], usinaId: ['usina', 'id usina', 'usina id'],
-  pctAtual: ['rateio', 'rateio atual', 'percentual', 'pct', 'pct rateio', 'rateio atual'], saldoKwh: ['saldo', 'saldo kwh', 'saldo de creditos'],
-  compensavelKwhMes: ['compensavel', 'consumo compensavel', 'consumo compensavel kwh mes', 'compensavel kwh mes'], distribuidora: ['distribuidora'],
-  ativa: ['ativa', 'status'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: ['tarifa', 'tarifa r kwh', 'tarifa rs kwh'],
-  fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['cnpj', 'cnpj raiz', 'titular'],
-};
-const bool = (v, d = true) => (v == null || v === '' ? d : !/^(n|nao|false|0|inativ|desativ)/.test(semAcento(v)));
-/** Colunas mês a mês ("injetada prevista 12/2026", "consumo 06/2026"): índice do mês em relação a `base` (AAAA-MM). */
-const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
-const mesBR = (base, k) => { const t = mesIdx(base) + k; return `${String((t % 12) + 1).padStart(2, '0')}/${Math.floor(t / 12)}`; };
-function colunasMes(cab, prefixo) {
-  return cab.flatMap((h) => { const m = semAcento(h).match(new RegExp(`^${prefixo} (\\d{1,2}) (\\d{4})$`)); return m ? [{ h, t: +m[2] * 12 + +m[1] - 1 }] : []; });
-}
-function mapear(linhas, alias) {
-  if (!linhas.length) return [];
-  const cab = Object.keys(linhas[0]);
-  const idx = {};
-  for (const [campo, nomes] of Object.entries(alias)) { const h = cab.find((c) => nomes.includes(semAcento(c))); if (h) idx[campo] = h; }
-  return linhas.map((l) => Object.fromEntries(Object.entries(idx).map(([k, h]) => [k, l[h]])));
-}
 // App offline: a última planilha importada fica guardada neste computador e reabre com o app;
 // voltar aos dados simulados (Recarregar, Fictícios, outra empresa) esquece a planilha.
 const CHAVE_IMPORTADA = 'rgd-offline-importada';
@@ -1149,65 +1127,52 @@ function lerImportada() {
   try { const g = JSON.parse(localStorage.getItem(CHAVE_IMPORTADA) || 'null'); return g?.entrada?.usinas?.length ? g : null; } catch { return null; }
 }
 async function importar(file) {
+  const antes = { entrada: state.entrada, fonte: state.fonte, analise: state.analise };
   try {
-    let entrada;
-    if (file.name.toLowerCase().endsWith('.json')) {
-      entrada = JSON.parse(await file.text());
-    } else {
+    const { competencia, params } = state.entrada;
+    let lida;
+    if (file.name.toLowerCase().endsWith('.json')) lida = lerJson(await file.text());
+    else {
       await precisaXLSX();
-      const wb = XLSX.read(await file.arrayBuffer());
-      const aba = (n) => wb.SheetNames.find((s) => semAcento(s).startsWith(n));
-      if (!aba('usina') || !aba('uc')) throw new Error('o Excel precisa das abas "Usinas" e "UCs" (baixe o modelo em Parâmetros e dados)');
-      const brutoUs = XLSX.utils.sheet_to_json(wb.Sheets[aba('usina')], { defval: '' });
-      const brutoUcs = XLSX.utils.sheet_to_json(wb.Sheets[aba('uc')], { defval: '' });
-      const us = mapear(brutoUs, ALIAS_USINA);
-      const ucs = mapear(brutoUcs, ALIAS_UC);
-      const comp = state.entrada.competencia;
-      // previsão: mês k = k meses depois do seguinte à competência; para no primeiro mês vazio
-      const colPrev = colunasMes(Object.keys(brutoUs[0] || {}), 'injetada prevista');
-      const previsao = (l) => { const v = []; for (let k = 0; k < 24; k++) { const c = colPrev.find((x) => x.t === mesIdx(comp) + 1 + k); if (!c || l[c.h] === '' || l[c.h] == null) break; v.push(num(l[c.h])); } return v; };
-      const cabUs = Object.fromEntries(Object.keys(brutoUs[0] || {}).map((h) => [semAcento(h), h]));
-      // histórico de consumo: do mês mais antigo ao mais recente, até a competência; vazio = sem fatura
-      const colHist = colunasMes(Object.keys(brutoUcs[0] || {}), 'consumo').filter((x) => x.t <= mesIdx(comp)).sort((x, y) => x.t - y.t);
-      const historico = (l) => { const v = colHist.map((c) => (l[c.h] === '' || l[c.h] == null ? null : num(l[c.h]))); return v.some((x) => x != null) ? v : undefined; };
-      const usinas = us.map((u, i) => ({ u, l: brutoUs[i] })).filter(({ u }) => u.id !== '' || u.nome).map(({ u, l }) => ({
-        id: String(u.id || u.nome), nome: String(u.nome || u.id), distribuidora: String(u.distribuidora || ''), cliente: String(u.cliente || ''),
-        contratadaKwhMes: num(u.contratadaKwhMes), geradaMediaKwh: num(u.geradaMediaKwh), injetadaMediaKwh: num(u.injetadaMediaKwh),
-        periodoMedia: String(u.periodoMedia || ''), potenciaKw: num(u.potenciaKw), modalidade: String(u.modalidade || ''), titularCnpjRaiz: String(u.titularCnpjRaiz || ''),
-        injetadaPrevistaKwh: previsao(l),
-        ...(cabUs['fatura meses'] && l[cabUs['fatura meses']] !== '' ? { faturaUsina: { meses: num(l[cabUs['fatura meses']]), periodo: num(l[cabUs['fatura periodo']] ?? l[cabUs['fatura meses']]) } } : {}),
-      }));
-      const porNome = Object.fromEntries(usinas.map((u) => [semAcento(u.nome), u.id]));
-      const ids = new Set(usinas.map((u) => u.id));
-      let linhas = ucs.map((u, i) => ({ ...u, historicoCompensavelKwh: historico(brutoUcs[i]) })).filter((u) => u.instalacao !== '' && u.instalacao != null).map((u) => {
-        const ref = String(u.usinaId ?? '').trim();
-        const usinaId = !ref ? null : ids.has(ref) ? ref : porNome[semAcento(ref)] || ref;
-        return {
-          instalacao: String(u.instalacao).trim(), apelido: String(u.apelido || ''), usinaId, pctAtual: num(u.pctAtual), saldoKwh: num(u.saldoKwh),
-          compensavelKwhMes: num(u.compensavelKwhMes), distribuidora: String(u.distribuidora || ''), ativa: bool(u.ativa), temFatura: bool(u.temFatura),
-          subgrupo: String(u.subgrupo || ''), tarifaRsKwh: num(u.tarifaRsKwh), fixaZero: bool(u.fixaZero, false), titularCnpjRaiz: String(u.titularCnpjRaiz || ''),
-          ...(u.historicoCompensavelKwh ? { historicoCompensavelKwh: u.historicoCompensavelKwh } : {}),
-        };
-      });
-      // rateio em fração (0–1)? converte para p.p.
-      for (const id of ids) {
-        const g = linhas.filter((l) => l.usinaId === id);
-        const s = g.reduce((a, l) => a + l.pctAtual, 0);
-        if (g.length && s > 0 && s <= 1.0001) g.forEach((l) => (l.pctAtual *= 100));
-      }
-      entrada = { competencia: state.entrada.competencia, usinas, ucs: linhas, params: state.entrada.params };
+      lida = lerPlanilha(abrirExcel(XLSX, await file.arrayBuffer()), competencia);
     }
-    if (!entrada.usinas?.length) throw new Error('nenhuma usina encontrada');
-    entrada.params = { ...state.entrada.params, ...(entrada.params || {}) };
+    const entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
+    const avisos = (entrada.conferencia || []).filter((c) => c.severidade === 'erro' || c.severidade === 'alerta').length;
     state.entrada = entrada;
     state.fonte = file.name;
     state.analise = { ...state.analise, usina: '', page: 0 };
-    recalcular(`${file.name}: ${entrada.usinas.length} usinas, ${entrada.ucs.length} linhas de UC`);
+    recalcular(`${file.name}: ${nf0.format(entrada.usinas.length)} usinas, ${nf0.format(entrada.ucs.length)} linhas de UC${avisos ? ` · ${avisos} ${avisos === 1 ? 'aviso' : 'avisos'} da planilha em Atenção` : ''}`);
     guardarImportada(file.name, entrada);
     location.hash = '#/rateio/visao';
   } catch (err) {
-    toast('Não foi possível importar: ' + err.message, 6000);
+    if (state.entrada !== antes.entrada) { Object.assign(state, antes); recalcular(); }
+    abrirRecusa(file.name, err);
   }
+}
+/** Arquivo recusado: o que faltou e como resolver. Fica na tela até fechar; os dados de antes continuam. */
+function abrirRecusa(nome, err) {
+  let d = $('#recusaModal');
+  if (!d) {
+    d = document.createElement('div');
+    d.id = 'recusaModal'; d.className = 'modal-fundo';
+    d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="recusaTitulo">
+      <div class="modal-h"><h2 id="recusaTitulo">Arquivo não importado</h2><span class="hint" id="recusaNome"></span><button class="btn sm" id="recusaFechar" aria-label="Fechar">✕</button></div>
+      <div class="modal-b uma"><div id="recusaCorpo"></div><div class="recusa-acoes"><button class="btn primary" id="recusaOutro">Escolher outro arquivo</button><button class="btn" id="recusaModelo">⇩ Modelo Excel</button></div></div></div>`;
+    document.body.appendChild(d);
+    const fechar = () => d.classList.remove('open');
+    $('#recusaFechar', d).onclick = fechar;
+    $('#recusaOutro', d).onclick = () => { fechar(); $('#fileInput').click(); };
+    $('#recusaModelo', d).onclick = baixarModelo;
+    d.addEventListener('click', (e) => { if (e.target === d) fechar(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
+  }
+  const { faltas = [], semUso = [] } = err;
+  $('#recusaNome', d).textContent = nome;
+  $('#recusaCorpo', d).innerHTML = `<p>${faltas.length ? `${faltas.length === 1 ? 'Falta 1 coluna' : `Faltam ${faltas.length} colunas`} que o cálculo precisa.` : `${esc(err.message[0].toUpperCase() + err.message.slice(1))}.`} Os dados da tela continuam os mesmos.</p>
+    ${faltas.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Colunas que faltam"><table class="grid"><thead><tr><th>Aba</th><th>Coluna que falta</th><th>Títulos aceitos</th></tr></thead><tbody>${faltas.map((f) => `<tr><td>${f.aba}</td><td><b>${esc(f.coluna)}</b></td><td class="wrap">${esc(f.aceitos.join(' · '))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${semUso.length ? `<p class="note">Colunas do arquivo não reconhecidas: ${esc(semUso.map((x) => `${x.coluna} (${x.aba})`).join(' · '))}</p>` : ''}`;
+  d.classList.add('open');
+  $('#recusaFechar', d).focus();
 }
 $('#fileInput').onchange = (e) => { if (e.target.files[0]) importar(e.target.files[0]); e.target.value = ''; };
 
@@ -1352,7 +1317,7 @@ function exportarSemErro(tipo) {
   const r = state.res;
   if (tipo === 'json') {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...r, entrada: state.entrada }, null, 2)], { type: 'application/json' }));
     a.download = nomeArquivo('rateio', 'json'); a.click();
     return;
   }

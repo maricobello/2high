@@ -22,8 +22,8 @@ export function parecerExecutivo(r, c) {
   const p = r.params;
   const t = c.total;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro');
-  // alertas com peso regulatório: concessão não conferida (V18) e GD III (V14)
-  const ressalvas = r.validacoes.filter((v) => v.severidade === 'alerta' && ['V14', 'V18'].includes(v.codigo));
+  // alertas que pesam no envio: GD III (V14), concessão não conferida (V18) e planilha importada com ressalva (P…)
+  const ressalvas = r.validacoes.filter((v) => v.severidade === 'alerta' && /^(V14|V18|P\d\d)$/.test(v.codigo));
   const minimo = p.cargaMinima ?? 0.9;
   const abaixoCarga = r.usinas.filter((u) => u.contratadaKwhMes > 0 && u.cargaNova + TOL_CARGA < minimo);
   const baixaPerf = r.usinas.filter((u) => u.abaixoPerformance);
@@ -68,7 +68,7 @@ export function parecerExecutivo(r, c) {
       unidade: '',
       apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? ressalvas.map((v) => v.codigo).join(' · ') : 'sem erros',
       tom: erros.length ? 'critico' : ressalvas.length ? 'atencao' : 'bom',
-      ajuda: 'Pronto para protocolar: sem erro de validação. Ressalvas = concessão não conferida (V18) ou GD III (V14).',
+      ajuda: 'Pronto para protocolar: sem erro de validação. Ressalvas = concessão não conferida (V18), GD III (V14) ou planilha importada com aviso (P).',
     },
   ];
 

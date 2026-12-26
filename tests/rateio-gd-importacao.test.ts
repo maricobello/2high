@@ -1,0 +1,304 @@
+import { createRequire } from "node:module";
+import { describe, expect, it } from "vitest";
+import { abrirExcel, ErroPlanilha, lerJson, lerPlanilha } from "../public/rateio-gd/planilha.js";
+
+// Planilha importada: abas como matriz de células (linha i da matriz = linha i + 1 do Excel). Dados fictícios.
+type Celula = string | number | boolean;
+type Aba = Celula[][];
+const COMP = "2026-11";
+const usinas = (): Aba => [
+  ["id", "nome", "distribuidora", "contratada", "gerada media"],
+  [101, "Usina Um", "ENEL RJ", 1000, 900],
+  [102, "Usina Dois", "LIGHT", 2000, 1800],
+];
+const ucs = (): Aba => [
+  ["instalacao", "usina", "rateio atual", "saldo", "consumo compensavel"],
+  ["11.111-1", 101, 60, 5000, 400],
+  ["22.222-2", 101, 40, 0, 300],
+  ["33.333-3", 102, 100, 0, 900],
+];
+const ler = (u: Aba = usinas(), c: Aba = ucs()) => lerPlanilha({ usinas: u, ucs: c }, COMP);
+/** Acrescenta uma coluna no fim da aba. */
+const comColuna = (aba: Aba, titulo: string, valores: Celula[]): Aba => aba.map((l, i) => [...l, i === 0 ? titulo : (valores[i - 1] ?? "")]);
+function recusa(u: Aba, c: Aba): ErroPlanilha {
+  try {
+    ler(u, c);
+  } catch (e) {
+    if (e instanceof ErroPlanilha) return e;
+    throw e;
+  }
+  throw new Error("a planilha devia ter sido recusada");
+}
+
+describe("importação: colunas", () => {
+  it("acha as colunas pelo título, em qualquer ordem, com acento e unidade", () => {
+    const r = ler(
+      [
+        ["Distribuidora", "Energia contratada", "Geração média", "Usina", "ID"],
+        ["ENEL RJ", 1000, 900, "Usina Um", 101],
+      ],
+      [
+        ["Saldo (kWh)", "Consumo compensável (kWh/mês)", "Nº instalação", "Rateio (%)", "Usina"],
+        [5000, 400, "11.111-1", 100, 101],
+      ],
+    );
+    expect(r.usinas[0]).toMatchObject({ id: "101", nome: "Usina Um", distribuidora: "ENEL RJ", contratadaKwhMes: 1000, geradaMediaKwh: 900 });
+    expect(r.ucs[0]).toMatchObject({ instalacao: "11.111-1", usinaId: "101", pctAtual: 100, saldoKwh: 5000, compensavelKwhMes: 400 });
+  });
+
+  it("acha os títulos abaixo do cabeçalho do relatório", () => {
+    const r = ler(usinas(), [["Relatório de rateio"], ["Emitido em 01/12/2026", ""], [], ...ucs()]);
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["11.111-1", "22.222-2", "33.333-3"]);
+  });
+
+  it("sem a coluna de saldo, recusa e diz o que falta e o que sobrou", () => {
+    const c = ucs();
+    c[0][3] = "Saldo final";
+    const e = recusa(usinas(), c);
+    expect(e.faltas).toEqual([expect.objectContaining({ aba: "UCs", coluna: "saldo" })]);
+    expect(e.semUso).toEqual([{ aba: "UCs", coluna: "Saldo final" }]);
+  });
+
+  it("mostra os títulos aceitos escritos por extenso, com acento", () => {
+    const u = usinas();
+    u[0][4] = "Produção";
+    const c = ucs();
+    c[0][4] = "Consumo líquido";
+    expect(recusa(u, c).faltas.map((f) => f.aceitos.slice(0, 2))).toEqual([["gerada média", "gerada"], ["consumo compensável", "compensável"]]);
+  });
+
+  it("aponta de uma vez o que falta nas duas abas", () => {
+    const u = usinas();
+    u[0][3] = "Contrato";
+    const c = ucs();
+    c[0][1] = "Planta";
+    c[0][2] = "Participação";
+    expect(recusa(u, c).faltas.map((f) => `${f.aba}: ${f.coluna}`)).toEqual(["Usinas: contratada", "UCs: usina", "UCs: rateio atual"]);
+  });
+
+  it("basta o nome da usina, sem id", () => {
+    const r = ler(
+      usinas().map((l) => l.slice(1)),
+      ucs().map((l, i) => (i ? [l[0], l[1] === 101 ? "Usina Um" : "Usina Dois", ...l.slice(2)] : l)),
+    );
+    expect(r.usinas.map((u) => u.id)).toEqual(["Usina Um", "Usina Dois"]);
+    expect(r.ucs.map((u) => u.usinaId)).toEqual(["Usina Um", "Usina Um", "Usina Dois"]);
+  });
+});
+
+describe("importação: linhas", () => {
+  it("a UC acha a usina pelo id ou pelo nome; sem usina é UC nova", () => {
+    const c = ucs();
+    c[2][1] = "usina um";
+    c[3][1] = "";
+    expect(ler(usinas(), c).ucs.map((u) => u.usinaId)).toEqual(["101", "101", null]);
+  });
+
+  it("rateio em fração (0 a 1) vira percentual, só na usina que veio assim", () => {
+    const c = ucs();
+    c[1][2] = 0.6;
+    c[2][2] = 0.4;
+    expect(ler(usinas(), c).ucs.map((u) => u.pctAtual)).toEqual([60, 40, 100]);
+  });
+
+  it("linha de total e linha em branco não são usina nem UC", () => {
+    const r = ler([...usinas(), ["", "", "", "", ""], ["TOTAL", "", "", 3000, 2700]], [...ucs(), [], ["Total geral", "", 200, 5000, 1600]]);
+    expect(r.usinas.map((u) => u.id)).toEqual(["101", "102"]);
+    expect(r.ucs).toHaveLength(3);
+  });
+
+  it("UC com instalação e apelido 'Total' continua sendo UC", () => {
+    expect(ler(usinas(), comColuna(ucs(), "apelido", ["Total", "Loja 2", "Loja 3"])).ucs.map((u) => u.apelido)).toEqual(["Total", "Loja 2", "Loja 3"]);
+  });
+});
+
+describe("importação: conferência dos valores", () => {
+  const ressalvas = (r: ReturnType<typeof ler>) => r.conferencia.filter((c) => c.severidade !== "ok");
+
+  it("erro do Excel, texto e MWh em coluna essencial contam zero e viram erro, com coluna e linha", () => {
+    const c = ucs();
+    c[1][3] = "#N/A";
+    c[2][4] = "a confirmar";
+    c[3][3] = "5 MWh";
+    const r = ler(usinas(), c);
+    expect(r.ucs.map((u) => [u.saldoKwh, u.compensavelKwhMes])).toEqual([[0, 400], [0, 0], [0, 900]]);
+    expect(ressalvas(r).map((x) => x.severidade)).toEqual(["erro"]);
+    expect(ressalvas(r)[0].detalhe).toMatch(/saldo.*linhas 2, 4.*#N\/A/);
+    expect(ressalvas(r)[0].detalhe).toMatch(/consumo compensavel.*linha 3.*a confirmar/);
+  });
+
+  it("célula vazia e traço são zero, sem ressalva", () => {
+    const c = ucs();
+    c[1][3] = "";
+    c[2][3] = " - ";
+    c[3][3] = "–";
+    const r = ler(usinas(), [...c, ["44.444-4", 102, "", 120, 80]]);
+    expect(r.ucs.map((u) => u.saldoKwh)).toEqual([0, 0, 0, 120]);
+    expect(ressalvas(r)).toEqual([]);
+  });
+
+  it("número inválido em coluna opcional é alerta, não erro", () => {
+    const r = ler(usinas(), comColuna(ucs(), "tarifa", [0.7, "n/d", "0,80"]));
+    expect(r.ucs.map((u) => u.tarifaRsKwh)).toEqual([0.7, 0, 0.8]);
+    expect(ressalvas(r).map((x) => x.severidade)).toEqual(["alerta"]);
+    expect(ressalvas(r)[0].detalhe).toMatch(/tarifa.*linha 3.*n\/d/);
+  });
+
+  it("mês inválido na previsão e no histórico também é apontado", () => {
+    const r = ler(comColuna(usinas(), "injetada prevista 12/2026", [950, "#REF!"]), comColuna(ucs(), "consumo 11/2026", [410, "erro", 890]));
+    expect(r.usinas.map((u) => u.injetadaPrevistaKwh)).toEqual([[950], []]);
+    expect(r.ucs[1].historicoCompensavelKwh).toBeUndefined();
+    expect(ressalvas(r).map((x) => x.severidade)).toEqual(["alerta"]);
+    expect(ressalvas(r)[0].detalhe).toMatch(/injetada prevista 12\/2026.*linha 3/);
+    expect(ressalvas(r)[0].detalhe).toMatch(/consumo 11\/2026.*linha 3/);
+  });
+
+  it("coluna essencial inteira vazia é alerta: pode ter faltado preencher", () => {
+    const r = ler(usinas(), ucs().map((l, i) => (i ? [l[0], l[1], l[2], "", l[4]] : l)));
+    expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "alerta", detalhe: expect.stringMatching(/saldo/) })]);
+  });
+
+  it("coluna opcional ou alternativa em branco não é alerta: id vazio com o nome preenchido, distribuidora da UC", () => {
+    const u = usinas().map((l, i) => (i ? ["", ...l.slice(1)] : l));
+    const c = comColuna(ucs(), "distribuidora", []).map((l, i) => (i ? [l[0], l[1] === 101 ? "Usina Um" : "Usina Dois", ...l.slice(2)] : l));
+    expect(ressalvas(ler(u, c))).toEqual([]);
+  });
+
+  it("entende as palavras comuns de situação e avisa das que não conhece", () => {
+    const c = comColuna(ucs(), "Status", ["Normal", "Cancelada", "Em análise"]);
+    const r = ler(usinas(), c);
+    expect(r.ucs.map((u) => u.ativa)).toEqual([true, false, true]);
+    expect(ressalvas(r).map((x) => x.severidade)).toEqual(["alerta"]);
+    expect(ressalvas(r)[0].detalhe).toMatch(/Status.*linha 4.*Em análise/);
+  });
+
+  it("situação com complemento segue a primeira palavra", () => {
+    const r = ler(usinas(), comColuna(ucs(), "ativa", ["Ativa com débito", "Inativa - sem consumo", "Não"]));
+    expect(r.ucs.map((u) => u.ativa)).toEqual([true, false, false]);
+    expect(ressalvas(r)).toEqual([]);
+  });
+
+  it("nota de rodapé do relatório não vira usina nem UC", () => {
+    const r = ler([...usinas(), ["Fonte: tabela de contratos"]], [...ucs(), ["Emitido em 01/12/2026", "", "", "", ""]]);
+    expect(r.usinas).toHaveLength(2);
+    expect(r.ucs).toHaveLength(3);
+    expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "alerta", detalhe: expect.stringMatching(/Usinas.*linha 4.*UCs.*linha 5/) })]);
+  });
+
+  it("linha com dados e sem instalação fica de fora, com alerta", () => {
+    const r = ler(usinas(), [...ucs(), ["", 102, 5, 700, 50], ["#N/A", 102, 5, 700, 50]]);
+    expect(r.ucs).toHaveLength(3);
+    expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "alerta", detalhe: expect.stringMatching(/linhas 5, 6/) })]);
+  });
+
+  it("usina repetida: vale a primeira linha, com erro para corrigir a planilha", () => {
+    const r = ler([...usinas(), [101, "Usina Um", "ENEL RJ", 7777, 900]]);
+    expect(r.usinas.map((u) => [u.id, u.contratadaKwhMes])).toEqual([["101", 1000], ["102", 2000]]);
+    expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/Usina Um.*linha 4/) })]);
+  });
+
+  it("coluna que o app não usa fica registrada como informação", () => {
+    const r = ler(usinas(), comColuna(ucs(), "Situação cadastral", ["ok", "ok", "ok"]));
+    expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "info", detalhe: expect.stringMatching(/Situação cadastral/) })]);
+  });
+
+  it("planilha limpa: uma conferência ok com o que foi lido", () => {
+    expect(ler().conferencia).toEqual([expect.objectContaining({ severidade: "ok", detalhe: expect.stringMatching(/2 usinas.*3 UCs/) })]);
+  });
+});
+
+describe("importação: colunas mês a mês", () => {
+  it("a previsão começa no mês seguinte à competência e para no primeiro mês vazio", () => {
+    let u = comColuna(usinas(), "injetada prevista 11/2026", [1, 1]);
+    u = comColuna(u, "injetada prevista 12/2026", [950, 1900]);
+    u = comColuna(u, "injetada prevista 01/2027", [970, ""]);
+    u = comColuna(u, "injetada prevista 02/2027", [990, 2100]);
+    expect(ler(u).usinas.map((x) => x.injetadaPrevistaKwh)).toEqual([[950, 970, 990], [1900]]);
+  });
+
+  it("o histórico vai do mês mais antigo até a competência, com mês sem fatura vazio", () => {
+    let c = comColuna(ucs(), "consumo 11/2026", [410, "", ""]);
+    c = comColuna(c, "consumo 12/2026", [9, 9, 9]);
+    c = comColuna(c, "consumo 10/2026", ["", 310, ""]);
+    c = comColuna(c, "consumo 09/2026", [390, 290, ""]);
+    expect(ler(usinas(), c).ucs.map((x) => x.historicoCompensavelKwh)).toEqual([[390, null, 410], [290, 310, null], undefined]);
+  });
+});
+
+describe("importação: arquivo Excel (mesma biblioteca do app)", () => {
+  const XLSX = createRequire(import.meta.url)("../public/rateio-gd/vendor/xlsx.full.min.js");
+  /** Excel com as abas dadas; `ajustar` mexe nas células antes de gravar. */
+  function excel(abas: Record<string, Aba>, { origem = "A1", ajustar }: { origem?: string; ajustar?: (abas: Record<string, Record<string, unknown>>) => void } = {}): ArrayBuffer {
+    const wb = XLSX.utils.book_new();
+    for (const [nome, linhas] of Object.entries(abas)) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(linhas, { origin: origem }), nome);
+    ajustar?.(wb.Sheets);
+    return XLSX.write(wb, { type: "array", bookType: "xlsx" });
+  }
+  /** Tira o valor guardado das fórmulas, como fica a planilha gerada por script e nunca aberta no Excel. */
+  function semValorGuardado(bytes: ArrayBuffer): ArrayBuffer {
+    const zip = XLSX.CFB.read(new Uint8Array(bytes), { type: "array" });
+    zip.FileIndex.forEach((f: { content?: Uint8Array; size: number }, i: number) => {
+      if (!/worksheets\/sheet\d+\.xml$/.test(zip.FullPaths[i])) return;
+      f.content = new TextEncoder().encode(new TextDecoder().decode(f.content).replace(/(<\/f>)<v>[^<]*<\/v>/g, "$1<v></v>"));
+      f.size = f.content.length;
+    });
+    return XLSX.CFB.write(zip, { fileType: "zip", type: "array" });
+  }
+  const importar = (bytes: ArrayBuffer) => lerPlanilha(abrirExcel(XLSX, bytes), COMP);
+
+  it("lê as abas e aponta a linha do Excel certa, mesmo com a tabela começando mais abaixo", () => {
+    const c = ucs();
+    c[2][3] = "a confirmar"; // 3ª linha da tabela; com a tabela a partir da linha 4, é a linha 6 do Excel
+    const r = importar(excel({ Usinas: usinas(), UCs: c }, { origem: "B4" }));
+    expect(r.usinas).toHaveLength(2);
+    expect(r.conferencia[0].detalhe).toMatch(/saldo.*linha 6/);
+  });
+
+  it("célula com erro do Excel chega como erro, não vazia", () => {
+    const r = importar(excel({ Usinas: usinas(), UCs: ucs() }, { ajustar: (ws) => (ws.UCs.D2 = { t: "e", v: 42, w: "#N/A" }) }));
+    expect(r.conferencia).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/saldo.*linha 2.*#N\/A/) })]);
+  });
+
+  it("fórmula sem valor guardado é apontada, não lida como zero; com valor guardado, vale o valor", () => {
+    const comFormula = excel({ Usinas: usinas(), UCs: ucs() }, { ajustar: (ws) => (ws.UCs.D2 = { t: "n", v: 30, f: "10+20" }) });
+    expect(importar(comFormula).ucs[0].saldoKwh).toBe(30);
+    const r = importar(semValorGuardado(comFormula));
+    expect(r.conferencia).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/saldo.*linha 2.*=10\+20/) })]);
+  });
+
+  it("prefere a aba de nome exato e recusa o arquivo sem as duas abas", () => {
+    const r = importar(excel({ "Usinas agressoras": [["x"]], Usinas: usinas(), UCs: ucs() }));
+    expect(r.usinas).toHaveLength(2);
+    expect(() => importar(excel({ Usinas: usinas() }))).toThrow(/UCs/);
+  });
+
+  it("arquivo protegido por senha é recusado em português, dizendo o que fazer", () => {
+    const cfb = XLSX.CFB.utils.cfb_new();
+    XLSX.CFB.utils.cfb_add(cfb, "/EncryptedPackage", new Uint8Array(64));
+    const protegido = XLSX.CFB.write(cfb, { type: "array" });
+    expect(() => importar(protegido)).toThrow(/protegido.*cópia/);
+  });
+
+  it("arquivo corrompido é recusado em português", () => {
+    const inteiro = new Uint8Array(excel({ Usinas: usinas(), UCs: ucs() }));
+    expect(() => importar(inteiro.slice(0, 200).buffer)).toThrow(/não abre como Excel/);
+  });
+
+  it("recusa a planilha que só tem os títulos", () => {
+    expect(() => importar(excel({ Usinas: usinas().slice(0, 1), UCs: ucs() }))).toThrow(/usina/i);
+    expect(() => importar(excel({ Usinas: usinas(), UCs: ucs().slice(0, 1) }))).toThrow(/UC/);
+  });
+});
+
+describe("importação: JSON", () => {
+  const entrada = { competencia: COMP, usinas: [{ id: "101" }], ucs: [{ instalacao: "1" }], params: { metodo: "classico" } };
+
+  it("aceita a entrada e o JSON que o próprio app exporta (resultado com a entrada dentro)", () => {
+    expect(lerJson(JSON.stringify(entrada))).toMatchObject(entrada);
+    expect(lerJson(JSON.stringify({ kpis: {}, usinas: [{ id: "resultado" }], linhas: [], entrada }))).toMatchObject(entrada);
+  });
+
+  it.each([["não é JSON", "usinas;ucs"], ["resultado sem a entrada", '{"usinas":[{}],"linhas":[]}'], ["vazio", "null"], ["sem UCs", '{"usinas":[{}],"ucs":[]}']])("recusa: %s", (_, conteudo) => {
+    expect(() => lerJson(conteudo)).toThrow(/JSON|UC/);
+  });
+});
