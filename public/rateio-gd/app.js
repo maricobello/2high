@@ -454,6 +454,7 @@ function cardEstavel(r) {
     : dif > 0
       ? `No consumo real de ${periodo}, o Estável converteria ${brl.format(dif)}/mês a mais em desconto (${brl.format(dif * bt.meses)} no período) que a regra padrão, com as mesmas regras e a mesma carga mínima: muda só a ordem de escolha das UCs que completam a carga (as de consumo estável primeiro).`
       : `No consumo real de ${periodo}, a regra padrão converte ${brl.format(-dif)}/mês a mais que o Estável: mantenha a regra padrão.`;
+  if (Math.abs(dif) < 1 && !e.emUso) return `<div class="card comp"><div class="card-h"><h2>Cenário Estável${ajuda(`Rateio aplicado ao consumo real de ${periodo}; ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável. ${leitura}`)}</h2><span class="note">mesmo resultado da regra padrão</span></div></div>`;
   const selo = Math.abs(dif) < 1 ? '' : `<span class="tag-ganho">${dif > 0 ? 'Estável' : 'Regra padrão'} +${brl.format(Math.abs(dif))}/mês</span>`;
   return `<div class="card comp"><div class="card-h"><h2>Cenário Estável${ajuda(`Rateio aplicado ao consumo real de ${periodo}; ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável (variação ≤ ${pct(r.params.cvEstavel)}). ${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.`)}</h2>${selo}
     <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra padrão' : 'Usar Estável'}</button></div>
