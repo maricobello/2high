@@ -85,7 +85,7 @@ Injetada 0 significa fatura da usina ainda não lida, por isso a injeção só c
 
 Por que janeiro: uma janela móvel de 12 meses que começa em outubro pega três meses de sol forte e infla a injeção média de uma usina solar e o ganho do rateio. O ano da base evita esse viés.
 
-A projeção usa as médias por mês: injeção = E8, contrato = E6, consumo = E9.
+A projeção usa a injeção prevista mês a mês (previsão por tipo × local da usina) e cai na média E8 quando não há previsão; contrato = E6; o consumo de cada UC segue o perfil sazonal da própria UC.
 
 ## 5. Projeção mês a mês
 
