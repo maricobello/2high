@@ -222,6 +222,31 @@ describe("preverInjecaoPorTipo", () => {
   });
 });
 
+describe("mudança de patamar (ampliação ou perda permanente)", () => {
+  const cad: CadastroUsina = { id_usina: 9, nome: "ALFA X CEMIG UFV PATAMAR", distribuidora: "CEMIG" };
+  const forma = perfilClimatologico("solar", "SE").perfil;
+  const total = (r: PrevisaoUsina) => r.meses.reduce((a, m) => a + m.previstaKwh, 0);
+  it.each([3, 4, 6, 8])("ampliação ×2 nos últimos %i meses: previsão no patamar novo", (k) => {
+    const linhas = serie(9, forma, 40000, meses24, null, (t) => (t >= 24 - k ? 2 : 1));
+    const r = unica(preverInjecaoPorTipo(linhas, "2026-12", 12, [cad]), 9);
+    expect(total(r) / (40000 * 2 * 12)).toBeGreaterThan(0.9);
+    expect(r.alertas.join(" ")).toMatch(/patamar/);
+    expect(r.alertas.join(" ")).not.toMatch(/outlier/);
+  });
+  it.each([3, 4, 6, 8])("perda permanente ×0,5 nos últimos %i meses: previsão no patamar novo", (k) => {
+    const linhas = serie(9, forma, 40000, meses24, null, (t) => (t >= 24 - k ? 0.5 : 1));
+    const r = unica(preverInjecaoPorTipo(linhas, "2026-12", 12, [cad]), 9);
+    expect(total(r) / (40000 * 0.5 * 12)).toBeLessThan(1.12);
+    expect(total(r) / (40000 * 0.5 * 12)).toBeGreaterThan(0.85);
+  });
+  it("um mês isolado fora da curva continua sendo outlier (não vira patamar)", () => {
+    const linhas = serie(9, forma, 40000, meses24, null, (t) => (t === 22 ? 2 : 1));
+    const r = unica(preverInjecaoPorTipo(linhas, "2026-12", 12, [cad]), 9);
+    expect(total(r) / (40000 * 12)).toBeLessThan(1.05);
+    expect(r.alertas.join(" ")).not.toMatch(/patamar/);
+  });
+});
+
 describe("tipo inferido pelo perfil (usina sem sigla no nome)", () => {
   const serie = (perfil: number[], meses = 12) =>
     Array.from({ length: meses }, (_, k) => ({ competencia: `2026-${String(k + 1).padStart(2, "0")}`, injetadaKwh: 1000 * perfil[k], estimadaKwh: null }));

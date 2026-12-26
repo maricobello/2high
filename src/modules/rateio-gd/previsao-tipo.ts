@@ -98,6 +98,32 @@ function foraSemQueda(logs: number[]): Set<number> {
   return fora;
 }
 
+/** Meses mínimos seguidos no patamar novo, por tipo (hidro exige mais: seca/cheia não é patamar). */
+const MIN_PATAMAR: Record<TipoUsina, number> = { solar: 3, hidro: 6, eolica: 4, termica: 3, desconhecido: 3 };
+/**
+ * Mudança de patamar recente (ampliação, perda de inversor, troca de medidor…): os últimos k meses,
+ * todos do mesmo lado e além do limite em relação à mediana dos anteriores, com dispersão interna
+ * pequena. Devolve o maior k e o salto (log), ou null. Os logs já vêm sem a sazonalidade.
+ */
+function patamarRecente(logs: number[], tipo: TipoUsina): { k: number; salto: number } | null {
+  const lim = Math.max(Math.log(1.15), 2 * RUIDO_PADRAO[tipo]);
+  const n = logs.length;
+  for (let k = Math.min(JANELA_NIVEL, n - 6); k >= MIN_PATAMAR[tipo]; k--) {
+    const anteriores = logs.slice(0, n - k);
+    const ant = mediana(anteriores);
+    const ruido = dpRobusto(anteriores);
+    const limUsina = Math.max(lim, Number.isFinite(ruido) ? 2.5 * ruido : 0);
+    const d = logs.slice(n - k).map((v) => v - ant);
+    const mesmoLado = d.every((x) => x > limUsina) || d.every((x) => x < -limUsina);
+    if (!mesmoLado) continue;
+    const salto = mediana(d);
+    const disp = dpRobusto(d);
+    if (Number.isFinite(disp) && disp > Math.abs(salto) / 2) continue;
+    return { k, salto };
+  }
+  return null;
+}
+
 /** Estimada por mês do ano (a mais recente de cada mês, incluindo a futura) — null se faltar. */
 function estimadaPorMesDoAno(historico: PontoSerie[], futura: Map<string, number>): (number | null)[] {
   const est: (number | null)[] = Array(12).fill(null);
@@ -238,7 +264,11 @@ function preverUsinaTipo(
   const pesos = Array(12).fill(0) as number[];
   let S = S0;
   let sigmaRuido: number;
-  const logD0 = inj.map((v, i) => Math.log(v / S0[mes[i]]));
+  const logBruto0 = inj.map((v, i) => Math.log(v / S0[mes[i]]));
+  // patamar novo: para estimar a forma sazonal, os meses do patamar voltam ao nível antigo
+  const patamar = patamarRecente(logBruto0, ctx.tipo);
+  const noPatamar = (i: number) => patamar != null && i >= n - patamar.k;
+  const logD0 = logBruto0.map((v, i) => (noPatamar(i) ? v - patamar!.salto : v));
   const fora0 = foraSemQueda(logD0);
   const ok0 = logD0.map((_, i) => !fora0.has(i));
   if (n >= 12 && idx[n - 1] - idx[0] >= 11) {
@@ -275,11 +305,16 @@ function preverUsinaTipo(
 
   // ---- 4. nível, tendência/degradação e anomalia recente ----
   const logD = inj.map((v, i) => Math.log(v / S[mes[i]]));
-  const fora = foraSemQueda(logD);
+  const fora = foraSemQueda(logD.map((v, i) => (noPatamar(i) ? v - patamar!.salto : v)));
   for (const i of fora) alertas.push(`outlier ignorado em ${rotulo(validos[i].competencia)}`);
   const usados = logD.map((v, i) => ({ v, i })).filter(({ i }) => !fora.has(i));
-  const queda = houveQueda(logD.map(Math.exp));
-  const recentes = usados.slice(-JANELA_NIVEL);
+  const queda = !patamar && houveQueda(logD.map(Math.exp));
+  // com patamar novo, o nível sai só dos meses do patamar (sem voltar ao antigo)
+  const recentes = patamar ? usados.filter(({ i }) => noPatamar(i)) : usados.slice(-JANELA_NIVEL);
+  if (patamar) {
+    const pct = Math.round((Math.exp(patamar.salto) - 1) * 100);
+    alertas.push(`mudança de patamar há ${patamar.k} meses (${pct > 0 ? "+" : ""}${pct}%): previsão no patamar novo`);
+  }
   const logNivel = mediana(recentes.map((x) => x.v));
   const idxBase = mesesEntre(validos[0].competencia, base);
   const idade = idxBase - media(recentes.map((x) => idx[x.i]));
@@ -290,7 +325,7 @@ function preverUsinaTipo(
 
   let anomalia = 1;
   let nAnomalia = 0;
-  if (usados.length >= 6) {
+  if (usados.length >= 6 && !patamar) {
     const ult = usados.slice(-3).filter((x) => idxBase - idx[x.i] <= 4);
     nAnomalia = ult.length;
     if (ult.length) anomalia = Math.min(1.5, Math.max(0.6, Math.exp(media(ult.map((x) => x.v - logNivel)))));
