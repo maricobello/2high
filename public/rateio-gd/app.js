@@ -1581,12 +1581,22 @@ function montarModbar() {
   $('#buscaQ').placeholder = 'Buscar usina, UC…';
   const dd = document.createElement('div');
   dd.className = 'dropdown'; dd.id = 'ddDados';
-  dd.innerHTML = '<button type="button" class="btn sm" id="btnDados" aria-haspopup="true" aria-expanded="false" aria-controls="ddDadosMenu" aria-label="Dados" title="Atualizar, gerar rateio e log"><span class="dd-txt">Dados</span><span class="dd-ico" aria-hidden="true">⋯</span></button><div class="dropdown-menu" id="ddDadosMenu" role="menu"></div>';
+  dd.innerHTML = '<button type="button" class="btn sm" id="btnDados" aria-haspopup="true" aria-expanded="false" aria-controls="ddDadosMenu" aria-label="Dados" title="Atualizar, gerar rateio, importar planilha e log"><span class="dd-txt">Dados</span><span class="dd-ico" aria-hidden="true">⋯</span></button><div class="dropdown-menu" id="ddDadosMenu" role="menu"></div>';
   const menu = dd.lastElementChild;
   for (const [id, txt] of [['btnAtualizar', '↻ Atualizar'], ['btnColetar', '⟳ Gerar rateio'], ['btnLog', '☰ Log']]) {
     const b = $('#' + id);
     if (!b) continue;
     b.className = ''; b.setAttribute('role', 'menuitem'); b.textContent = txt;
+    menu.append(b);
+  }
+  // carteira própria: importar a planilha e baixar o modelo também daqui (seguem em Exportar e Parâmetros)
+  menu.append(document.createElement('hr'));
+  for (const [txt, titulo, acao] of [
+    ['⇪ Importar planilha', 'Excel (abas Usinas e UCs) ou JSON; processado neste computador', () => $('#fileInput').click()],
+    ['⇩ Modelo Excel', 'Planilha modelo com a carteira da tela, para preencher e importar', () => baixarModelo()],
+  ]) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = txt; b.title = titulo; b.onclick = acao;
     menu.append(b);
   }
   salvar.before(dd);
