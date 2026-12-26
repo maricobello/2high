@@ -503,15 +503,40 @@ async function carregarAcompanhamento(box) {
   bindUsinaRows(box);
 }
 
+/**
+ * Alertas das usinas agrupados por tipo: o 1º número do texto é o valor da usina ("Saldo de 8 UCs…",
+ * "Performance 78,1% < 80%…"), então "Saldo de # UCs…" em 17 usinas vira uma linha, com cada usina e o seu valor.
+ */
+function alertasPorTipo(usinas) {
+  const VALOR = /(\d+(?:[.,]\d+)*%?)(\s+UCs?\b)?/;
+  const grupos = new Map();
+  for (const u of usinas) {
+    for (const a of u.alertas.filter((x) => !x.startsWith('Rateio atual'))) {
+      const m = a.match(VALOR);
+      const chave = m ? a.replace(VALOR, (_, _n, uc) => `#${uc ? ' UCs' : ''}`) : a;
+      const g = grupos.get(chave) || { exemplo: a, itens: [] };
+      g.itens.push({ nome: u.nome, valor: m ? m[0].trim() : '' });
+      grupos.set(chave, g);
+    }
+  }
+  return [...grupos]
+    .sort((x, y) => y[1].itens.length - x[1].itens.length)
+    .map(([chave, g]) => {
+      if (g.itens.length === 1) return { c: '', t: g.itens[0].nome, d: g.exemplo };
+      const rotulo = chave.replace(/#\s?/, '');
+      const nomes = g.itens.map((i) => (i.valor ? `${i.nome} (${i.valor})` : i.nome));
+      const vis = nomes.length > 4 ? `${nomes.slice(0, 4).join(' · ')} e mais ${nomes.length - 4}` : nomes.join(' · ');
+      return { c: '', t: `${rotulo} · ${g.itens.length} usinas`, d: vis, tudo: nomes.join(' · ') };
+    });
+}
+
 function visao(el) {
   const r = state.res, k = r.kpis, p = r.params;
   const tot = r.projecoes.find((x) => x.escopo === 'TOTAL');
   const dEf = k.eficienciaNova - k.eficienciaAtual;
   const alertas = [
     ...r.validacoes.filter((v) => v.severidade === 'erro').map((v) => ({ c: 'err', t: `✗ ${v.descricao}`, d: v.detalhe })),
-    // mesmo alerta em várias usinas vira uma linha só ("3 usinas"), com os nomes no detalhe
-    ...[...r.usinas.reduce((m, u) => { for (const a of u.alertas.filter((x) => !x.startsWith('Rateio atual'))) m.set(a, [...(m.get(a) || []), u.nome]); return m; }, new Map())]
-      .map(([a, nomes]) => (nomes.length === 1 ? { c: '', t: nomes[0], d: a } : { c: '', t: `${a} · ${nomes.length} usinas`, d: nomes.join(' · ') })),
+    ...alertasPorTipo(r.usinas),
     ...r.validacoes.filter((v) => v.severidade === 'alerta' && !['V11', 'V12'].includes(v.codigo)).map((v) => ({ c: '', t: `✗ ${v.descricao}`, d: v.detalhe })),
   ];
   el.innerHTML = `
@@ -520,7 +545,7 @@ function visao(el) {
     <div class="card"><div class="card-h"><h2>Saldo projetado · MWh${ajuda(`Saldo de créditos em ${p.horizonteMeses} meses, rateio atual × novo, com as UCs do rateio em cada cenário. ${mwh(k.saldoSaidaKwh)} MWh saem com as UCs retiradas.`)}</h2></div><div class="card-b" id="chTotal"></div></div>
     <div class="stack">
       ${cardComparacao(r)}
-      <div class="card"><div class="card-h"><h2>Atenção</h2>${alertas.length ? `<span class="count alerta">${alertas.length}</span>` : ''}</div><div class="card-b alerts" style="max-height:260px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}" title="${esc(a.d)}"><div><div class="t">${esc(a.t)}</div><div class="alert-d">${esc(a.d)}</div></div></div>`).join('') || '<div class="muted">Nada pendente</div>'}</div></div>
+      <div class="card"><div class="card-h"><h2>Atenção</h2>${alertas.length ? `<span class="count alerta">${alertas.length}</span>` : ''}</div><div class="card-b alerts" style="max-height:260px;overflow:auto">${alertas.map((a) => `<div class="alert ${a.c}" title="${esc(a.tudo || a.d)}"><div><div class="t">${esc(a.t)}</div><div class="alert-d">${esc(a.d)}</div></div></div>`).join('') || '<div class="muted">Nada pendente</div>'}</div></div>
     </div>
   </div>
   ${cardEstavel(r)}
