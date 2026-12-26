@@ -737,12 +737,9 @@ function telaUsina(id) {
   const r = state.res, p = r.params;
   const u = r.usinas.find((x) => x.id === id);
   if (!u) return telaUsinas(el);
-  const ls = r.linhas.filter((l) => l.usinaId === id);
+  const { ls, ret, novas, transf } = gruposUsina(r, id);
   const conc = r.concessoes.find((c) => c.distribuidora === u.distribuidora);
   const proj = r.projecoes.find((x) => x.escopo === id);
-  const ret = ls.filter((l) => l.acao === 'Zerar');
-  const novas = ls.filter((l) => l.motivo === 'novaSemSaldo');
-  const transf = ls.filter((l) => l.motivo === 'duplicidade' || l.motivo === 'liberadaPerformance' || l.motivo === 'transferidaExcedente' || l.motivo === 'realocada');
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
   const row = (k, a, b) => `<span class="k">${k}</span><span class="v">${a}</span><span class="v">${b}</span>`;
   el.innerHTML = `
@@ -769,8 +766,10 @@ function telaUsina(id) {
 }
 /** Copia HTML (cola formatado no e-mail) com o texto simples junto (cola em qualquer lugar). */
 async function copiarHtml(html) {
+  html = html.replace(/>\s+</g, '><');
   const corpo = `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`;
-  const texto = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, '\n'), 'text/html').body.textContent.replace(/\u00a0/g, ' ');
+  const simples = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/t[dh]>/gi, '\t').replace(/<\/tr>/gi, '\n').replace(/<\/(p|table)>/gi, '\n\n');
+  const texto = new DOMParser().parseFromString(simples, 'text/html').body.textContent.replace(/\u00a0/g, ' ').replace(/\t\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   try {
     if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([corpo], { type: 'text/html' }), 'text/plain': new Blob([texto], { type: 'text/plain' }) })]);
     else await navigator.clipboard.writeText(texto);
@@ -778,6 +777,62 @@ async function copiarHtml(html) {
   } catch {
     toast('Não foi possível copiar: selecione o texto e use Ctrl+C.', 6000);
   }
+}
+/** Linhas da usina separadas como as observações do e-mail usam. */
+function gruposUsina(r, id) {
+  const ls = r.linhas.filter((l) => l.usinaId === id);
+  return {
+    ls,
+    ret: ls.filter((l) => l.acao === 'Zerar'),
+    novas: ls.filter((l) => l.motivo === 'novaSemSaldo'),
+    transf: ls.filter((l) => l.motivo === 'duplicidade' || l.motivo === 'liberadaPerformance' || l.motivo === 'transferidaExcedente' || l.motivo === 'realocada'),
+  };
+}
+/** E-mail da concessão no formato aprovado: tabela por usina com TOTAL, evolução do saldo e observações. */
+function emailConcessao(c) {
+  const r = state.res;
+  const us = r.usinas.filter((u) => u.distribuidora === c.distribuidora);
+  const g = new Map(us.map((u) => [u.id, gruposUsina(r, u.id)]));
+  const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
+  const ret = (u) => g.get(u.id).ret;
+  const distintas = (f) => new Set(r.linhas.filter((l) => g.has(l.usinaId) && f(l)).map((l) => chaveDup(l.instalacao))).size;
+  // no TOTAL, excluída é só quem sai da concessão: UC que fica ou foi transferida para outra usina dela não conta,
+  // e UC repetida conta uma vez; assim saldo atual − excluídas + entradas = saldo da situação futura
+  const fica = new Set(r.linhas.filter((l) => g.has(l.usinaId) && l.pctNovo > 0).map((l) => chaveDup(l.instalacao)));
+  const saem = [...new Map(us.flatMap(ret).filter((l) => !fica.has(chaveDup(l.instalacao))).map((l) => [chaveDup(l.instalacao), l])).values()];
+  const clientes = [...new Set(state.entrada.usinas.filter((x) => g.has(x.id)).map((x) => x.cliente).filter(Boolean))].join(' / ');
+  const B = 'border:1px solid #c8cdd2;padding:4px 8px;';
+  const cab = (t, cor = '#0F4C5C') => `<th style="${B}background:${cor};color:#fff;text-align:center">${t}</th>`;
+  const LINHAS = [
+    ['Energia contratada (kWh/mês)', (u) => kwh(u.contratadaKwhMes), kwh(c.contratadaKwhMes)],
+    ['Período da média', (u) => esc(u.periodoMedia), ''],
+    ['Energia gerada, média (kWh/mês)', (u) => kwh(u.geradaMediaKwh), kwh(soma(us, (u) => u.geradaMediaKwh))],
+    ['Energia injetada, média (kWh/mês)', (u) => kwh(u.injetadaMediaKwh) + (u.injetadaProxy ? ' (proxy)' : ''), kwh(c.injetadaKwhMes)],
+    ['UCs no rateio', (u) => u.ucsAtual, distintas((l) => l.pctAtual > 0)],
+    ['UCs no rateio, situação futura', (u) => u.ucsNovo, distintas((l) => l.pctNovo > 0), 1],
+    ['Consumo compensável (kWh/mês)', (u) => kwh(u.compensavelAtualKwh), kwh(c.compensavelAtualKwh)],
+    ['Consumo compensável, situação futura (kWh/mês)', (u) => kwh(u.compensavelNovoKwh), kwh(c.compensavelNovoKwh), 1],
+    ['Atendimento do contrato', (u) => pct(u.cargaAtual), pct(c.cargaAtual)],
+    ['Atendimento do contrato, situação futura', (u) => pct(u.cargaNova), pct(c.cargaNova), 1],
+    ['Saldo de créditos (kWh)', (u) => kwh(u.saldoAtualKwh), kwh(c.saldoAtualKwh)],
+    ['Saldo de créditos, situação futura (kWh)', (u) => kwh(u.saldoNovoKwh), kwh(c.saldoAberturaNovoKwh), 1],
+    ['UCs excluídas', (u) => ret(u).length, saem.length],
+    ['UCs excluídas: consumo compensável (kWh/mês)', (u) => kwh(soma(ret(u), (l) => l.compensavelKwhMes)), kwh(soma(saem, (l) => l.compensavelKwhMes))],
+    ['UCs excluídas: saldo de créditos (kWh)', (u) => kwh(soma(ret(u), (l) => l.saldoKwh)), kwh(soma(saem, (l) => l.saldoKwh))],
+  ];
+  const tabela = `<table style="border-collapse:collapse;font-size:10pt"><tr>${cab('')}${us.map((u) => cab(esc(u.nome))).join('')}${cab('TOTAL', '#E87722')}</tr>
+    ${LINHAS.map(([rot, f, tot, fut]) => `<tr><td style="${B}${fut ? 'font-weight:bold' : ''}">${rot}</td>${us.map((u) => `<td style="${B}text-align:right">${f(u)}</td>`).join('')}<td style="${B}text-align:right;font-weight:bold;background:${fut ? '#E2EFDA' : '#FCE4D6'}">${tot}</td></tr>`).join('')}</table>`;
+  const proj = r.projecoes.find((x) => x.escopo === c.distribuidora) || r.projecoes.find((x) => semAcento(x.escopo) === semAcento(c.distribuidora));
+  const pts = proj?.pontos || [];
+  const evolucao = pts.length ? `<p><b>Evolução do saldo de créditos em ${pts.length} meses (${pts[0].mes} a ${pts.at(-1).mes}): rateio atual × novo rateio (MWh)</b></p>
+    <table style="border-collapse:collapse;font-size:10pt"><tr>${cab('')}${pts.map((x) => cab(esc(x.mes))).join('')}</tr>
+    ${[['Rateio atual', 'saldoAtualKwh'], ['Novo rateio', 'saldoNovoKwh']].map(([rot, k]) => `<tr><td style="${B}">${rot}</td>${pts.map((x) => `<td style="${B}text-align:right">${mwh(x[k])}</td>`).join('')}</tr>`).join('')}</table>` : '';
+  const obs = us.map((u) => { const x = g.get(u.id); return `<p><b>${esc(u.nome)}</b><br>${observacoes(u, x.ls, x.ret, x.novas, x.transf)}</p>`; }).join('');
+  return `<p><b>Assunto:</b> Novo rateio GD${clientes ? ` · ${esc(clientes)}` : ''} · ${esc(c.distribuidora)} · competência ${compBR(r.competencia)}</p>
+    ${tabela}
+    <p style="font-size:9pt;color:#555">Saldo da situação futura = saldo atual − saldo das UCs excluídas + saldo das UCs que entram. No TOTAL, UC alocada em duas usinas conta uma vez, e UC transferida para outra usina da concessão não conta como excluída.</p>
+    ${evolucao}
+    <p><b>Observações</b></p>${obs}`;
 }
 function observacoes(u, ls, ret, novas, transf) {
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
@@ -893,10 +948,11 @@ function projecao(el) {
 
 function concessoes(el) {
   const r = state.res;
-  el.innerHTML = `<div class="card"><div class="card-h"><h2>Concessões${ajuda('Totais por concessão. UC em duas usinas conta uma vez. Saldo em MWh: atual − saídas + entradas = abertura do novo rateio.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada, MWh/mês">Injetada</th><th title="Carga atual → nova">Carga</th><th class="num" title="Saldo atual, MWh">Saldo</th><th class="num" title="Saídas de saldo, MWh">− Saídas</th><th class="num" title="Entradas de saldo, MWh">+ Entradas</th><th class="num" title="Abertura do novo rateio, MWh">= Abertura</th><th class="num" title="UCs novas alocadas">Novas</th><th class="num" title="UCs novas disponíveis (não alocadas)">Disponíveis</th><th class="num" title="Liberadas sem destino">Sem destino</th></tr></thead><tbody>${r.concessoes
-    .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td></tr>`)
+  el.innerHTML = `<div class="card"><div class="card-h"><h2>Concessões${ajuda('Totais por concessão. UC em duas usinas conta uma vez. Saldo em MWh: atual − saídas + entradas = abertura do novo rateio.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada, MWh/mês">Injetada</th><th title="Carga atual → nova">Carga</th><th class="num" title="Saldo atual, MWh">Saldo</th><th class="num" title="Saídas de saldo, MWh">− Saídas</th><th class="num" title="Entradas de saldo, MWh">+ Entradas</th><th class="num" title="Abertura do novo rateio, MWh">= Abertura</th><th class="num" title="UCs novas alocadas">Novas</th><th class="num" title="UCs novas disponíveis (não alocadas)">Disponíveis</th><th class="num" title="Liberadas sem destino">Sem destino</th><th><span class="sr-only">E-mail</span></th></tr></thead><tbody>${r.concessoes
+    .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td><td><button type="button" class="btn sm" data-email="${esc(c.distribuidora)}" title="Copiar o e-mail desta concessão (tabela por usina, saldo e observações) para colar no Outlook">Copiar e-mail</button></td></tr>`)
     .join('')}</tbody></table></div></div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Fora do rateio${ajuda('UCs da base de faturas fora do rateio: disponíveis para outros projetos ou recusadas pela regra.')}</h2><span class="count">${nf0.format(r.novasNaoAlocadas.length)}</span></div>${foraDoRateio(r)}</div>`;
+  el.querySelectorAll('[data-email]').forEach((b) => (b.onclick = () => copiarHtml(emailConcessao(r.concessoes.find((c) => c.distribuidora === b.dataset.email)))));
 }
 
 /** UCs fora do rateio; com todas as empresas as novas não entram (mesmo titular), então explica em vez da lista vazia. */
