@@ -5,6 +5,7 @@ import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rat
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { parecerExecutivo } from './parecer.js';
 import { buscar, indiceBusca } from './busca.js';
+import { num } from './planilha.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1044,13 +1045,6 @@ const ALIAS_UC = {
   ativa: ['ativa', 'status'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: ['tarifa', 'tarifa r kwh', 'tarifa rs kwh'],
   fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['cnpj', 'cnpj raiz', 'titular'],
 };
-function num(v) {
-  if (typeof v === 'number') return v;
-  if (v == null || v === '') return 0;
-  let s = String(v).replace(/[^\d,.\-]/g, '');
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  return +s || 0;
-}
 const bool = (v, d = true) => (v == null || v === '' ? d : !/^(n|nao|false|0|inativ|desativ)/.test(semAcento(v)));
 /** Colunas mês a mês ("injetada prevista 12/2026", "consumo 06/2026"): índice do mês em relação a `base` (AAAA-MM). */
 const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
