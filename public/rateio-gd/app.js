@@ -63,15 +63,8 @@ function recalcular(msg) {
     }
     state.alt = Object.values(state.alts).sort((x, y) => x.custoRs - y.custoRs)[0] || null;
   } catch { state.alt = null; state.alts = {}; }
-  // cenário Estável × regra padrão (mesmo método): só com o histórico de consumo das UCs (comparação em R$)
-  state.est = null;
-  if (state.res.backtest) {
-    try {
-      const emUso = !!state.res.params.prioridadeEstavel;
-      const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso, agendaRerateio: false } })));
-      state.est = { emUso, padrao: emUso ? res : state.res, estavel: emUso ? state.res : res };
-    } catch { state.est = null; }
-  }
+  // cenário Estável: calculado depois que a tela aparece (só o card da visão geral usa; custa um rateio inteiro)
+  state.est = undefined;
   if (msg) toast(`${msg} · ${nf0.format(state.res.linhas.length)} linhas calculadas em ${nf0.format(ms)} ms`);
   $('#competencia').value = compBR(state.entrada.competencia);
   $('#compLista').innerHTML = (state.fonte === 'base' ? state.banco?.disponiveis || [] : []).map((c) => `<option value="${compBR(c.slice(0, 7))}">`).join('');
@@ -423,7 +416,35 @@ function cardComparacao(r) {
     <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const mm = melhorDe(f, dir); return `<tr><td>${n}${ajuda(t)}</td>${ms.map((m) => `<td class="num ${mm === m ? 'melhor' : ''}">${fmt(todos[m])}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
 /** Cenário Estável × regra padrão, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
+/** Cenário Estável × regra padrão (mesmo método): só com o histórico de consumo das UCs (comparação em R$). */
+function calcularEstavel() {
+  if (state.est !== undefined) return state.est;
+  state.est = null;
+  if (!state.res.backtest) return null;
+  try {
+    const emUso = !!state.res.params.prioridadeEstavel;
+    const res = JSON.parse(calcularRateio(JSON.stringify({ ...state.entrada, params: { ...state.res.params, prioridadeEstavel: !emUso, agendaRerateio: false } })));
+    state.est = { emUso, padrao: emUso ? res : state.res, estavel: emUso ? state.res : res };
+  } catch { state.est = null; }
+  return state.est;
+}
+function ligarEstavel(raiz) {
+  const be = $('#btnEstavel', raiz);
+  if (be) be.onclick = () => { state.entrada.params = { ...state.entrada.params, prioridadeEstavel: be.dataset.v === '1' }; recalcular(be.dataset.v === '1' ? 'Cenário Estável' : 'Regra padrão'); };
+}
 function cardEstavel(r) {
+  if (state.est === undefined) {
+    if (!r.backtest) return '';
+    // a tela aparece antes; o card entra quando a comparação termina (se a tela ainda for a mesma)
+    setTimeout(() => {
+      calcularEstavel();
+      const box = $('#cardEst');
+      if (!box || state.res !== r) return;
+      box.outerHTML = cardEstavel(r);
+      ligarEstavel($('#tab') || document);
+    }, 30);
+    return '<div id="cardEst"></div>';
+  }
   const e = state.est;
   if (!e) return '';
   const bt = e.padrao.backtest, be = e.estavel.backtest;
@@ -555,8 +576,7 @@ function visao(el) {
   bindUsinaRows(el);
   const bt = $('#btnTrocaMetodo', el);
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(nomeMetodo(bt.dataset.m)); };
-  const be = $('#btnEstavel', el);
-  if (be) be.onclick = () => { state.entrada.params = { ...state.entrada.params, prioridadeEstavel: be.dataset.v === '1' }; recalcular(be.dataset.v === '1' ? 'Cenário Estável' : 'Regra padrão'); };
+  ligarEstavel(el);
 }
 // ---------------------------------------------------------------- foto vigente (o rateio em vigor, como a base mostra)
 /** Foto da base só vale com os dados da base na tela (importação de planilha não tem foto). */
