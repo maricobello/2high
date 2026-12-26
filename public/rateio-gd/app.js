@@ -1109,6 +1109,35 @@ async function importar(file) {
 $('#fileInput').onchange = (e) => { if (e.target.files[0]) importar(e.target.files[0]); e.target.value = ''; };
 
 // ---------------------------------------------------------------- exportação
+/** Formato do número pelo título da coluna e largura pelo conteúdo: a planilha já abre legível. */
+function formatoColuna(t) {
+  if (/R\$\/kWh/.test(t)) return '0.0000';
+  if (/R\$|kWh/.test(t)) return '#,##0';
+  if (/^(Performance|Carga|Acumulado)/.test(t)) return '0.0%';
+  if (/(%|p\.p\.)\)?$/.test(t)) return '0.00';
+  if (/^Meses/.test(t)) return '0.0';
+  return null;
+}
+function formatarFolha(ws) {
+  if (!ws['!ref']) return ws;
+  const R = XLSX.utils.decode_range(ws['!ref']);
+  const larg = [];
+  for (let c = R.s.c; c <= R.e.c; c++) {
+    const titulo = String(ws[XLSX.utils.encode_cell({ r: R.s.r, c })]?.v ?? '');
+    const z = formatoColuna(titulo);
+    let w = titulo.length;
+    for (let r = R.s.r + 1; r <= R.e.r; r++) {
+      const cel = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!cel) continue;
+      if (cel.t === 'n' && z) cel.z = z;
+      w = Math.max(w, cel.t === 'n' ? 10 : String(cel.v).length);
+    }
+    larg.push({ wch: Math.min(60, w + 2) });
+  }
+  ws['!cols'] ??= larg;
+  return ws;
+}
+const folha = (rows) => formatarFolha(XLSX.utils.json_to_sheet(rows));
 function folhaAnalise(ls) {
   const rows = ls.map((l) => ({
     Usina: nomeUsina(l.usinaId), Instalação: l.instalacao, Apelido: l.apelido, 'Saldo (G) kWh': Math.round(l.saldoKwh), 'Compensável (H) kWh/mês': Math.round(l.compensavelKwhMes),
@@ -1118,7 +1147,7 @@ function folhaAnalise(ls) {
   const ws = XLSX.utils.json_to_sheet(rows);
   ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: 13 } }) };
   ws['!cols'] = [28, 18, 16, 12, 14, 10, 10, 10, 11, 12, 9, 12, 9, 60].map((w) => ({ wch: w }));
-  return ws;
+  return formatarFolha(ws);
 }
 function nomeAba(nome, usados) {
   const base = String(nome || 'Usina').replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31) || 'Usina';
@@ -1204,7 +1233,7 @@ function exportarSemErro(tipo) {
     for (const u of r.usinas) {
       const rows = r.linhas.filter((l) => l.usinaId === u.id && l.pctNovo > 0).sort((a, b) => b.pctNovo - a.pctNovo).map((l) => ({ Instalação: l.instalacao, 'Percentual (%)': l.pctNovo }));
       rows.push({ Instalação: 'TOTAL', 'Percentual (%)': +rows.reduce((s, x) => s + x['Percentual (%)'], 0).toFixed(2) });
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), nomeAba(u.nome, usados));
+      XLSX.utils.book_append_sheet(wb, folha(rows), nomeAba(u.nome, usados));
     }
     XLSX.writeFile(wb, `lista_rateio_distribuidora_${r.competencia}.xlsx`);
     return;
@@ -1219,15 +1248,15 @@ function exportarSemErro(tipo) {
       'Transferidas (entrada)': u.realocadasEntrada, Liberadas: u.liberadas, Leitura: u.alertas.join(' | '),
     };
   });
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumo), 'Resumo do rateio');
+  XLSX.utils.book_append_sheet(wb, folha(resumo), 'Resumo do rateio');
   XLSX.utils.book_append_sheet(wb, folhaAnalise(r.linhas), 'Análise do Rateio');
   const notas = r.linhas.filter((l) => l.acao === 'Zerar' || (l.compensavelKwhMes === 0 && l.saldoKwh > 0)).map((l) => ({ Usina: nomeUsina(l.usinaId), Instalação: l.instalacao, Apelido: l.apelido, 'Saldo kWh': Math.round(l.saldoKwh), 'Compensável kWh/mês': Math.round(l.compensavelKwhMes), 'Rateio atual %': l.pctAtual, Motivo: l.motivoTexto }));
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(notas), 'Notas');
+  XLSX.utils.book_append_sheet(wb, folha(notas), 'Notas');
   const proj = r.projecoes.flatMap((p) => p.pontos.map((x) => ({ Escopo: r.usinas.find((u) => u.id === p.escopo)?.nome || p.escopo, Mês: x.mes, 'Saldo atual kWh': Math.round(x.saldoAtualKwh), 'Saldo novo kWh': Math.round(x.saldoNovoKwh), 'Sobra atual kWh': Math.round(x.sobraAtualKwh), 'Sobra novo kWh': Math.round(x.sobraNovoKwh), 'Sem crédito atual kWh': Math.round(x.descobertoAtualKwh), 'Sem crédito novo kWh': Math.round(x.descobertoNovoKwh) })));
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(proj), 'Saldo projetado');
+  XLSX.utils.book_append_sheet(wb, folha(proj), 'Saldo projetado');
   const agr = curvaAgressoras(r, state.alt?.res || null).itens.map((it, i) => ({ '#': i + 1, Usina: it.nome, Distribuidora: it.distribuidora, Classe: it.classe, Performance: +it.performance.toFixed(4), 'Carga atual': +it.cargaAtual.toFixed(4), 'Carga nova': +it.cargaNova.toFixed(4), 'Crédito parado atual kWh/mês': Math.round(it.sobraAtualKwh), 'Crédito parado novo kWh/mês': Math.round(it.sobraNovoKwh), 'Sem crédito atual kWh/mês': Math.round(it.descobertoAtualKwh), 'Sem crédito novo kWh/mês': Math.round(it.descobertoNovoKwh), 'Tarifa R$/kWh': +it.tarifa.toFixed(4), 'Perda evitável atual R$/mês': Math.round(it.perdaAtualRs), 'Perda evitável nova R$/mês': Math.round(it.perdaNovoRs), 'Redução da perda evitável R$/mês': Math.round(it.recuperavelRs), 'Falta de geração kWh/mês': Math.round(it.faltaGeracaoAtualKwh), 'Saldo ocioso kWh': Math.round(it.saldoOciosoKwh), Acumulado: +it.acumulado.toFixed(4), Ações: it.acoes.map((x) => x.texto).join(' | ') }));
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agr), 'Usinas agressoras');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
+  XLSX.utils.book_append_sheet(wb, folha(agr), 'Usinas agressoras');
+  XLSX.utils.book_append_sheet(wb, folha(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
   XLSX.writeFile(wb, `rateio_${r.competencia}.xlsx`);
 }
 async function baixarModelo() {
