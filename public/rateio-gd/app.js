@@ -1538,8 +1538,8 @@ const STACK = [
   ]],
   ['Modelagem e previsão', [
     ['Projeção de saldo mês a mês', 'Memorial de 6 meses, cenário atual × novo: crédito novo = rateio × injeção prevista do mês; uso do saldo = mín(saldo, necessidade).'],
-    ['Previsão sazonal de injeção', 'Estimada da base × performance mediana dos últimos 12 meses. Sem estimada, mesmo mês do ano anterior com tendência. Sem histórico, índice sazonal do Sudeste.'],
-    ['Estatística robusta', 'Mediana e desvio absoluto mediano (MAD) para descartar meses fora da curva. Faixa de 80% (p10–p90) pelos quantis empíricos.'],
+    ['Previsão sazonal de injeção', 'Por tipo de usina (solar, hídrica, eólica) e local: clima típico do tipo × UF ajustado ao histórico da própria usina (encolhimento bayesiano: mais anos, mais peso), nível pela mediana dos últimos 12 meses, degradação solar, mudança de patamar (ampliação ou perda) e anomalia recente que persiste mais na hídrica.'],
+    ['Estatística robusta', 'Mediana e desvio absoluto mediano (MAD) para descartar meses fora da curva. Faixa de 80% (p10–p90) lognormal: ruído da usina + incerteza do nível e do perfil, calibrada no backtest.'],
     ['Fatura acumulada', 'Mês zerado seguido de mês bem acima da mediana conta como acumulado. Zeros no fim (fatura ainda não lida) ficam fora da média.'],
   ]],
   ['Regras e conformidade', [
