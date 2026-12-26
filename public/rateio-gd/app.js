@@ -867,7 +867,7 @@ function desenharGrid() {
   $('#pgSize').onchange = (e) => { f.size = +e.target.value; f.page = 0; desenharGrid(); };
   $('#pgPrev').onclick = () => { f.page--; desenharGrid(); };
   $('#pgNext').onclick = () => { f.page++; desenharGrid(); };
-  $('#pgExport').onclick = async () => { try { await precisaXLSX(); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); return; } const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); baixarXlsx(wb, `analise_rateio_${state.res.competencia}.xlsx`); };
+  $('#pgExport').onclick = async () => { try { await precisaXLSX(); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); return; } const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, folhaAnalise(ls), 'Análise do Rateio'); baixarXlsx(wb, nomeArquivo('analise_rateio', 'xlsx')); };
 }
 
 function projecao(el) {
@@ -1185,6 +1185,12 @@ function formatarFolha(ws) {
 const folha = (rows) => formatarFolha(XLSX.utils.json_to_sheet(rows));
 /** Baixa o Excel com a linha de títulos congelada em todas as abas (a biblioteca não grava o painel:
  *  entra no XML de cada aba depois de gerado; o conteúdo não muda). */
+/** Nome do arquivo exportado com empresa e competência, para ALFA e BETA não saírem com o mesmo nome. */
+function nomeArquivo(prefixo, ext) {
+  const e = state.fonte === 'base' ? state.banco?.empresa || state.empresa : state.entrada.usinas[0]?.cliente || '';
+  const emp = e === '*' ? 'todas' : String(e || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'gd';
+  return `${prefixo}_${emp}_${state.res.competencia}.${ext}`;
+}
 function baixarXlsx(wb, nome) {
   let bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
   try {
@@ -1289,7 +1295,7 @@ function exportarSemErro(tipo) {
   if (tipo === 'json') {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }));
-    a.download = `rateio_${r.competencia}.json`; a.click();
+    a.download = nomeArquivo('rateio', 'json'); a.click();
     return;
   }
   const wb = XLSX.utils.book_new();
@@ -1300,7 +1306,7 @@ function exportarSemErro(tipo) {
       rows.push({ Instalação: 'TOTAL', 'Percentual (%)': +rows.reduce((s, x) => s + x['Percentual (%)'], 0).toFixed(2) });
       XLSX.utils.book_append_sheet(wb, folha(rows), nomeAba(u.nome, usados));
     }
-    baixarXlsx(wb, `lista_rateio_distribuidora_${r.competencia}.xlsx`);
+    baixarXlsx(wb, nomeArquivo('lista_rateio_distribuidora', 'xlsx'));
     return;
   }
   const resumo = r.usinas.map((u) => {
@@ -1322,7 +1328,7 @@ function exportarSemErro(tipo) {
   const agr = curvaAgressoras(r, state.alt?.res || null).itens.map((it, i) => ({ '#': i + 1, Usina: it.nome, Distribuidora: it.distribuidora, Classe: it.classe, Performance: +it.performance.toFixed(4), 'Carga atual': +it.cargaAtual.toFixed(4), 'Carga nova': +it.cargaNova.toFixed(4), 'Crédito parado atual kWh/mês': Math.round(it.sobraAtualKwh), 'Crédito parado novo kWh/mês': Math.round(it.sobraNovoKwh), 'Sem crédito atual kWh/mês': Math.round(it.descobertoAtualKwh), 'Sem crédito novo kWh/mês': Math.round(it.descobertoNovoKwh), 'Tarifa R$/kWh': +it.tarifa.toFixed(4), 'Perda evitável atual R$/mês': Math.round(it.perdaAtualRs), 'Perda evitável nova R$/mês': Math.round(it.perdaNovoRs), 'Redução da perda evitável R$/mês': Math.round(it.recuperavelRs), 'Falta de geração kWh/mês': Math.round(it.faltaGeracaoAtualKwh), 'Saldo ocioso kWh': Math.round(it.saldoOciosoKwh), Acumulado: +it.acumulado.toFixed(4), Ações: it.acoes.map((x) => x.texto).join(' | ') }));
   XLSX.utils.book_append_sheet(wb, folha(agr), 'Usinas agressoras');
   XLSX.utils.book_append_sheet(wb, folha(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
-  baixarXlsx(wb, `rateio_${r.competencia}.xlsx`);
+  baixarXlsx(wb, nomeArquivo('rateio', 'xlsx'));
 }
 async function baixarModelo() {
   try { await precisaXLSX(); } catch (err) { toast(`Não foi possível gerar o modelo: ${err.message}`, 8000); return; }
