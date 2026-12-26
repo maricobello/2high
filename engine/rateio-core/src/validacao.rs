@@ -343,6 +343,23 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
         FONTE_LEI14300,
     ));
 
+    // V19 a mesma instalação duas vezes na mesma usina: conta uma vez (a primeira linha)
+    let rep: Vec<String> = crate::engine::repetidas_na_usina(&e.ucs)
+        .into_iter()
+        .map(|i| {
+            let u = &e.ucs[i];
+            let nome = e.usinas.iter().find(|x| u.usina_id.as_deref() == Some(x.id.as_str())).map_or("", |x| x.nome.as_str());
+            format!("{} ({})", u.instalacao, nome)
+        })
+        .collect();
+    out.push(v(
+        "V19",
+        "Instalação repetida na mesma usina",
+        ok_ou(rep.is_empty(), Severidade::Alerta),
+        if rep.is_empty() { "nenhuma".into() } else { format!("{} linha(s) repetida(s), contadas uma vez: {}; corrigir o cadastro", rep.len(), rep.join(", ")) },
+        FONTE_METODO,
+    ));
+
     // I01 rateio atual < 100% (informativo)
     let atual: Vec<String> = r
         .usinas

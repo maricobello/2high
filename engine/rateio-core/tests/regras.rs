@@ -918,3 +918,22 @@ fn reinclusao_nao_mexe_em_usina_que_ja_esta_no_minimo() {
     let r = calcular(&e);
     assert!(r.linhas.iter().all(|l| l.instalacao != "c1" || l.pct_novo == 0.0));
 }
+
+#[test]
+fn linha_repetida_na_mesma_usina_conta_uma_vez_e_avisa() {
+    let us = vec![usina("1", "D", 3000.0, 3000.0)];
+    let limpas = vec![uc("a", Some("1"), 60.0, 900.0, 1500.0, "D"), uc("b", Some("1"), 40.0, 0.0, 1500.0, "D")];
+    let mut repetidas = limpas.clone();
+    let mut dup = uc("a", Some("1"), 60.0, 900.0, 1500.0, "D");
+    dup.apelido = "outro apelido".into();
+    repetidas.push(dup);
+    let r0 = calcular(&entrada(us.clone(), limpas));
+    let r1 = calcular(&entrada(us, repetidas));
+    let pct = |r: &Resultado| r.linhas.iter().map(|l| (l.usina_id.clone(), l.instalacao.clone(), l.pct_novo)).collect::<Vec<_>>();
+    assert_eq!(pct(&r0), pct(&r1), "a linha repetida não muda o rateio");
+    let v = r1.validacoes.iter().find(|v| v.codigo == "V19").expect("V19");
+    assert_eq!(v.severidade, Severidade::Alerta);
+    assert!(v.detalhe.contains('a'), "{}", v.detalhe);
+    let v0 = r0.validacoes.iter().find(|v| v.codigo == "V19").expect("V19");
+    assert_eq!(v0.severidade, Severidade::Ok);
+}

@@ -321,7 +321,38 @@ pub fn br(v: f64, casas: usize) -> String {
     }
 }
 
-pub fn calcular(e: &Entrada) -> Resultado {
+/// Chave da instalação para comparar linhas: só os dígitos, sem zeros à esquerda (mesma regra das
+/// duplicidades e das faturas); sem dígitos, o texto como veio.
+fn chave_instalacao(s: &str) -> String {
+    let d: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    let d = d.trim_start_matches('0');
+    if d.is_empty() { if s.chars().any(|c| c.is_ascii_digit()) { "0".into() } else { s.trim().to_string() } } else { d.to_string() }
+}
+
+/// Índices das linhas que repetem uma instalação já listada na MESMA usina (2ª ocorrência em diante):
+/// cadastro duplicado na base ou linha copiada na planilha. Contam uma vez só (a primeira).
+pub fn repetidas_na_usina(ucs: &[Uc]) -> Vec<usize> {
+    let mut vistas: BTreeSet<(&str, String)> = BTreeSet::new();
+    ucs.iter()
+        .enumerate()
+        .filter(|(_, u)| u.usina_id.as_deref().is_some_and(|id| !vistas.insert((id, chave_instalacao(&u.instalacao)))))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+pub fn calcular(original: &Entrada) -> Resultado {
+    // linha repetida na mesma usina conta uma vez (a primeira) em todo o cálculo; V19 aponta
+    let repetidas: BTreeSet<usize> = repetidas_na_usina(&original.ucs).into_iter().collect();
+    let limpa;
+    let e = if repetidas.is_empty() {
+        original
+    } else {
+        limpa = Entrada {
+            ucs: original.ucs.iter().enumerate().filter(|(i, _)| !repetidas.contains(i)).map(|(_, u)| u.clone()).collect(),
+            ..original.clone()
+        };
+        &limpa
+    };
     let p = &e.params;
     let ctx = Ctx { p, usinas: &e.usinas };
 
@@ -1030,7 +1061,7 @@ pub fn calcular(e: &Entrada) -> Resultado {
         backtest: None,
     };
     res.backtest = crate::backtest::backtest(&ctx, e, &res.linhas);
-    res.validacoes = validacao::validar(e, &res);
+    res.validacoes = validacao::validar(original, &res);
     res
 }
 
