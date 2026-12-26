@@ -124,7 +124,7 @@ async function atualizarTudo() {
   const bt = $('#btnAtualizar');
   bt.disabled = true;
   try {
-    await comCarga($('#content'), 'Lendo a foto da base guardada no banco…', async (passo) => {
+    await comCarga($('#content'), 'Montando a carteira simulada…', async (passo) => {
       const ok = state.aferi ? await carregarAferi(state.entrada.competencia, state.entrada.params) : false;
       if (ok === null) return; // a pessoa trocou de mês ou empresa enquanto lia
       await passo('Calculando a sugestão de rateio…');
@@ -138,7 +138,7 @@ async function atualizarTudo() {
   } finally { bt.disabled = false; }
 }
 async function trocarCompetencia(comp) {
-  return comCarga($('#content'), `Lendo a foto ${compBR(comp)} da base…`, () => trocarCompetencia0(comp));
+  return comCarga($('#content'), `Montando a carteira de ${compBR(comp)}…`, () => trocarCompetencia0(comp));
 }
 async function trocarCompetencia0(comp) {
   compAlvo = comp;
@@ -1230,7 +1230,7 @@ async function trocarEmpresa(e) {
   if (coletando) { toast('Aguarde o rateio terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
   state.empresa = e;
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
-  const ok = await comCarga($('#content'), `Lendo a foto da ${nomeEmpresa(e)} no banco…`, async (passo) => {
+  const ok = await comCarga($('#content'), `Montando a carteira da ${nomeEmpresa(e)}…`, async (passo) => {
     const lido = await carregarAferi(state.entrada.competencia, state.entrada.params);
     if (lido === null || state.empresa !== e) return null; // outra empresa foi escolhida no meio
     await passo('Atualizando a rotina e os duplicados…');
@@ -1258,7 +1258,7 @@ function cardAferi() {
       : `<p><b>Dados fictícios</b>${ajuda('Sem UCs simuladas para esta competência.')}</p>`}
     ${(b.disponiveis || []).length ? `<p class="comps"><small>Competências</small> ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' ')}</p>` : ''}
     ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s)</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase" title="Recarregar do banco">↻ Recarregar</button><button class="btn" id="btnColetar2" title="Calcular e salvar o rateio automático">⟳ Gerar rateio</button><button class="btn primary" id="btnSalvar2" title="Salvar este rateio no banco da Aferi, por competência">Salvar rateio</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase" title="Recarregar a carteira simulada">↻ Recarregar</button><button class="btn" id="btnColetar2" title="Calcular e salvar o rateio automático">⟳ Gerar rateio</button><button class="btn primary" id="btnSalvar2" title="Salvar este rateio, por competência">Salvar rateio</button></div>
     <h3 class="sub-tit">Rateios salvos</h3>
     ${state.ciclos?.erro ? `<p class="note">${esc(state.ciclos.erro)}</p>` : ciclos.length
       ? `<div class="grid-wrap"><table class="grid"><thead><tr><th>Comp.</th><th>Salvo em</th><th>Método</th><th class="num">Usinas</th><th class="num">UCs</th><th class="num" title="Carga nova">Carga</th><th class="num">Eficiência</th><th>Fonte</th></tr></thead><tbody>${ciclos.map(linhaCiclo).join('')}</tbody></table></div>`
@@ -1273,7 +1273,7 @@ function ligarCardAferi(el) {
 }
 let coletando = false;
 const LOG_KEY = 'rgd-log-coleta';
-/** Log de atividades da coleta (fica salvo no navegador para reabrir depois). */
+/** Log de atividades (fica salvo no navegador para reabrir depois). */
 const logColeta = { linhas: [], pct: 0, fase: '', rodada: 0, inicio: 0, fimEm: 0, ativo: false };
 try { Object.assign(logColeta, JSON.parse(localStorage.getItem(LOG_KEY) || '{}'), { ativo: false }); } catch { /* sem log salvo */ }
 const FASES = { rateio: 'Calculando o rateio', pronto: 'Concluído', erro: 'Interrompido' };
@@ -1416,11 +1416,11 @@ function montarModbar() {
   const rod = $('#rodape');
   if (rod) {
     const ver = $('#ver')?.textContent || '';
-    rod.innerHTML = `Rateio GD · v<span id="ver">${esc(ver)}</span> · <a href="/admin/rateio">Painel Aferi</a> · <button type="button" class="link-stack" id="btnStack">Metodologia</button>${$('#btnClaude', rod) ? ' · <button type="button" class="link-stack" id="btnClaude">Conectar o Claude</button>' : ''}`;
+    rod.innerHTML = `Rateio GD · v<span id="ver">${esc(ver)}</span> · ${window.RGD_OFFLINE ? '' : '<a href="/admin/rateio">Painel Aferi</a> · '}<button type="button" class="link-stack" id="btnStack">Metodologia</button>${$('#btnClaude', rod) ? ' · <button type="button" class="link-stack" id="btnClaude">Conectar o Claude</button>' : ''}`;
     rod.title = 'Protótipo com dados simulados';
   }
 }
-/** Rótulo do botão Dados: mostra o andamento da coleta. */
+/** Rótulo do botão Dados: mostra o andamento do rateio. */
 function pintarBotaoDados() {
   const b = $('#btnDados');
   if (!b) return;
@@ -1435,7 +1435,7 @@ $('#ver').textContent = versao();
 carregarDemo();
 if (!state.aferi) $('#empresaBox')?.remove();
 if (state.aferi) {
-  const ok = await comCarga($('#content'), 'Lendo a foto da base guardada no banco…', () => carregarAferi(competenciaAnterior(), state.entrada.params));
+  const ok = await comCarga($('#content'), 'Montando a carteira simulada…', () => carregarAferi(competenciaAnterior(), state.entrada.params));
   if (!ok) state.entrada.competencia = competenciaAnterior();
   carregarCiclos().then(() => { if (location.hash.includes('/dados')) render(); });
   carregarRotina();
@@ -1548,12 +1548,18 @@ const STACK = [
     ['18 validações automáticas', 'Soma de 100% por usina, duplicidade, UC nova com saldo, distribuidora, titular, GD III, saldo acima de 12 meses e outras, com bloqueio do envio quando há erro.'],
   ]],
   ['Dados e automação', [
-    ['Carteira simulada', 'Usinas, UCs, faturas e geração fictícias, geradas no servidor com semente fixa (mesma data, mesmos números), com casos de qualidade de dados embutidos.'],
+    ['Carteira simulada', 'Usinas, UCs, faturas e geração fictícias, geradas com semente fixa (mesma data, mesmos números), com casos de qualidade de dados embutidos.'],
     ['Empresa (cadastro da base)', 'Rateio de uma empresa por vez, pela primeira palavra do nome da usina (ALFA ou BETA).'],
-    ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a carteira, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
+    ...(window.RGD_OFFLINE ? [] : [
+      ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a carteira, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
+    ]),
     ['Dossiê em PDF (prontuário)', 'jsPDF + jsPDF-AutoTable no navegador, com a fonte Geist embutida: texto e gráficos vetoriais (selecionáveis), atual × fórmula clássica × otimizado, classificação de risco, exames com valor de referência, previsões e conduta.'],
-    ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
-    ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],
+    ...(window.RGD_OFFLINE
+      ? [['Aplicativo offline', 'Executável único (Rust) que serve as telas só neste computador (127.0.0.1) e abre a janela no Edge. Carteira simulada, previsão e motor rodam aqui mesmo; rateios salvos ficam neste computador. Sem internet, sem login e sem o conector do Claude.']]
+      : [
+          ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
+          ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],
+        ]),
   ]],
   ['Qualidade', [
     ['Testes', 'Testes do motor em Rust (regras do rateio, sazonalidade, carteira e regressão), testes de unidade em TypeScript (adaptador, previsão, progresso da coleta) e testes ponta a ponta no navegador (Playwright).'],

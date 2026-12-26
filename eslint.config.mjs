@@ -19,6 +19,10 @@ const eslintConfig = defineConfig([
     // módulo Rateio GD (estilo base): JS estático + motor Rust/wasm, fora do bundle do Next
     "public/rateio-gd/**",
     "engine/**",
+    // aplicativo offline: recursos e executável gerados por desktop/build.mjs
+    "desktop/resources/**",
+    "desktop/dist/**",
+    "desktop/launcher/target/**",
   ]),
 ]);
 

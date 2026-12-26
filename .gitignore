@@ -50,3 +50,8 @@ next-env.d.ts
 
 # motor do rateio (Rust)
 /engine/rateio-core/target
+
+# aplicativo offline (gerado por desktop/build.mjs)
+/desktop/resources
+/desktop/dist
+/desktop/launcher/target

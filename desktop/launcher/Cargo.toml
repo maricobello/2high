@@ -1,0 +1,17 @@
+[package]
+name = "rateio-gd"
+version = "1.0.0"
+edition = "2021"
+description = "Rateio GD offline: servidor local com a carteira simulada embutida"
+publish = false
+
+[dependencies]
+include_dir = "0.7"
+tiny_http = "0.12"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

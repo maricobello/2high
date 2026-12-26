@@ -302,6 +302,11 @@ export async function acompanhamentoDoUltimoRateio(): Promise<{ plano: PlanoSalv
     mesesAteVigencia: Number(c.params?.mesesAteVigencia ?? 1) || 0,
     usinas: (c.usinas ?? []).map((u) => ({ ...u, id: String(u.id) })),
   };
+  return acompanhamentoDoPlano(plano);
+}
+
+/** Saldo real (fotos simuladas depois do rateio salvo) × planejado, sem banco: serve ao site e ao aplicativo offline. */
+export function acompanhamentoDoPlano(plano: PlanoSalvo): { plano: PlanoSalvo; linhas: LinhaAcomp[]; atual: string } {
   const ids = new Set(plano.usinas.map((u) => Number(u.id)).filter((n) => Number.isFinite(n)));
   // saldo "real" = fotos simuladas dos meses depois do rateio salvo (sem o sinal)
   const dados = baseSimulada();
