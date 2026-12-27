@@ -3,6 +3,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parecerExecutivo } from "../public/rateio-gd/parecer.js";
 import { curvaAgressoras } from "../public/rateio-gd/agressoras.js";
+import { RESSALVAS } from "../public/rateio-gd/planilha.js";
 import { calcularRateio, gerarDemo, initSync } from "../public/rateio-gd/pkg/rateio_core.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -76,11 +77,11 @@ describe("parecer: ressalvas e casos vazios", () => {
     const r2 = { ...r, validacoes: [...r.validacoes.filter((v: any) => v.severidade !== "erro"), { codigo: "V18", severidade: "alerta", descricao: "x", detalhe: "" }] };
     const p: any = parecerExecutivo(r2, curvaAgressoras(r2, null));
     expect(p.kpis[3].valor).toBe("Com ressalvas");
-    expect(p.kpis[3].apoio).toBe("V18");
+    expect(p.kpis[3].apoio).toBe("sem distribuidora");
   });
   it("beneficiária de outro titular sem a modalidade da usina (V13) é ressalva: a distribuidora pode recusar", () => {
     const r2 = { ...r, validacoes: [{ codigo: "V13", severidade: "alerta", descricao: "x", detalhe: "" }] };
-    expect(parecerExecutivo(r2, curvaAgressoras(r2)).kpis[3]).toMatchObject({ valor: "Com ressalvas", apoio: "V13" });
+    expect(parecerExecutivo(r2, curvaAgressoras(r2)).kpis[3]).toMatchObject({ valor: "Com ressalvas", apoio: "CNPJ diferente" });
   });
 
   it("alerta da planilha importada (linha de fora, situação desconhecida) também é ressalva; informação não", () => {
@@ -91,7 +92,26 @@ describe("parecer: ressalvas e casos vazios", () => {
     const r2 = { ...r, validacoes: [...daPlanilha, ...r.validacoes.filter((v: any) => v.severidade === "ok")] };
     const p: any = parecerExecutivo(r2, curvaAgressoras(r2, null));
     expect(p.kpis[3].valor).toBe("Com ressalvas");
-    expect(p.kpis[3].apoio).toBe("P03");
+    expect(p.kpis[3].apoio).toBe("linha sem dados");
+  });
+  it("ressalva vem escrita, não em código: até duas, e quantas mais", () => {
+    const apoio = (...codigos: string[]) => {
+      const r2 = { ...r, validacoes: codigos.map((codigo) => ({ codigo, severidade: "alerta", descricao: "Descrição longa da verificação", detalhe: "" })) };
+      return (parecerExecutivo(r2, curvaAgressoras(r2, null)) as any).kpis[3].apoio;
+    };
+    expect(apoio("V13", "P12")).toBe("CNPJ diferente · sem tarifa");
+    // a mais importante primeiro, na ordem que for: arquivo cortado, depois o que a distribuidora pode recusar
+    expect(apoio("P12", "P04", "V13", "P06")).toBe("CNPJ diferente · valor que não é número · mais 2");
+    expect(apoio("V13", "P16")).toBe("total não bate · CNPJ diferente");
+    // toda ressalva da planilha tem nome curto
+    for (const [codigo, [severidade]] of Object.entries(RESSALVAS)) if (codigo[0] === "P" && severidade === "alerta") expect(apoio(codigo), codigo).toMatch(/^[a-zA-Zçãõáéíóúâê ]{8,26}$/);
+    expect(apoio("V14")).toBe("GD III, titular ≥ 25%");
+  });
+  it("erro ou ressalva leva à Validação, onde está o detalhe", () => {
+    const kpi = (...validacoes: object[]) => (parecerExecutivo({ ...r, validacoes }, curvaAgressoras(r, null)) as any).kpis[3];
+    expect(kpi({ codigo: "V08", severidade: "erro", descricao: "x", detalhe: "" }).aba).toBe("validacao");
+    expect(kpi({ codigo: "P12", severidade: "alerta", descricao: "x", detalhe: "" }).aba).toBe("validacao");
+    expect(kpi().aba).toBeUndefined();
   });
   it("valor em MWh no lugar de kWh (P18): a manchete não elogia nem promete economia", () => {
     const comErro = (codigo: string) => ({ ...r, validacoes: [...r.validacoes, { codigo, severidade: "erro", descricao: "x", detalhe: "" }] });

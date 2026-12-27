@@ -510,7 +510,7 @@ function cardParecer(r) {
   const PRIO = { alta: 'Alta', media: 'Média', baixa: 'Baixa' };
   return `<section class="card parecer" aria-labelledby="parecerTit">
     <div class="parecer-topo"><h2 id="parecerTit">${esc(pe.manchete)}</h2></div>
-    <div class="parecer-kpis">${pe.kpis.map((x) => `<div class="pk ${x.tom}"><span class="pk-rot">${esc(x.rotulo)}${ajuda(x.ajuda)}</span><b class="pk-val">${esc(x.valor)}${x.unidade ? `<small>${esc(x.unidade)}</small>` : ''}</b><span class="pk-apoio">${esc(x.apoio)}</span></div>`).join('')}</div>
+    <div class="parecer-kpis">${pe.kpis.map((x) => `<div class="pk ${x.tom}"><span class="pk-rot">${esc(x.rotulo)}${ajuda(x.ajuda)}</span><b class="pk-val">${esc(x.valor)}${x.unidade ? `<small>${esc(x.unidade)}</small>` : ''}</b>${x.aba ? `<a class="pk-apoio" href="#/rateio/${x.aba}">${esc(x.apoio)}</a>` : `<span class="pk-apoio">${esc(x.apoio)}</span>`}</div>`).join('')}</div>
     ${pe.recomendacoes.length ? `<div class="parecer-recs"><h3>Ações</h3>
       <ol>${pe.recomendacoes.map((x) => `<li class="rec ${x.prioridade}"><span class="rec-prio">${PRIO[x.prioridade]}</span><a class="rec-txt" href="#/rateio/${x.aba}" title="${esc(x.detalhe)}"><b>${esc(x.titulo)}</b></a><span class="rec-imp">${esc(x.impacto)}</span></li>`).join('')}</ol></div>` : ''}
   </section>`;

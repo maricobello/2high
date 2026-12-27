@@ -12,6 +12,20 @@ const brl = (v) => `R$ ${N0.format(Math.round(v))}`;
 const pct = (x) => `${N1.format(x * 100 || 0)}%`;
 const mwh = (kwh) => N0.format(Math.round(kwh / 1000));
 
+/** Alertas que pesam no envio, do mais ao menos importante, com o nome do que há de errado: arquivo cortado, o que a distribuidora
+ *  pode recusar e o que a leitura da planilha apontou (P…). */
+const RESSALVAS = new Map(Object.entries({
+  P16: 'total não bate', V13: 'CNPJ diferente', V14: 'GD III, titular ≥ 25%', V18: 'sem distribuidora',
+  P09: 'aba ou arquivo de fora', P15: 'UC nova sem distribuidora', P03: 'linha sem dados', P04: 'valor que não é número',
+  P05: 'situação desconhecida', P14: 'UC nova repetida', P06: 'coluna vazia', P12: 'sem tarifa',
+}));
+const ehRessalva = (v) => v.severidade === 'alerta' && (RESSALVAS.has(v.codigo) || /^P\d\d$/.test(v.codigo));
+/** As duas primeiras, e quantas mais. */
+function resumoDas(ressalvas) {
+  const ordem = [...RESSALVAS.keys()], nomes = [...ressalvas].sort((a, b) => ordem.indexOf(a.codigo) - ordem.indexOf(b.codigo)).map((v) => RESSALVAS.get(v.codigo) || v.descricao);
+  return [...nomes.slice(0, 2), ...(nomes.length > 2 ? [`mais ${nomes.length - 2}`] : [])].join(' · ');
+}
+
 /**
  * @param r resultado do motor (método em uso)
  * @param c curvaAgressoras(r, alt)
@@ -23,8 +37,7 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
   const p = r.params;
   const t = c.total;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro');
-  // alertas que pesam no envio: outro titular (V13), GD III (V14), concessão não conferida (V18) e planilha importada com ressalva (P…)
-  const ressalvas = r.validacoes.filter((v) => v.severidade === 'alerta' && /^(V13|V14|V18|P\d\d)$/.test(v.codigo));
+  const ressalvas = r.validacoes.filter(ehRessalva);
   const minimo = p.cargaMinima ?? 0.9;
   const abaixoCarga = r.usinas.filter((u) => u.contratadaKwhMes > 0 && u.cargaNova + TOL_CARGA < minimo);
   const baixaPerf = r.usinas.filter((u) => u.abaixoPerformance);
@@ -67,9 +80,10 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
       rotulo: 'Protocolar',
       valor: erros.length ? 'Não' : ressalvas.length ? 'Com ressalvas' : 'Sim',
       unidade: '',
-      apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? ressalvas.map((v) => v.codigo).join(' · ') : 'sem erros',
+      apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? resumoDas(ressalvas) : 'sem erros',
+      ...(erros.length || ressalvas.length ? { aba: 'validacao' } : {}),
       tom: erros.length ? 'critico' : ressalvas.length ? 'atencao' : 'bom',
-      ajuda: 'Pronto para protocolar: sem erro de validação. Ressalvas = beneficiária de outro titular (V13), GD III (V14), concessão não conferida (V18) ou planilha importada com aviso (P).',
+      ajuda: 'Sim = sem erro de validação. Com ressalvas = nada impede o envio, mas confira antes o que está escrito embaixo: o detalhe fica na aba Validação.',
     },
   ];
 

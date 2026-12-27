@@ -250,7 +250,7 @@ function separarAbas(arquivos, escolhas) {
  *  L = auditoria LGPD; P = leitura da planilha. */
 const PESSOA = 'LGPD (Lei 13.709/2018), art. 5º, I: dado pessoal é o de pessoa natural';
 const NECESSARIO = 'LGPD (Lei 13.709/2018), art. 6º, III: só o necessário ao cálculo';
-const RESSALVAS = {
+export const RESSALVAS = {
   L01: ['erro', 'Titular pessoa física: fica fora do cálculo', PESSOA],
   L02: ['info', 'Coluna com dado pessoal: descartada na leitura', NECESSARIO],
   L03: ['alerta', 'Dado pessoal em texto: apagado na leitura', NECESSARIO],
