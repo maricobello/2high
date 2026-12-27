@@ -98,9 +98,18 @@ function nomeNoMeio(p) {
   }
   return false;
 }
+/** "SOUZA, João Carlos": o sobrenome na frente, com vírgula. */
+function nomeInvertido(texto) {
+  const lados = String(texto).split(',').map(palavras);
+  return lados.some((nome, i) => {
+    const antes = lados[i - 1] ?? [], depois = semTratamento(nome);
+    return partes(antes).length > 0 && ![antes, depois].some((p) => LUGARES.has(p.join(' '))) && nomeInteiro([...depois, ...antes], true);
+  });
+}
 /** Texto livre (apelido, nome da usina, cliente) que parece nome de pessoa. */
 function pareceNome(texto) {
   for (const m of semAcento(texto).matchAll(ROTULO)) if (ehNome(m[1])) return true;
+  if (nomeInvertido(texto)) return true;
   const trechos = String(texto).split(/\s[-–—]\s|[–—:;,/()|]/).map((t) => palavras(t)).filter((p) => p.length);
   return trechos.some((p) => {
     const nome = semTratamento(p);
@@ -109,8 +118,8 @@ function pareceNome(texto) {
 }
 /** Coluna de titular: nome próprio seguido de qualquer sobrenome é pessoa, a não ser que a razão social diga que é empresa. */
 export function titularPessoa(texto) {
-  const p = semTratamento(palavras(String(texto ?? '').replace(/\bS[.\/ ]?\s?A\b\.?/g, 'SA')));
-  return partes(p).length > 1 && ehNome(p[0]) && !p.some((x) => DE_EMPRESA.has(x) || DE_LUGAR.has(x));
+  const t = String(texto ?? '').replace(/\bS[.\/ ]?\s?A\b\.?/g, 'SA'), p = semTratamento(palavras(t));
+  return ((partes(p).length > 1 && ehNome(p[0])) || nomeInvertido(t)) && !p.some((x) => DE_EMPRESA.has(x) || DE_LUGAR.has(x));
 }
 
 // ---------------------------------------------------------------- texto e título

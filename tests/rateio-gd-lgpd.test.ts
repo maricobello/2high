@@ -101,6 +101,11 @@ describe("auditor LGPD: dado pessoal em texto", () => {
     "Contato: Ana",
     "resp. João",
     "Carlos de Oliveira Júnior",
+    "SOUZA, JOAO", // sobrenome na frente
+    "Silva, Maria Aparecida da",
+    "ALVES,FRANCISCO",
+    "Canário, João Carlos",
+    "Loja 3, Souza, João",
   ])("parece nome de pessoa: %s", (texto) => {
     expect(dadosPessoais(texto, { nome: true })).toEqual(["nome"]);
     expect(dadosPessoais(texto)).toEqual([]); // nome só é procurado onde ele costuma aparecer
@@ -125,16 +130,22 @@ describe("auditor LGPD: dado pessoal em texto", () => {
     "Matriz",
     "ALFA S.A.",
     "Condomínio Ana Paula Ferreira",
+    "Santos, SP",
+    "Barra, Rio de Janeiro",
+    "Campinas, José Bonifácio", // cidade, lugar com nome de pessoa
+    "Loja Centro, Souza",
+    "Rua Souza, Maria da Graça",
+    "UFV Oliveira, Carlos Chagas",
   ])("lugar ou empresa, não pessoa: %s", (texto) => {
     expect(dadosPessoais(texto, { nome: true })).toEqual([]);
   });
 });
 
 describe("auditor LGPD: titular", () => {
-  it.each(["José Carlos Pereira", "Francisco Alves", "Maria Xanadu", "Sr. João Souza", "Espólio de João Souza"])("pessoa: %s", (t) => {
+  it.each(["José Carlos Pereira", "Francisco Alves", "Maria Xanadu", "Sr. João Souza", "Espólio de João Souza", "SOUZA, JOAO", "Oliveira Santos, José", "SILVA, Sr. JOAO"])("pessoa: %s", (t) => {
     expect(titularPessoa(t)).toBe(true);
   });
-  it.each(["ALFA S.A.", "Marisa Lojas S/A", "Marisa S A", "José Carlos Pereira ME", "Helena Comércio de Alimentos Ltda", "Hospital Carlos Chagas", "Matriz", "João", "", "Marcia Presentes", "Ricardo Calçados"])("empresa ou sem como saber: %s", (t) => {
+  it.each(["ALFA S.A.", "Marisa Lojas S/A", "Marisa S A", "José Carlos Pereira ME", "Helena Comércio de Alimentos Ltda", "Hospital Carlos Chagas", "Matriz", "João", "", "Marcia Presentes", "Ricardo Calçados", "Souza, Pereira Advogados", "Silva & Filhos, Ltda", "Comercial Souza, João e Cia", "Souza, João Ltda", "ALFA, Vitória"])("empresa ou sem como saber: %s", (t) => {
     expect(titularPessoa(t)).toBe(false);
   });
 });
