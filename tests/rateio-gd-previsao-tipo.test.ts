@@ -26,7 +26,7 @@ function serie(id: number, forma: number[], nivel: number, meses = meses24, esti
 describe("tipo da usina pelo nome", () => {
   it.each([
     ["ALFA NORTE CPFL PAULISTA UFV ALFA I", "solar"],
-    ["ALF005_CGH - Pedra Lisa", "hidro"],
+    ["ALF005_CGH - Pedra Clara", "hidro"],
     ["PCH Santa Rita", "hidro"],
     ["ALFA VENTOS COSERN EOL SERRA", "eolica"],
     ["ALFA BIOGAS COPEL UTE ATERRO", "termica"],

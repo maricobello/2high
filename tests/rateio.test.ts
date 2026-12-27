@@ -27,12 +27,12 @@ describe("normalização", () => {
   it("lê números brasileiros e internacionais", () => {
     expect(toNumber("1.234,56")).toBeCloseTo(1234.56);
     expect(toNumber("1,234.56")).toBeCloseTo(1234.56);
-    expect(toNumber("3.276.000")).toBe(3276000);
+    expect(toNumber("1.250.000")).toBe(1250000);
     expect(toNumber("2,45%")).toBeCloseTo(2.45);
     expect(toNumber(7.5)).toBe(7.5);
   });
   it("nome curto da usina", () => {
-    expect(nomeCurtoUsina("#299 - ALFA CAMERGE CELESC CGH PEDREIRA")).toBe("CGH PEDREIRA");
+    expect(nomeCurtoUsina("#101 - ALFA HIDRO CELESC CGH MODELO")).toBe("CGH MODELO");
     expect(nomeCurtoUsina("ALFA SOLARIS CELESC UFV CEDRO (ALF1)")).toBe("UFV CEDRO");
   });
 });
@@ -149,12 +149,12 @@ describe("leitura de planilhas", () => {
     const imp = importarSheets([
       {
         name: "export",
-        grid: [head, ["ALFA SOLARIS CELESC UFV CEDRO", "111", 60, 0, 100], ["ALFA SOLARIS CELESC UFV CEDRO", "112", 40, 0, 100], ["ALFA SOLARIS CELESC UFV OPALA", "113", 100, 0, 100]],
+        grid: [head, ["ALFA SOLARIS CELESC UFV CEDRO", "111", 60, 0, 100], ["ALFA SOLARIS CELESC UFV CEDRO", "112", 40, 0, 100], ["ALFA SOLARIS CELESC UFV MODELO", "113", 100, 0, 100]],
       },
     ]);
     expect(imp.usinas.map((u) => [u.nome, u.ucs.length, u.distribuidora])).toEqual([
       ["UFV CEDRO", 2, "CELESC"],
-      ["UFV OPALA", 1, "CELESC"],
+      ["UFV MODELO", 1, "CELESC"],
     ]);
   });
 });

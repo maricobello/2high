@@ -454,7 +454,7 @@ function periodoModeloNovo(d: DadosUsinaPlanilha): Partial<Usina> {
   };
 }
 
-/** Nome curto da usina: "#299 - ALFA CAMERGE CELESC CGH PEDREIRA" -> "CGH PEDREIRA". */
+/** Nome curto da usina: "#101 - ALFA HIDRO CELESC CGH MODELO" -> "CGH MODELO". */
 export function nomeCurtoUsina(nome: string): string {
   const s = nome.replace(/^#\d+\s*-\s*/, "").replace(/\(.*\)/, "").trim();
   const m = /(UFV|CGH|PCH|EOL|UTE|UFV\.)\s+.+$/i.exec(s);

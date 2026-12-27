@@ -444,7 +444,7 @@ describe("base de UCs pelo export de faturas da base", () => {
           h,
           ["1234567890123", "LOJA_0001", "CEMIG", "09/2026", "Ativa", "Trifásico", "Cativo", "", "B - Baixa Tensão", "3000"],
           ["1234567890123", "LOJA_0001", "CEMIG", "10/2026", "Ativa", "Trifásico", "Cativo", "", "B - Baixa Tensão", "3400"],
-          ["223344556677", "LOJA_0002", "CEMIG", "10/2026", "Ativa", "Bifásico", "Cativo", "CGH PEDRA LISA", "Geração Distribuida", "4423"],
+          ["223344556677", "LOJA_0002", "CEMIG", "10/2026", "Ativa", "Bifásico", "Cativo", "CGH MODELO", "Geração Distribuida", "4423"],
         ],
       },
     ]);
@@ -453,7 +453,7 @@ describe("base de UCs pelo export de faturas da base", () => {
     expect(a.ligacao).toBe("tri");
     expect(a.mediaKwh).toBe(3200);
     expect(a.compensavelKwh).toBe(3100);
-    expect(b.naUsinaGd).toBe("CGH PEDRA LISA");
+    expect(b.naUsinaGd).toBe("CGH MODELO");
   });
 
   it("desligadas também pelo Endereço ID (aba sem número de UC)", () => {

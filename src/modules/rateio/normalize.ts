@@ -33,7 +33,7 @@ export function toNumber(v: unknown): number {
     // "1,234,567" = milhares; "2,45" = decimal
     s = /^-?\d{1,3}(,\d{3}){2,}$/.test(s) ? s.replace(/,/g, "") : s.replace(",", ".");
   } else if (hasDot && /^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
-    // "3.276.000" e "1.234" = milhares; "0.125" (zero à esquerda) não
+    // "1.250.000" e "1.234" = milhares; "0.125" (zero à esquerda) não
     s = s.replace(/\./g, "");
   }
   const n = Number(s);

@@ -33,7 +33,7 @@ function tipoDaFonte(fonte: string): TipoUsina | null {
 
 /**
  * Tipo da usina: campo de fonte (se houver) tem prioridade; senão a primeira sigla reconhecida
- * no nome ("ALF005_CGH - Pedra Lisa" → hidro; "ALFA NORTE CPFL PAULISTA UFV ALFA I" → solar).
+ * no nome ("ALF005_CGH - Pedra Clara" → hidro; "ALFA NORTE CPFL PAULISTA UFV ALFA I" → solar).
  * Siglas ambíguas (ex.: "PCT") ficam como desconhecido.
  */
 export function tipoDaUsina(nome: string | null | undefined, fonte?: string | null): { tipo: TipoUsina; origem: "fonte" | "nome" | "nenhuma" } {

@@ -101,7 +101,7 @@ const COMPENSAVEL_MIN_CONFERIDO = 10_000;
 
 /**
  * Consumo compensável médio da UC para o cálculo. A base às vezes traz a média corrompida (ex.: UC B3 de
- * 8,9 MWh/mês com média de 1.774 MWh/mês); aí vale o maior entre o compensável do mês e o compensado médio.
+ * 5 MWh/mês com média de 900 MWh/mês); aí vale o maior entre o compensável do mês e o compensado médio.
  * Só no nosso cálculo: nada muda na base.
  */
 export function compensavelDaUc(u: LinhaUc, fatura?: LinhaFatura | null): { kwh: number; corrigido: boolean; motivo?: "implausivel" | "sem_media" } {
