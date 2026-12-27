@@ -15,9 +15,10 @@ const plural = (n, s, p = `${s}s`) => `${N0.format(n)} ${n === 1 ? s : p}`;
 /**
  * @param r resultado do motor (método em uso)
  * @param c curvaAgressoras(r, alt)
+ * @param {{ importada?: boolean }} [opcoes] `importada` = os dados vieram de uma planilha, não da base
  * @returns {{ manchete: string, kpis: any[], recomendacoes: any[] }}
  */
-export function parecerExecutivo(r, c) {
+export function parecerExecutivo(r, c, { importada = false } = {}) {
   const k = r.kpis;
   const p = r.params;
   const t = c.total;
@@ -137,8 +138,8 @@ export function parecerExecutivo(r, c) {
   if (proxy.length)
     recs.push({
       prioridade: 'baixa',
-      titulo: `Faturas de ${plural(proxy.length, 'usina')} faltando na base`,
-      detalhe: 'Injetada estimada pela gerada',
+      titulo: importada ? `Injetada de ${plural(proxy.length, 'usina')} em branco na planilha` : `Faturas de ${plural(proxy.length, 'usina')} faltando na base`,
+      detalhe: importada ? 'Vale a gerada até preencher' : 'Injetada estimada pela gerada',
       impactoRs: 0,
       impacto: 'qualidade do dado',
       aba: 'validacao',

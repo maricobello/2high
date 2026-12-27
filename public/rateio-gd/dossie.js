@@ -109,8 +109,9 @@ const MOTIVO = {
 };
 
 // ------------------------------------------------------------------ dados do dossiê
-/** Tudo que o PDF mostra, já calculado (também usado pelos testes). */
-export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', previsao = [], emissao = new Date(), avisos = [] }) {
+/** Tudo que o PDF mostra, já calculado (também usado pelos testes). `importada` = os dados vieram de uma planilha, não da base. */
+export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', importada = false, previsao = [], emissao = new Date(), avisos = [] }) {
+  const onde = importada ? 'planilha' : 'base', novasDe = importada ? 'planilha' : 'base de faturas';
   const p = res.params || {};
   const { emUso, cl, ot } = cenarios(res, alt);
   const ka = res.kpis;
@@ -147,7 +148,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', prev
     { cod: 'GD-04', nome: 'UC em duas usinas', criterio: 'mesma instalação com rateio em 2 usinas', n: motivosZerar.duplicidade?.ucs || 0, un: 'UCs', triagem: motivosZerar.duplicidade ? 'amarelo' : 'azul', conduta: 'Manter a UC só em uma usina; a outra linha vai a zero com o motivo.' },
     { cod: 'GD-05', nome: 'Crédito sobrando no novo rateio', criterio: 'sobra > 5% da injetada', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'sobra')).length, un: 'usinas', triagem: 'verde', conduta: 'Incluir UCs sem saldo da base de faturas do mês.' },
     { cod: 'GD-06', nome: 'Consumo sem crédito', criterio: 'consumo compensável sem crédito > 5%', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'descoberto')).length, un: 'usinas', triagem: 'verde', conduta: 'Aumentar o rateio das UCs descobertas (método otimizado) ou liberar UCs excedentes.' },
-    { cod: 'GD-07', nome: 'Tarifa implausível na base', criterio: 'R$/kWh fora da faixa ou 3× a mediana', n: curva.total.ucsTarifaCorrigida || 0, un: 'UCs', triagem: curva.total.ucsTarifaCorrigida ? 'verde' : 'azul', conduta: 'No cálculo vale a mediana da distribuidora; conferir as faturas na base.' },
+    { cod: 'GD-07', nome: `Tarifa implausível na ${onde}`, criterio: 'R$/kWh fora da faixa ou 3× a mediana', n: curva.total.ucsTarifaCorrigida || 0, un: 'UCs', triagem: curva.total.ucsTarifaCorrigida ? 'verde' : 'azul', conduta: 'No cálculo vale a mediana da distribuidora; conferir as faturas na base.' },
     { cod: 'GD-08', nome: 'Cadastro incompleto', criterio: 'usina sem distribuidora ou injetada sem fatura', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'cadastro')).length + res.usinas.filter((u) => u.injetadaProxy).length, un: 'usinas', triagem: 'verde', conduta: 'Completar o cadastro na base (a usina fica fora de transferências).' },
     { cod: 'GD-09', nome: 'Erro de validação', criterio: 'checagens do lote', n: sev(res, 'erro'), un: 'erros', triagem: sev(res, 'erro') ? 'vermelho' : 'azul', conduta: 'Corrigir antes de enviar à distribuidora.' },
   ];
@@ -162,7 +163,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', prev
     pjA, pjCl: projecao(cl), pjOt: projecao(ot),
     previsao: Array.isArray(previsao) ? previsao : [],
     empresa: empresa || res.usinas?.[0]?.cliente || '',
-    origem, emissao, numero: numeroProntuario(res, empresa),
+    origem, importada, onde, novasDe, emissao, numero: numeroProntuario(res, empresa),
   };
 }
 
@@ -453,7 +454,7 @@ export function exames(d) {
   const e = (nome, a, c, o, ref, fmt, fora = () => '', melhor = 0) => L.push({ nome, v: [a, c, o], ref, fmt, fora, melhor });
   g('Contrato e geração');
   e('Energia contratada (MWh/mês)', ka.contratadaKwhMes, kc?.contratadaKwhMes, ko?.contratadaKwhMes, 'tabela do contrato', mwh);
-  e('Injetada média (MWh/mês)', ka.injetadaKwhMes, kc?.injetadaKwhMes, ko?.injetadaKwhMes, 'média da base', mwh);
+  e('Injetada média (MWh/mês)', ka.injetadaKwhMes, kc?.injetadaKwhMes, ko?.injetadaKwhMes, `média da ${d.onde}`, mwh);
   e('Performance da carteira (injetada ÷ contratada)', d.performance, kc ? d.performance : null, ko ? d.performance : null, `≥ ${pct(perfMin)}`, pct, (v) => (v < perfMin ? 'B' : ''));
   e('Usinas abaixo da performance mínima', d.perfBaixa, kc ? d.perfBaixa : null, ko ? d.perfBaixa : null, '0', f0, (v) => (v > 0 ? 'A' : ''));
   g('Carga dos contratos');
@@ -463,7 +464,7 @@ export function exames(d) {
   e('Eficiência do crédito (compensado ÷ gerado)', ka.eficienciaAtual, kc?.eficienciaNova, ko?.eficienciaNova, 'quanto maior, melhor', pct, () => '', 1);
   e(`Crédito que sobra e vira saldo (MWh em ${hz} meses)`, ka.sobraAtualKwh, kc?.sobraNovoKwh, ko?.sobraNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e(`Consumo sem crédito (MWh em ${hz} meses)`, ka.descobertoAtualKwh, kc?.descobertoNovoKwh, ko?.descobertoNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
-  e('Saldo de créditos hoje (MWh)', ka.saldoAtualKwh, kc?.saldoAtualKwh, ko?.saldoAtualKwh, 'foto da base', mwh);
+  e('Saldo de créditos hoje (MWh)', ka.saldoAtualKwh, kc?.saldoAtualKwh, ko?.saldoAtualKwh, `foto da ${d.onde}`, mwh);
   e(`Saldo em ${hz} meses, mesmo universo de UCs (MWh)`, ka.saldoFimUniversoAtualKwh, kc?.saldoFimUniversoNovoKwh, ko?.saldoFimUniversoNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e(`Saldo em ${hz} meses, UCs do rateio (MWh)`, ka.saldoFimAtualKwh, kc?.saldoFimNovoKwh, ko?.saldoFimNovoKwh, 'quanto menor, melhor', mwh, () => '', -1);
   e('Saldo que sai com as UCs retiradas (MWh)', null, kc?.saldoSaidaKwh, ko?.saldoSaidaKwh, 'consumido pela própria UC', mwh);
@@ -807,10 +808,10 @@ function folhaImagens3(doc, autoTable, d) {
     },
   });
   y += 3;
-  y = paragrafo(doc, 'R$/mês. † tarifa implausível na base: no cálculo vale a mediana da distribuidora. Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa das UCs. O consumo sem crédito acima da sobra é falta de geração e o crédito que sobra vira saldo da empresa: nenhum dos dois entra na perda.', M, y + 1, CW, { t: 6.2, cor: C.mudo }) + 4;
+  y = paragrafo(doc, `R$/mês. † tarifa implausível na ${d.onde}: no cálculo vale a mediana da distribuidora. Perda evitável = consumo pago à distribuidora no mês em que sobrou crédito na mesma usina (o menor dos dois) × tarifa das UCs. O consumo sem crédito acima da sobra é falta de geração e o crédito que sobra vira saldo da empresa: nenhum dos dois entra na perda.`, M, y + 1, CW, { t: 6.2, cor: C.mudo }) + 4;
   const lista = d.previsao;
   if (!lista.length) {
-    paragrafo(doc, 'Previsão de injeção: aparece quando houver histórico de injeção da base guardado (dados fictícios usam a média em todos os meses).', M, y, CW, { t: 7, cor: C.mudo });
+    paragrafo(doc, d.importada ? 'Previsão de injeção: vale a injetada prevista da planilha; sem ela, a média em todos os meses.' : 'Previsão de injeção: aparece quando houver histórico de injeção da base guardado (dados fictícios usam a média em todos os meses).', M, y, CW, { t: 7, cor: C.mudo });
     return;
   }
   if (y > BASE - 62) {
@@ -845,7 +846,7 @@ function folhaDiagnostico(doc, autoTable, d) {
   y = titulo(doc, 12, 'Prescrição · movimentação de UCs', y, 'iguais nos dois métodos: muda só o percentual');
   const [inc, man, zer] = d.acoes;
   const presc = [
-    ['Incluir', inc, 'UCs novas da base de faturas, sem saldo, e reincluídas'],
+    ['Incluir', inc, `UCs novas da ${d.novasDe}, sem saldo, e reincluídas`],
     ['Manter', man, 'permanecem na usina com o novo percentual'],
     ['Zerar', zer, 'rateio 0 pelos motivos abaixo'],
   ];
@@ -976,9 +977,10 @@ function folhaTermo(doc, d) {
   }
   y = titulo(doc, 16, 'Método, fontes e responsabilidade', y);
   const notas = [
-    'Fontes: foto do rateio, saldos, consumo compensável e tarifa por UC lidos da base em modo somente leitura (nenhum dado foi alterado na base); contratada pela tabela do contrato; injetada pela média mensal da base, com o período informado em cada usina.',
+    d.importada ? 'Fontes: foto do rateio, saldos, consumo compensável, tarifa, contratada e injetada lidos da planilha importada, só na memória do computador (nada foi gravado nem enviado). Dado pessoal reconhecido foi descartado na leitura e titular pessoa física ficou fora do cálculo (LGPD).'
+      : 'Fontes: foto do rateio, saldos, consumo compensável e tarifa por UC lidos da base em modo somente leitura (nenhum dado foi alterado na base); contratada pela tabela do contrato; injetada pela média mensal da base, com o período informado em cada usina.',
     'Rateio novo: fórmula clássica da planilha empresa (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
-    'Regras do rateio aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo da base é crédito e vale sem o sinal; UCs novas só da base de faturas e só sem saldo.',
+    `Regras do rateio aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo da ${d.onde} é crédito e vale sem o sinal; UCs novas só da ${d.novasDe} e só sem saldo.`,
     'Projeção mês a mês por UC: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Os créditos novos são os mesmos nos três cenários.',
     'Financeiro: consumo sem crédito × tarifa é o que a empresa paga à distribuidora; economia do novo rateio = consumo sem crédito a menos; perda evitável = parte paga enquanto sobrava crédito na mesma usina. Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',
   ];
@@ -1016,7 +1018,7 @@ function moldura(doc, d) {
     doc.setDrawColor(...C.linha);
     doc.setLineWidth(0.2);
     doc.line(M, H - 10, W - M, H - 10);
-    texto(doc, `Prontuário ${d.numero} · emitido em ${dataBR(d.emissao)} · estimativas, não garantia de resultado · dados da base em somente leitura`, M, H - 6, { t: 5.8, cor: C.mudo });
+    texto(doc, `Prontuário ${d.numero} · emitido em ${dataBR(d.emissao)} · estimativas, não garantia de resultado · ${d.importada ? 'dados da planilha importada' : 'dados da base em somente leitura'}`, M, H - 6, { t: 5.8, cor: C.mudo });
     texto(doc, `Folha ${pg} de ${total}`, W - M, H - 6, { t: 6.4, b: true, cor: C.tinta, align: 'right' });
   }
 }
@@ -1024,7 +1026,7 @@ function moldura(doc, d) {
 /**
  * Monta o dossiê.
  * @param lib { jsPDF, autoTable, fontes: { regular, negrito } (base64 dos TTF) }
- * @param entrada { res, alt, empresa, origem, previsao, emissao }
+ * @param entrada { res, alt, empresa, origem, importada, previsao, emissao }
  * @returns o documento jsPDF (doc.save / doc.output)
  */
 export function montarDossie(lib, entrada) {

@@ -511,7 +511,7 @@ function cardEstavel(r) {
 }
 /** Parecer executivo: manchete, 4 números que decidem e recomendações em ordem de impacto. */
 function cardParecer(r) {
-  const pe = parecerExecutivo(r, curvaAgressoras(r, state.alt?.res || null));
+  const pe = parecerExecutivo(r, curvaAgressoras(r, state.alt?.res || null), { importada: importada() });
   const PRIO = { alta: 'Alta', media: 'Média', baixa: 'Baixa' };
   return `<section class="card parecer" aria-labelledby="parecerTit">
     <div class="parecer-topo"><h2 id="parecerTit">${esc(pe.manchete)}</h2></div>
@@ -1347,7 +1347,7 @@ async function exportarDossie() {
     await new Promise((ok) => setTimeout(ok, 30)); // deixa a tela mostrar o "Gerando"
     const empresa = state.fonte === 'base' ? state.banco?.empresa || state.empresa : state.entrada.usinas[0]?.cliente || '';
     const origem = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `base · foto ${compBR(state.banco.competenciaDados)}` : `Importado: ${state.arquivo}`;
-    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: (state.res.params.metodo === 'classico' ? state.alt?.res : state.alts?.classico?.res) || null, empresa, origem, previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date(), avisos: state.fonte === 'base' ? state.banco?.avisos || [] : [] });
+    const doc = mod.montarDossie({ jsPDF, autoTable, fontes }, { res: state.res, alt: (state.res.params.metodo === 'classico' ? state.alt?.res : state.alts?.classico?.res) || null, empresa, origem, importada: importada(), previsao: state.fonte === 'base' ? state.banco?.previsao || [] : [], emissao: new Date(), avisos: state.fonte === 'base' ? state.banco?.avisos || [] : [] });
     doc.save(mod.nomeArquivoDossie(empresa, state.res.competencia));
     toast(`Dossiê em PDF pronto · ${doc.getNumberOfPages()} folhas`);
   } catch (e) {

@@ -88,6 +88,12 @@ describe("parecer: ressalvas e casos vazios", () => {
     expect(p.kpis[3].valor).toBe("Com ressalvas");
     expect(p.kpis[3].apoio).toBe("P03");
   });
+  it("usina sem injetada: na base falta a fatura; na planilha, falta preencher a coluna", () => {
+    const r2 = { ...r, usinas: r.usinas.map((u: any, i: number) => ({ ...u, injetadaProxy: i < 2 })) };
+    const item = (opcoes?: object) => (parecerExecutivo(r2, curvaAgressoras(r2, null), opcoes) as any).recomendacoes.find((x: any) => x.impacto === "qualidade do dado");
+    expect(item()).toMatchObject({ titulo: "Faturas de 2 usinas faltando na base", detalhe: "Injetada estimada pela gerada" });
+    expect(item({ importada: true })).toMatchObject({ titulo: "Injetada de 2 usinas em branco na planilha", detalhe: "Vale a gerada até preencher" });
+  });
   it("sem usinas nem UCs não mostra NaN nem -0", () => {
     const vazio = { ...r, usinas: [], linhas: [], projecoes: [], kpis: { ...r.kpis, cargaNova: 0, cargaAtual: 0, incluidas: 0, zeradas: 0, realocadas: 0 } };
     const p: any = parecerExecutivo(vazio, curvaAgressoras(vazio, null));

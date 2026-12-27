@@ -93,6 +93,18 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(text).not.toMatch(/\bIA\b|intelig[eê]ncia artificial/i);
   });
 
+  it("com planilha importada, as fontes são a planilha, lida só na memória, e não a base", async () => {
+    const lib = { jsPDF, autoTable, fontes: { regular: fonte("Geist-Regular.ttf"), negrito: fonte("Geist-SemiBold.ttf") } };
+    const texto = async (e: object) => (await textoDoPdf(montarDossie(lib, { res: cl, alt: ot, empresa: "ALFA", ...e }))).text.replace(/\s+/g, " ");
+    const daBase = await texto({ origem: "base · foto 11/2026" }), daPlanilha = await texto({ origem: "Importado: carteira.xlsx", importada: true });
+    expect(daBase).toContain("lidos da base em modo somente leitura");
+    expect(daBase).toContain("dados da base em somente leitura");
+    expect(daPlanilha).toContain("lidos da planilha importada, só na memória do computador (nada foi gravado nem enviado)");
+    expect(daPlanilha).toContain("Dado pessoal reconhecido foi descartado na leitura e titular pessoa física ficou fora do cálculo (LGPD).");
+    expect(daPlanilha).toContain("dados da planilha importada");
+    expect(daPlanilha).not.toMatch(/média da base|foto da base|lidos? da base|dados da base|histórico de injeção da base/);
+  });
+
   it("sem o outro método e com previsão: não quebra e mostra a previsão", async () => {
     const meses = ["2026-12", "2027-01"];
     const previsao = [{ nome: "U1", metodo: "estimada", fatorPerformance: 0.9, mesesUsados: 12, alertas: [], meses: meses.map((m) => ({ competencia: m, previstaKwh: 1000, p10Kwh: 900, p90Kwh: 1100, estimadaKwh: 0 })) }];
