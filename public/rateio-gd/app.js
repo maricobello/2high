@@ -3,6 +3,7 @@
 // Na Aferi (body[data-aferi]) os dados vêm da carteira simulada do servidor e o rateio é salvo por competência.
 import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rateio_core.js';
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
+import { escala } from './eixo.js';
 import { parecerExecutivo } from './parecer.js';
 import { buscar, indiceBusca } from './busca.js';
 import { ponteVigente } from './foto.js';
@@ -374,8 +375,7 @@ const nomeUsina = (id) => {
 function barras(el, labels, a, b, opts = {}) {
   const W = 640, H = 262, m = { t: 26, r: 10, b: 28, l: 56 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const max = niceMax(Math.max(1, ...a, ...b));
-  const ticks = 4;
+  const { max, passos, fmt } = escala(Math.max(...a, ...b), { div: opts.div });
   const x0 = (i) => m.l + (iw / labels.length) * i;
   const gw = iw / labels.length;
   const bw = Math.min(26, (gw - 18) / 2);
@@ -386,9 +386,9 @@ function barras(el, labels, a, b, opts = {}) {
     return `<path data-i="${i}" data-s="${s}" fill="${cor}" d="M${x},${m.t + ih} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${m.t + ih} Z"/>`;
   };
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.titulo || 'Saldo por mês, rateio atual × novo')}"><g class="axis">`;
-  for (let k = 0; k <= ticks; k++) {
-    const v = (max / ticks) * k;
-    svg += `<line class="${k ? 'grid-line' : 'baseline'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${nf0.format(v / (opts.div || 1))}</text>`;
+  for (let k = 0; k <= passos; k++) {
+    const v = (max / passos) * k;
+    svg += `<line class="${k ? 'grid-line' : 'baseline'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`;
   }
   labels.forEach((l, i) => (svg += `<text x="${x0(i) + gw / 2}" y="${H - 8}" text-anchor="middle">${esc(l)}</text>`));
   svg += `<text x="${m.l - 8}" y="${m.t - 14}" text-anchor="end">${esc(opts.unidade || '')}</text></g>`;
@@ -410,11 +410,6 @@ function barras(el, labels, a, b, opts = {}) {
     };
     h.onmouseleave = () => { tip.classList.remove('show'); $$('path', el).forEach((p) => (p.style.opacity = 1)); };
   });
-}
-function niceMax(v) {
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const f of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (f * p >= v) return f * p;
-  return 10 * p;
 }
 
 // ---------------------------------------------------------------- telas

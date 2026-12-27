@@ -4,6 +4,7 @@
 // Módulo puro (sem DOM): recebe jsPDF, autoTable e as fontes; usado pela tela e pelos testes.
 // Três cenários lado a lado: rateio atual (base), novo pela fórmula clássica e novo otimizado.
 import { curvaAgressoras } from './agressoras.js';
+import { escala } from './eixo.js';
 import { plural } from './texto.js';
 
 // A4 retrato, mm
@@ -238,13 +239,6 @@ function quadrado(doc, x, y, lado, cor) {
   doc.roundedRect(x, y, lado, lado, 0.5, 0.5, 'F');
 }
 
-function niceMax(v) {
-  if (!(v > 0)) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  for (const f of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (f * p >= v) return f * p;
-  return 10 * p;
-}
-
 /** Fundo do gráfico: branco, só com a moldura fina (as linhas de grade saem do eixo Y). */
 function papel(doc, x, y, w, h) {
   doc.setDrawColor(...C.linha);
@@ -252,16 +246,9 @@ function papel(doc, x, y, w, h) {
   doc.line(x, y + h, x + w, y + h);
 }
 
+const MWH = { div: 1000 };
+const percentual = (vmax) => { const e = escala(vmax, { div: 0.01 }); return { ...e, fmt: (v) => `${e.fmt(v)}%` }; };
 /** Área do gráfico com eixo Y (rótulos à esquerda) sobre papel quadriculado. */
-/** Teto e passo redondos para o eixo (1, 2, 2,5 ou 5 × 10^k). */
-function escala(vmax, alvo = 4) {
-  if (!(vmax > 0)) return { max: 1, passos: 4 };
-  const bruto = vmax / alvo;
-  const p = 10 ** Math.floor(Math.log10(bruto));
-  const passo = [1, 2, 2.5, 5, 10].map((f) => f * p).find((v) => v >= bruto) || 10 * p;
-  const passos = Math.max(1, Math.ceil(vmax / passo - 1e-9));
-  return { max: passo * passos, passos };
-}
 function areaGrafico(doc, { x, y, w, h, max, fmt, passos = 4, min = 0 }) {
   const px = x + 13;
   const pw = w - 15;
@@ -279,21 +266,21 @@ function areaGrafico(doc, { x, y, w, h, max, fmt, passos = 4, min = 0 }) {
   }
   return { px, pw, py, ph, yv };
 }
-function linhaRef(doc, a, v, rot) {
+/** Linha de referência, com o rótulo na ponta em que não há dado: à direita, ou à esquerda. */
+function linhaRef(doc, a, v, rot, lado = 'right') {
   const yy = a.yv(v);
   doc.setDrawColor(...C.ref);
   doc.setLineWidth(0.3);
   doc.setLineDashPattern([1.2, 0.8], 0);
   doc.line(a.px, yy, a.px + a.pw, yy);
   doc.setLineDashPattern([], 0);
-  texto(doc, rot, a.px + a.pw - 1, yy - 0.9, { t: 5.8, b: true, cor: C.ref, align: 'right' });
+  texto(doc, rot, lado === 'right' ? a.px + a.pw - 1 : a.px + 1, yy - 0.9, { t: 5.8, b: true, cor: C.ref, align: lado });
 }
 
 /** Linhas mês a mês (até 3 séries), com rótulo direto no fim de cada linha. */
-function grafLinhas(doc, { x, y, w, h, meses, series, fmt, fmtFim = fmt, fimW = 24, tx = 6 }) {
+function grafLinhas(doc, { x, y, w, h, meses, series, fmtFim, fimW = 24, tx = 6 }) {
   const vals = series.flatMap((s) => s.valores).filter(ok);
-  const e = escala(Math.max(1, ...vals) * 1.04);
-  const a = areaGrafico(doc, { x, y, w: w - fimW, h, max: e.max, passos: e.passos, fmt });
+  const a = areaGrafico(doc, { x, y, w: w - fimW, h, ...escala(Math.max(...vals) * 1.04, MWH) });
   const n = meses.length;
   const xv = (i) => a.px + ((i + 0.5) / n) * a.pw;
   meses.forEach((m, i) => texto(doc, m, xv(i), a.py + a.ph + 4, { t: tx, cor: C.mudo, align: 'center' }));
@@ -323,10 +310,9 @@ function grafLinhas(doc, { x, y, w, h, meses, series, fmt, fmtFim = fmt, fimW = 
 }
 
 /** Barras agrupadas por mês (até 3 séries), com 0,4 mm de vão entre barras. */
-function grafBarras(doc, { x, y, w, h, meses, series, fmt }) {
+function grafBarras(doc, { x, y, w, h, meses, series }) {
   const vals = series.flatMap((s) => s.valores).filter(ok);
-  const e = escala(Math.max(1, ...vals) * 1.04);
-  const a = areaGrafico(doc, { x, y, w, h, max: e.max, passos: e.passos, fmt });
+  const a = areaGrafico(doc, { x, y, w, h, ...escala(Math.max(...vals) * 1.04, MWH) });
   const n = meses.length;
   const banda = a.pw / n;
   const k = series.length;
@@ -345,8 +331,8 @@ function grafBarras(doc, { x, y, w, h, meses, series, fmt }) {
 }
 
 /** Uma marca por usina (ordenadas), em até 3 séries, com linha de referência. Valores acima do teto viram ▲ no topo. */
-function grafFaixa(doc, { x, y, w, h, series, teto, ref, refRot, fmt }) {
-  const a = areaGrafico(doc, { x, y, w, h, max: teto, fmt });
+function grafFaixa(doc, { x, y, w, h, series, eixo, ref, refRot }) {
+  const a = areaGrafico(doc, { x, y, w, h, ...eixo }), teto = eixo.max;
   const n = Math.max(1, series[0].valores.length);
   const r = n > 60 ? 0.45 : 0.7;
   const banda = a.pw / n;
@@ -372,8 +358,8 @@ function grafFaixa(doc, { x, y, w, h, series, teto, ref, refRot, fmt }) {
 }
 
 /** Barras verticais finas (uma série), ordenadas, com linha de referência. */
-function grafBarrasFinas(doc, { x, y, w, h, valores, teto, ref, refRot, fmt, cor, rotX }) {
-  const a = areaGrafico(doc, { x, y, w, h, max: teto, fmt });
+function grafBarrasFinas(doc, { x, y, w, h, valores, eixo, ref, refRot, cor, rotX }) {
+  const a = areaGrafico(doc, { x, y, w, h, ...eixo });
   const n = Math.max(1, valores.length);
   const banda = a.pw / n;
   const bw = Math.min(7, Math.max(0.25, banda - Math.min(0.4, banda * 0.3)));
@@ -403,15 +389,14 @@ function grafAbc(doc, { x, y, w, h, itens }) {
     doc.setFillColor(...t.cor);
     doc.circle(pts[i][0], pts[i][1], n > 60 ? 0.45 : 0.7, 'F');
   });
-  linhaRef(doc, a, 0.8, 'classe A até 80%');
-  linhaRef(doc, a, 0.95, 'classe B até 95%');
+  linhaRef(doc, a, 0.8, 'classe A até 80%', 'left');
+  linhaRef(doc, a, 0.95, 'classe B até 95%', 'left');
   texto(doc, `usinas, da que mais custa para a que menos custa (${n}) · cor = classificação de risco`, a.px + a.pw / 2, a.py + a.ph + 4, { t: 6, cor: C.mudo, align: 'center' });
 }
 
 /** Previsão de injeção: barra = previsão; traço = faixa p10–p90. */
 function grafPrevisao(doc, { x, y, w, h, meses, prev, p10, p90 }) {
-  const max = niceMax(Math.max(1, ...p90, ...prev) * 1.05);
-  const a = areaGrafico(doc, { x, y, w, h, max, fmt: (v) => N0.format(v / 1000) });
+  const a = areaGrafico(doc, { x, y, w, h, ...escala(Math.max(...p90, ...prev) * 1.05, MWH) });
   const n = meses.length;
   const banda = a.pw / n;
   const bw = Math.min(9, banda * 0.5);
@@ -733,15 +718,15 @@ function folhaImagens1(doc, d) {
   if (!meses.length) return;
   texto(doc, 'Saldo de créditos projetado (MWh)', M, y, { t: 8, b: true });
   legendaDireita(doc, ks, y);
-  grafLinhas(doc, { x: M, y: y + 2, w: CW, h: 62, meses, series: ks.map((k) => serie(k, 'saldoAtualKwh', 'saldoNovoKwh')), fmt: (v) => N0.format(v / 1000), fmtFim: (v) => `${mwh(v)} MWh` });
+  grafLinhas(doc, { x: M, y: y + 2, w: CW, h: 62, meses, series: ks.map((k) => serie(k, 'saldoAtualKwh', 'saldoNovoKwh')), fmtFim: (v) => `${mwh(v)} MWh` });
   y += 70;
   texto(doc, 'Consumo sem crédito por mês (MWh)', M, y, { t: 8, b: true });
   texto(doc, 'pago à distribuidora por falta de crédito', W - M, y, { t: 6.4, cor: C.mudo, align: 'right' });
-  grafBarras(doc, { x: M, y: y + 2, w: CW, h: 50, meses, series: ks.map((k) => serie(k, 'descobertoAtualKwh', 'descobertoNovoKwh')), fmt: (v) => N0.format(v / 1000) });
+  grafBarras(doc, { x: M, y: y + 2, w: CW, h: 50, meses, series: ks.map((k) => serie(k, 'descobertoAtualKwh', 'descobertoNovoKwh')) });
   y += 57;
   texto(doc, 'Crédito que sobra e vira saldo por mês (MWh)', M, y, { t: 8, b: true });
   texto(doc, 'crédito gerado sem consumo para compensar no mês', W - M, y, { t: 6.4, cor: C.mudo, align: 'right' });
-  grafBarras(doc, { x: M, y: y + 2, w: CW, h: 50, meses, series: ks.map((k) => serie(k, 'sobraAtualKwh', 'sobraNovoKwh')), fmt: (v) => N0.format(v / 1000) });
+  grafBarras(doc, { x: M, y: y + 2, w: CW, h: 50, meses, series: ks.map((k) => serie(k, 'sobraAtualKwh', 'sobraNovoKwh')) });
   y += 56;
   legenda(doc, ks, M, y);
   y += 4;
@@ -762,16 +747,16 @@ function folhaImagens2(doc, d) {
   const valores = { atual: ordem.map((x) => x.cargaAtual), classico: ordem.map((x) => x.cargaCl), otimizado: ordem.map((x) => x.cargaOt) };
   const todos = ks.flatMap((k) => valores[k]).filter(ok).sort((a, b) => a - b);
   const p95 = todos.length ? todos[Math.min(todos.length - 1, Math.floor(todos.length * 0.95))] : 1;
-  const teto = Math.min(3, niceMax(Math.max(1.1, p95 * 1.05)));
+  const eixo = percentual(Math.min(3, Math.max(1, p95 * 1.05)));
   texto(doc, 'Carga do contrato por usina (compensável das UCs ÷ contratada)', M, y, { t: 8, b: true });
   legendaDireita(doc, ks, y);
-  grafFaixa(doc, { x: M, y: y + 2, w: CW, h: 70, teto, ref: p.cargaMinima ?? 0.9, refRot: `mínimo ${pct(p.cargaMinima ?? 0.9)}`, fmt: (v) => `${N0.format(v * 100)}%`, series: ks.map((k, i) => ({ k, valores: valores[k], ordem: i === 0 ? 'maior para a menor carga atual' : '' })) });
+  grafFaixa(doc, { x: M, y: y + 2, w: CW, h: 70, eixo, ref: p.cargaMinima ?? 0.9, refRot: `mínimo ${pct(p.cargaMinima ?? 0.9)}`, series: ks.map((k, i) => ({ k, valores: valores[k], ordem: i === 0 ? 'maior para a menor carga atual' : '' })) });
   y += 75;
   // distribuição (tabela de leitura do gráfico)
   const min = p.cargaMinima ?? 0.9;
   const faixas = [['abaixo de ' + pct(min), (v) => v < min - TOL_CARGA], [`${pct(min)} a 100%`, (v) => v >= min - TOL_CARGA && v <= 1.005], ['acima de 100%', (v) => v > 1.005]];
   const dist = ks.map((k) => [NOME_SERIE[k], ...faixas.map(([, f]) => f0(valores[k].filter((v) => ok(v) && f(v)).length))]);
-  texto(doc, `Usinas por faixa de carga · ▲ no topo = carga acima de ${N0.format(teto * 100)}%`, M, y + 2, { t: 6.6, cor: C.mudo });
+  texto(doc, `Usinas por faixa de carga · ▲ no topo = carga acima de ${eixo.fmt(eixo.max)}`, M, y + 2, { t: 6.6, cor: C.mudo });
   y += 4;
   const xs = [M, M + 60, M + 100, M + 140];
   [['Cenário', ...faixas.map((f) => f[0])], ...dist].forEach((row, i) => {
@@ -781,7 +766,7 @@ function folhaImagens2(doc, d) {
   const perf = [...d.itens].filter((x) => x.contratadaKwh > 0).sort((a, b) => b.performance - a.performance);
   texto(doc, 'Performance por usina (injetada ÷ contratada)', M, y, { t: 8, b: true });
   texto(doc, `${d.perfBaixa} usina(s) abaixo de ${pct(p.performanceMinima ?? 0.8)}: carga limitada e cobrança da geradora`, W - M, y, { t: 6.4, cor: C.mudo, align: 'right' });
-  grafBarrasFinas(doc, { x: M, y: y + 2, w: CW, h: 62, valores: perf.map((x) => Math.min(x.performance, 1.6)), teto: Math.max(1.2, niceMax(Math.min(1.6, Math.max(...perf.map((x) => x.performance), 1)))), ref: p.performanceMinima ?? 0.8, refRot: `mínimo ${pct(p.performanceMinima ?? 0.8)}`, fmt: (v) => `${N0.format(v * 100)}%`, cor: C.cabeca, rotX: `usinas, da maior para a menor performance (${perf.length})` });
+  grafBarrasFinas(doc, { x: M, y: y + 2, w: CW, h: 62, valores: perf.map((x) => Math.min(x.performance, 1.6)), eixo: percentual(Math.min(1.6, Math.max(1, ...perf.map((x) => x.performance)))), ref: p.performanceMinima ?? 0.8, refRot: `mínimo ${pct(p.performanceMinima ?? 0.8)}`, cor: C.cabeca, rotX: `usinas, da maior para a menor performance (${perf.length})` });
   y += 68;
   const nao = d.naoEntregue;
   paragrafo(doc, `Energia contratada e não entregue pelas geradoras: ${mwh(nao)} MWh/mês no total (base para a cobrança da geradora).`, M, y + 2, CW, { t: 7, cor: C.mudo });
@@ -937,7 +922,7 @@ function folhaEvolucao(doc, d) {
       const q = pj(r, it.id);
       return { k, valores: (q?.pontos || []).map((x) => (k === 'atual' ? x.saldoAtualKwh : x.saldoNovoKwh)) };
     });
-    grafLinhas(doc, { x: cx - 2, y: cy + 6, w: gw + 2, h: gh - 6, meses: pa.pontos.map((x) => x.mes.slice(0, 3)), series, fmt: (v) => N0.format(v / 1000), fmtFim: (v) => mwh(v), fimW: 13, tx: 5.2 });
+    grafLinhas(doc, { x: cx - 2, y: cy + 6, w: gw + 2, h: gh - 6, meses: pa.pontos.map((x) => x.mes.slice(0, 3)), series, fmtFim: (v) => mwh(v), fimW: 13, tx: 5.2 });
   });
 }
 
