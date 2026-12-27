@@ -184,19 +184,19 @@ fn fatores_sazonais<'a>(ctx: &Ctx<'a>, n: usize) -> BTreeMap<&'a str, Vec<f64>> 
         .collect()
 }
 
-/// Créditos (atual, novo) da UC no mês k, com a sazonalidade de cada usina.
-fn credito_mes(u: &UcProj, inj: &BTreeMap<&str, f64>, saz: &BTreeMap<&str, Vec<f64>>, k: usize) -> (f64, f64) {
-    if u.contrib.is_empty() {
-        return (u.credito_atual, u.credito_novo);
+/// Créditos (atual, novo) da UC no mês k, com a sazonalidade de cada usina. Até a vigência (`vig` meses) a
+/// distribuidora ainda aplica o rateio atual: o crédito é o mesmo nos dois cenários.
+fn credito_mes(u: &UcProj, inj: &BTreeMap<&str, f64>, saz: &BTreeMap<&str, Vec<f64>>, k: usize, vig: usize) -> (f64, f64) {
+    let (mut a, mut n) = (u.credito_atual, u.credito_novo);
+    if !u.contrib.is_empty() {
+        (a, n) = (0.0, 0.0);
+        for (id, fa, fnv) in u.contrib.iter() {
+            let i = inj.get(id).copied().unwrap_or(0.0) * saz.get(id).and_then(|v| v.get(k)).copied().unwrap_or(1.0);
+            a += fa * i;
+            n += fnv * i;
+        }
     }
-    let mut a = 0.0;
-    let mut n = 0.0;
-    for (id, fa, fnv) in u.contrib.iter() {
-        let i = inj.get(id).copied().unwrap_or(0.0) * saz.get(id).and_then(|v| v.get(k)).copied().unwrap_or(1.0);
-        a += fa * i;
-        n += fnv * i;
-    }
-    (a, n)
+    (a, if k < vig { a } else { n })
 }
 
 fn passo(saldo: &mut f64, credito: f64, h: f64) -> (f64, f64) {
@@ -213,6 +213,7 @@ fn passo(saldo: &mut f64, credito: f64, h: f64) -> (f64, f64) {
 
 pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao> {
     let n = ctx.p.horizonte_meses;
+    let vig = ctx.p.meses_ate_vigencia as usize;
     let rot = rotulos(competencia, n);
     let ucs = montar(ctx, linhas);
     let saz = fatores_sazonais(ctx, n as usize);
@@ -259,9 +260,7 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                 .iter()
                 .enumerate()
                 .map(|(k, u)| {
-                    let (ca, cn) = credito_mes(u, &inj_base, &saz, t);
-                    // antes da vigência a distribuidora ainda aplica o rateio atual
-                    let cn = if (t as u32) < ctx.p.meses_ate_vigencia { ca } else { cn };
+                    let (ca, cn) = credito_mes(u, &inj_base, &saz, t, vig);
                     let (sa, da) = passo(&mut st_a[k], ca, u.h);
                     let (sn, dn) = passo(&mut st_n[k], cn, u.h);
                     [st_a[k], st_n[k], sa, da, sn, dn]
@@ -304,7 +303,7 @@ pub fn projetar(ctx: &Ctx, competencia: &str, linhas: &[Linha]) -> Vec<Projecao>
                 .enumerate()
                 .map(|(t, mes)| {
                     let extra_a = extra(&nao_rateado_a, t);
-                    let extra_n = if (t as u32) < ctx.p.meses_ate_vigencia { extra_a } else { extra(&nao_rateado_n, t) };
+                    let extra_n = if t < vig { extra_a } else { extra(&nao_rateado_n, t) };
                     let mut a = Acum::default();
                     for (k, p) in passos[t].iter().enumerate() {
                         if no_a[k] {
@@ -351,15 +350,16 @@ pub struct Universo {
 
 pub fn universo(ctx: &Ctx, linhas: &[Linha]) -> Universo {
     let ucs = montar_filtro(ctx, linhas, true);
-    // mesma sazonalidade da projeção
+    // mesma sazonalidade e mesma vigência da projeção
     let n = ctx.p.horizonte_meses as usize;
+    let vig = ctx.p.meses_ate_vigencia as usize;
     let saz = fatores_sazonais(ctx, n);
     let inj: BTreeMap<&str, f64> = ctx.usinas.iter().map(|u| (u.id.as_str(), ctx.injetada(u))).collect();
     let mut r = Universo::default();
     for u in ucs.values() {
         let (mut sa, mut sn) = (u.saldo, u.saldo);
         for k in 0..n {
-            let (ca, cn) = credito_mes(u, &inj, &saz, k);
+            let (ca, cn) = credito_mes(u, &inj, &saz, k, vig);
             passo(&mut sa, ca, u.h);
             passo(&mut sn, cn, u.h);
         }

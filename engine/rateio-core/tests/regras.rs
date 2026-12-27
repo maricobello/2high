@@ -931,6 +931,35 @@ fn novo_rateio_so_vale_no_ciclo_seguinte_ao_pedido() {
     assert!(t0.pontos[0].descoberto_novo_kwh < t0.pontos[0].descoberto_atual_kwh);
 }
 
+#[test]
+fn saldo_final_e_credito_convertido_contam_os_meses_ate_o_novo_rateio_valer() {
+    // "a" recebe 7.600 e consome 2.000: sobra 5.600 por mês enquanto vale o rateio atual. Ninguém sai do rateio,
+    // então o saldo final do resumo é o último ponto da projeção
+    let com = |vigencia: u32| {
+        let mut e = entrada(
+            vec![usina("1", "X", 10_000.0, 9_500.0)],
+            vec![uc("a", Some("1"), 80.0, 0.0, 2_000.0, "X"), uc("b", Some("1"), 20.0, 0.0, 7_000.0, "X")],
+        );
+        e.params.horizonte_meses = 6;
+        e.params.meses_ate_vigencia = vigencia;
+        calcular(&e)
+    };
+    for vigencia in [0, 1, 3, 6] {
+        let r = com(vigencia);
+        let fim = r.projecoes.iter().find(|p| p.escopo == "TOTAL").unwrap().pontos.last().unwrap();
+        assert!((r.kpis.saldo_fim_universo_atual_kwh - 33_600.0).abs() < 1e-6, "{}", r.kpis.saldo_fim_universo_atual_kwh);
+        assert!(
+            (r.kpis.saldo_fim_universo_novo_kwh - fim.saldo_novo_kwh).abs() < 1e-6,
+            "vigência {vigencia}: resumo {} e projeção {}",
+            r.kpis.saldo_fim_universo_novo_kwh,
+            fim.saldo_novo_kwh
+        );
+    }
+    // vale só depois do horizonte: nada muda nele e nenhum saldo vira desconto
+    assert!((com(6).kpis.saldo_fim_universo_novo_kwh - 33_600.0).abs() < 1e-6);
+    assert!(com(6).kpis.saldo_convertido_rs.abs() < 1e-6, "{}", com(6).kpis.saldo_convertido_rs);
+}
+
 // ---------- passo 5c: UC com 0% e saldo de até N meses volta para completar a carga
 fn cenario_reinclusao(n: f64) -> Resultado {
     cenario_reinclusao_m(n, Params::default().metodo)
