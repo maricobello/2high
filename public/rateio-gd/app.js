@@ -9,7 +9,7 @@ import { buscar, indiceBusca } from './busca.js';
 import { ponteVigente } from './foto.js';
 import { nomeSeguro } from './lgpd.js';
 import { abrirExcel, lerJson, lerPlanilha, mesBR } from './planilha.js';
-import { plural, semAcento } from './texto.js';
+import { MOTIVO, nomeMetodo, plural, semAcento } from './texto.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -27,12 +27,6 @@ const nUcs = (n, nova = '') => `${nf0.format(n)} ${nova && (n === 1 ? 'nova ' : 
 const mwh = (v) => nf1.format(v / 1000);
 const pct = (v) => nf1.format(v * 100) + '%';
 const pp = (v) => nf2.format(v) + '%';
-const MOTIVO = {
-  permanece: 'Permanece', novaSemSaldo: 'Nova sem saldo', reativada: 'Reincluída (0% na base)', realocada: 'Transferida (entrada)',
-  saldoAcimaLimite: 'Saldo > 12 meses', semConsumoCompensavel: 'Sem consumo compensável', desativada: 'Desativada',
-  semFatura: 'Sem fatura', outraDistribuidora: 'Outra distribuidora', duplicidade: 'Duplicidade (2 usinas)',
-  liberadaPerformance: 'Liberada por performance', transferidaExcedente: 'Excedente transferido', fixaZero: 'Travada em zero',
-};
 
 // ---------------------------------------------------------------- estado
 const state = {
@@ -61,7 +55,6 @@ const recalcularImportada = () => importada() && (recalcular('Planilha recalcula
 const METODOS = ['personalizado', 'otimizado', 'classico'];
 /** R$/mês pago à distribuidora no novo rateio (consumo sem crédito × tarifa da UC). */
 const custoSemCredito = (res) => { try { return curvaAgressoras(res, null).total.semCreditoNovoRs ?? Infinity; } catch { return Infinity; } };
-const nomeMetodo = (m) => ({ personalizado: 'Personalizado', otimizado: 'Otimizado', classico: 'Fórmula clássica' })[m] || m;
 
 /** Roda o motor. O que a planilha importada trouxe com ressalva entra na lista de validações (tela, Excel e PDF). */
 function calcular(entrada) {
@@ -292,7 +285,8 @@ function render() {
         <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
           <div class="dropdown-menu" id="ddExportMenu" role="menu">
             <button role="menuitem" data-exp="dossie" title="Prontuário: rateio atual × fórmula clássica × método otimizador, gráficos e conduta">Dossiê (PDF)</button>
-            <button role="menuitem" data-exp="planilha" title="Resumo · Análise do Rateio (com filtro) · Notas · Validação">Planilha (Excel)</button>
+            <button role="menuitem" data-exp="usinas" title="Uma planilha por usina, com as fórmulas: Resumo · Análise do Rateio · Notas. Em pastas por concessão">Planilhas por usina (zip)</button>
+            <button role="menuitem" data-exp="planilha" title="Todas as usinas num arquivo só: Resumo · Análise do Rateio (com filtro) · Notas · Validação">Planilha única (Excel)</button>
             <button role="menuitem" data-exp="distribuidora" title="Uma aba por usina: instalação e percentual">Distribuidora (Excel)</button>
             <button role="menuitem" data-exp="json" title="Resultado completo, para integração e auditoria">JSON</button>
             <hr>
@@ -751,7 +745,7 @@ function telaUsina(id) {
   const row = (k, a, b) => `<span class="k">${k}</span><span class="v">${a}</span><span class="v">${b}</span>`;
   el.innerHTML = `
   <div class="usina-head"><a class="btn sm" href="#/rateio/usinas" aria-label="Voltar para Usinas">‹ Usinas</a><h2>${esc(u.nome)}</h2><span class="sub">${esc(u.distribuidora)} · média ${esc(u.periodoMedia)}</span>
-  <div class="actions"><button class="btn sm" id="verAnalise" title="Ver as linhas desta usina na Análise do Rateio">Ver linhas</button></div></div>
+  <div class="actions"><button class="btn sm" id="verAnalise" title="Ver as linhas desta usina na Análise do Rateio">Ver linhas</button><button class="btn sm" id="planilhaUsina" title="Planilha desta usina, com as fórmulas: Resumo · Análise do Rateio · Notas">⇩ Planilha</button></div></div>
   ${u.alertas.length ? `<div class="alerts" style="margin-bottom:12px">${u.alertas.map((a) => `<div class="alert"><div>${esc(a)}</div></div>`).join('')}</div>` : ''}
   <div class="bloco">
     <div class="mini"><h3>Geração × contrato</h3><div class="kv"><span></span><span class="h">kWh/mês</span><span class="h"></span>
@@ -769,6 +763,7 @@ function telaUsina(id) {
   </div>`;
   barras($('#chUsina'), proj.pontos.map((x) => x.mes), proj.pontos.map((x) => x.saldoAtualKwh), proj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
   $('#verAnalise').onclick = () => { Object.assign(state.analise, { usina: id, acao: '', motivo: '', q: '', page: 0 }); location.hash = '#/rateio/analise'; };
+  $('#planilhaUsina').onclick = () => exportar('usina', id);
   $('#copiarObs').onclick = () => copiarHtml(`<b>${esc(u.nome)}</b><br><br>${$('#obsEmail').innerHTML}`);
 }
 /** Copia HTML (cola formatado no e-mail) com o texto simples junto (cola em qualquer lugar). */
@@ -1316,8 +1311,12 @@ function baixarXlsx(wb, nome) {
     });
     bytes = XLSX.CFB.write(zip, { fileType: 'zip', type: 'array', compression: true });
   } catch { /* sem o painel congelado, o arquivo segue válido */ }
+  baixarArquivo(bytes, nome, TIPO_XLSX);
+}
+const TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function baixarArquivo(bytes, nome, tipo) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.href = URL.createObjectURL(new Blob([bytes], { type: tipo }));
   a.download = nome; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
@@ -1398,9 +1397,17 @@ async function exportarDossie() {
     if (bt) { bt.disabled = false; bt.textContent = antes; }
   }
 }
-async function exportar(tipo) {
+/** Planilhas no modelo da equipe, com fórmulas: a de uma usina, ou todas num .zip. */
+async function exportarPorUsina(id) {
+  const { pacoteDePlanilhas, planilhaDaUsina } = await import('./planilha-usina.js');
+  const pedido = { res: state.res, entrada: state.entrada, comprimir: XLSX.CFB.utils._deflateRaw, aviso: importada() ? '' : 'dados fictícios' };
+  if (id !== undefined) { const { nome, bytes } = planilhaDaUsina({ ...pedido, id }); return baixarArquivo(bytes, nome, TIPO_XLSX); }
+  baixarArquivo(pacoteDePlanilhas(pedido), nomeArquivo('planilhas_por_usina', 'zip'), 'application/zip');
+  toast(`${plural(state.res.usinas.length, 'planilha pronta', 'planilhas prontas')}, em pastas por concessão`);
+}
+async function exportar(tipo, id) {
   if (tipo === 'dossie') return exportarDossie();
-  try { if (tipo !== 'json') await precisaXLSX(); exportarSemErro(tipo); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
+  try { if (tipo !== 'json') await precisaXLSX(); await (tipo === 'usinas' || tipo === 'usina' ? exportarPorUsina(id) : exportarSemErro(tipo)); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
 }
 function exportarSemErro(tipo) {
   const r = state.res;

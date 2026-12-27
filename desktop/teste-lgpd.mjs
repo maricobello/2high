@@ -69,6 +69,14 @@ const textoXlsx = (bytes) => {
   const w = XLSX.read(bytes);
   return w.SheetNames.map((n) => `${n}\n${XLSX.utils.sheet_to_csv(w.Sheets[n])}`).join("\n");
 };
+/** Tudo o que há dentro de um .zip, com o nome de cada arquivo; as planilhas dentro dele também são abertas, com as propriedades. */
+const textoZip = (bytes) => {
+  const z = XLSX.CFB.read(bytes, { type: "buffer" });
+  return z.FullPaths.map((nome, i) => {
+    const dentro = Buffer.from(z.FileIndex[i].content || []);
+    return `${nome}\n${nome.endsWith(".xlsx") ? textoZip(dentro) : dentro.toString("utf8")}`;
+  }).join("\n");
+};
 
 /** Todos os textos guardados na memória da página, depois de o navegador limpar o que ninguém usa mais. */
 const textosDaMemoria = async () => {
@@ -206,13 +214,13 @@ conferir(/3 de 4 UCs podem entrar; fora, 1 de pessoa física/.test(validacao), "
 
 // 3) exportações: a pessoa guarda o que quiser, sem dado pessoal
 const nosArquivos = new Set();
-for (const tipo of ["planilha", "distribuidora", "json"]) {
-  const bytes = await baixar("#btnExportar", `[data-exp="${tipo}"]`);
-  const texto = tipo === "json" ? bytes.toString("utf8") : textoXlsx(bytes);
+for (const [tipo, ler] of Object.entries({ usinas: textoZip, planilha: textoXlsx, distribuidora: textoXlsx, json: String })) {
+  const texto = ler(await baixar("#btnExportar", `[data-exp="${tipo}"]`));
   achar(texto, PESSOAL).forEach((t) => nosArquivos.add(`${t} em ${tipo}`));
   if (!achar(texto, ["7770001"]).length) nosArquivos.add(`${tipo} saiu sem as UCs`);
+  if (tipo === "usinas" && !["UM", "DOIS"].every((n) => texto.includes(`UFV CANARINHO ${n} - rateio`))) nosArquivos.add("faltou planilha de usina no zip");
 }
-conferir(!nosArquivos.size, "Excel, lista da distribuidora e JSON sem dado pessoal", [...nosArquivos].slice(0, 4).join(" · "));
+conferir(!nosArquivos.size, "planilhas por usina, planilha única, lista da distribuidora e JSON sem dado pessoal", [...nosArquivos].slice(0, 4).join(" · "));
 
 // 4) Salvar não grava planilha importada
 p.on("dialog", (d) => d.accept());
