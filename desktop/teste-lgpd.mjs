@@ -139,6 +139,9 @@ await p.waitForFunction(() => document.querySelector("#dataBadge")?.textContent.
 await ir("validacao");
 const juntos = await p.content();
 conferir(/usina com nome de pessoa: 1 UC/.test(juntos) && !achar(juntos, PESSOAL).length, "export e usinas juntos: calcula, e a usina com nome de pessoa fica de fora", achar(juntos, PESSOAL).join(" · "));
+await ir("vigente");
+const foto = await p.innerText("#content"), naFoto = achar((await p.content()) + (await baixar("#btnExportar", '[data-exp="json"]')).toString("utf8"), PESSOAL);
+conferir(/usina com nome de pessoa/.test(foto) && /CANARINHO UM/.test(foto) && !naFoto.length, "foto vigente e JSON: a usina com nome de pessoa aparece sem o nome", naFoto.join(" · "));
 
 await p.setInputFiles("#fileInput", arquivo);
 await p.waitForTimeout(2500);
