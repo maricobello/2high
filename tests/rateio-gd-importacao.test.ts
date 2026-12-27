@@ -140,6 +140,39 @@ describe("importação: unidade no título", () => {
   });
 });
 
+describe("importação: valores em MWh sem dizer no título", () => {
+  /** Usinas [contratada, gerada] e consumo das UCs [instalação, usina, compensável]. */
+  const escala = (us: [Celula, Celula][], cs: [string, Celula, Celula][]) =>
+    ler(
+      [["Usina", "Distribuidora", "Contratada", "Gerada média"], ...us.map(([c, g], i) => [`UFV ${"ABC"[i]}`, "LIGHT", c, g])],
+      [["Instalação", "Usina", "Rateio", "Saldo", "Consumo compensável"], ...cs.map(([inst, usina, h]) => [inst, usina, usina ? 50 : 0, 0, h])],
+    ).conferencia.find((x) => x.codigo === "P18");
+  const kwh: [string, Celula, Celula][] = [["1", "UFV A", 12000], ["2", "UFV A", 9000], ["3", "UFV B", 18000]];
+
+  it("usinas em MWh e UCs em kWh", () => {
+    expect(escala([[30, 28], [20, 21]], kwh)).toMatchObject({ severidade: "erro", detalhe: "usinas somam 50 e as UCs delas, 39.000 por mês" });
+  });
+
+  it("UCs em MWh e usinas em kWh, também com UC nova", () => {
+    const mwh: [string, Celula, Celula][] = [["1", "UFV A", 12], ["2", "UFV A", 9.4], ["3", "UFV B", 18], ["4", "", 20]];
+    expect(escala([[30000, 28000], [20000, 21000]], mwh)?.detalhe).toBe("usinas somam 50.000 e as UCs, 59 por mês");
+  });
+
+  it("só uma das colunas das usinas em MWh", () => {
+    expect(escala([[30000, 28], [20000, 21]], kwh)?.detalhe).toBe("contratada soma 50.000 e gerada média, 49 por mês");
+    expect(escala([[30, 28000], [20, 21000]], kwh)?.detalhe).toBe("contratada soma 50 e gerada média, 49.000 por mês · usinas somam 50 e as UCs delas, 39.000 por mês");
+  });
+
+  it("não acusa o que é normal: usina quase sem UC, usina sem contrato, usina parada, consumo zerado", () => {
+    expect(escala([[30000, 28000], [20000, 21000]], kwh)).toBeUndefined();
+    expect(escala([[300000, 280000]], [["1", "UFV A", 300]])).toBeUndefined(); // usina nova, ainda com uma UC só
+    expect(escala([[300000, 280000]], [["1", "UFV A", 80], ["2", "", 4000]])).toBeUndefined();
+    expect(escala([[0, 28000], [20000, 0]], kwh)).toBeUndefined();
+    expect(escala([[30000, 0], [20000, 0]], kwh)).toBeUndefined();
+    expect(escala([[30000, 28000]], [["1", "UFV A", 0]])).toBeUndefined();
+  });
+});
+
 describe("importação: linhas", () => {
   it("a UC acha a usina pelo id ou pelo nome; sem usina é UC nova", () => {
     const c = ucs();
@@ -433,6 +466,15 @@ describe("importação: JSON", () => {
   it("aceita a entrada e o JSON que o próprio app exporta (resultado com a entrada dentro)", () => {
     expect(lerJson(JSON.stringify(entrada))).toMatchObject(entrada);
     expect(lerJson(JSON.stringify({ kpis: {}, usinas: [{ id: "resultado" }], linhas: [], entrada }))).toMatchObject(entrada);
+  });
+
+  it("o que é conferido de novo na volta não sai dobrado", () => {
+    const u = usinas().map((l, i) => (i ? l.with(3, 1).with(4, 1) : l)); // contratada e gerada em MWh, sem tarifa
+    const ida = ler(u.map((l) => l.slice(0, 5)));
+    const volta = lerJson(JSON.stringify({ competencia: COMP, ...ida, params: {} }));
+    const itens = (r: { conferencia: { codigo: string; detalhe: string }[] }) => r.conferencia.filter((x) => ["P12", "P18"].includes(x.codigo)).map((x) => [x.codigo, x.detalhe]);
+    expect(itens(ida)).toEqual([["P12", "R$ 0,85/kWh em todas as UCs"], ["P18", "usinas somam 2 e as UCs delas, 1.600 por mês"]]);
+    expect(itens(volta)).toEqual(itens(ida));
   });
 
   it.each([["não é JSON", "usinas;ucs"], ["resultado sem a entrada", '{"usinas":[{}],"linhas":[]}'], ["vazio", "null"], ["sem UCs", '{"usinas":[{}],"ucs":[]}']])("recusa: %s", (_, conteudo) => {

@@ -88,6 +88,12 @@ describe("parecer: ressalvas e casos vazios", () => {
     expect(p.kpis[3].valor).toBe("Com ressalvas");
     expect(p.kpis[3].apoio).toBe("P03");
   });
+  it("valor em MWh no lugar de kWh (P18): a manchete não elogia nem promete economia", () => {
+    const comErro = (codigo: string) => ({ ...r, validacoes: [...r.validacoes, { codigo, severidade: "erro", descricao: "x", detalhe: "" }] });
+    const manchete = (codigo: string) => (parecerExecutivo(comErro(codigo), curvaAgressoras(comErro(codigo), null)) as any).manchete;
+    expect(manchete("P18")).toBe("Confira se a planilha está em kWh ou MWh");
+    expect(manchete("P01")).toContain("economiza");
+  });
   it("usina sem injetada: na base falta a fatura; na planilha, falta preencher a coluna", () => {
     const r2 = { ...r, usinas: r.usinas.map((u: any, i: number) => ({ ...u, injetadaProxy: i < 2 })) };
     const item = (opcoes?: object) => (parecerExecutivo(r2, curvaAgressoras(r2, null), opcoes) as any).recomendacoes.find((x: any) => x.impacto === "qualidade do dado");

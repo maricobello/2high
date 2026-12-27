@@ -31,8 +31,8 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
   const proxy = r.usinas.filter((u) => u.injetadaProxy);
   const reducao = t.semCreditoAtualRs > 0 ? 1 - t.semCreditoNovoRs / t.semCreditoAtualRs : 0;
 
-  // manchete curta: o número que decide; o detalhe fica nos KPIs logo abaixo
-  const manchete = t.recuperavelRs > 0 ? `Novo rateio economiza ${brl(t.recuperavelRs)}/mês` : 'Rateio atual já está no melhor ponto';
+  // manchete curta: o número que decide; o detalhe fica nos KPIs logo abaixo. Com a planilha fora de escala (P18), nenhum vale
+  const manchete = erros.some((v) => v.codigo === 'P18') ? 'Confira se a planilha está em kWh ou MWh' : t.recuperavelRs > 0 ? `Novo rateio economiza ${brl(t.recuperavelRs)}/mês` : 'Rateio atual já está no melhor ponto';
 
   const kpis = [
     {

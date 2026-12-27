@@ -216,9 +216,10 @@ const RESSALVAS = {
   P15: ['alerta', 'UC nova sem distribuidora: ficou de fora, não dá para saber a concessão'],
   P16: ['alerta', 'Linhas não somam o total da planilha: confira se o arquivo está inteiro'],
   P17: ['info', 'Coluna em MWh: convertida para kWh'],
+  P18: ['erro', 'Valores em escalas muito diferentes: confira se alguma coluna está em MWh'],
 };
-/** Falam das UCs que ficaram: na volta de um JSON são refeitas. */
-const REFEITAS = ['L04', 'P12'];
+/** Falam das usinas e UCs que ficaram: na volta de um JSON são refeitas. */
+const REFEITAS = ['L04', 'P12', 'P18'];
 const SEM_RESSALVA = { L: ['L00', 'Nenhum dado pessoal nos campos usados', PESSOA], P: ['P00', 'Planilha importada lida por inteiro', ''] };
 const inteiro = (v) => Math.round(v).toLocaleString('pt-BR');
 const reais = (v) => `R$ ${v.toFixed(2).replace('.', ',')}`;
@@ -302,6 +303,19 @@ function totalQueNaoBate(aba) {
     const bate = [Number, Math.abs].some((sinal) => Math.abs(soma(sinal) - Math.abs(escrito)) <= folga); // a base tira o sinal do saldo
     return bate ? [] : [{ linha: total, campo, soma: soma(Math.abs), total: escrito }];
   });
+}
+
+/** Coluna em MWh sem dizer no título: as somas ficam mil vezes uma da outra. Em kWh, 50 vezes já não acontece, a não ser em
+ *  usina quase sem UC: por isso, UCs baixas demais só contam se nenhuma chega a 100. */
+function escalasTrocadas(usinas, ucs) {
+  const soma = (v, f) => v.reduce((s, x) => s + f(x), 0), energia = (u) => u.contratadaKwhMes || u.geradaMediaKwh, consumo = (u) => u.compensavelKwhMes;
+  const completas = usinas.filter((u) => u.contratadaKwhMes > 0 && u.geradaMediaKwh > 0), contratada = soma(completas, (u) => u.contratadaKwhMes), gerada = soma(completas, (u) => u.geradaMediaKwh);
+  const comEnergia = new Set(usinas.filter(energia).map((u) => u.id)), oferta = soma(usinas, energia), delas = soma(ucs.filter((u) => comEnergia.has(u.usinaId)), consumo), todas = soma(ucs, consumo);
+  return [
+    (contratada > 50 * gerada || gerada > 50 * contratada) && `contratada soma ${inteiro(contratada)} e gerada média, ${inteiro(gerada)} por mês`,
+    delas > 50 * oferta && `usinas somam ${inteiro(oferta)} e as UCs delas, ${inteiro(delas)} por mês`,
+    todas > 0 && oferta > 50 * todas && ucs.every((u) => consumo(u) < 100) && `usinas somam ${inteiro(oferta)} e as UCs, ${inteiro(todas)} por mês`,
+  ].filter(Boolean);
 }
 
 /**
@@ -454,6 +468,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   if (orfas.length && !ucs.length) throw new Error(`nenhuma usina das UCs está na planilha das usinas, que precisa do mesmo nome: nas UCs é "${orfas[0].nome}" e nela é "${usinas[0].nome}"`);
   if (!ucs.length) throw fisicas ? soFisicas('UC', tabUcs) : new Error(`em ${tabUcs[0].rotulo}, as linhas estão sem usina e sem distribuidora: preencha uma das duas`);
 
+  escalasTrocadas(usinas, ucs).forEach((x) => conf.anotar('P18', x));
   // sem nenhuma tarifa possível, melhor a padrão do motor do que uma em outra unidade (centavos, R$/MWh)
   if (!ucs.some((u) => u.tarifaRsKwh >= TARIFA_MIN && u.tarifaRsKwh <= TARIFA_MAX)) {
     const outra = ucs.some((u) => u.tarifaRsKwh > 0) ? `: a da planilha está fora de ${reais(TARIFA_MIN)} a ${reais(TARIFA_MAX)}/kWh` : '';
