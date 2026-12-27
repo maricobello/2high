@@ -24,7 +24,7 @@ const conferir = (ok, texto, detalhe = "") => {
 
 // ---------------------------------------------------------------- planilha falsa
 /** Dado pessoal: não pode aparecer em lugar nenhum depois da importação, nem na tela. */
-const PESSOAL = ["529.982.247-25", "52998224725", "111.444.777-35", "11144477735", "canario@exemplo.com.br", "98765-4321", "Maria Canario da Silva", "Joao Canario Pereira", "PEREIRA, JOAO CANARIO", "Travessa do Canario"];
+const PESSOAL = ["529.982.247-25", "52998224725", "111.444.777-35", "11144477735", "canario@exemplo.com.br", "98765-4321", "98765 4321", "529 982 247 25", "Maria Canario da Silva", "Joao Canario Pereira", "PEREIRA, JOAO CANARIO", "Travessa do Canario"];
 /** Dado da carteira (instalação, usina, apelido): aparece na tela e no que a pessoa exporta, e em mais nenhum lugar. */
 const CARTEIRA = ["7770001", "CANARINHO"];
 const usinas = [["Usina", "Distribuidora", "Contratada", "Gerada média", "Telefone"]];
@@ -36,6 +36,8 @@ for (const [i, nome] of ["UFV CANARINHO UM", "UFV CANARINHO DOIS"].entries()) {
 }
 ucs[4][1] = "Maria Canario da Silva"; // nome de pessoa no apelido
 ucs[6][1] = "PEREIRA, JOAO CANARIO"; // com o sobrenome na frente
+ucs[8][1] = "LOJA 21 98765 4321"; // telefone e CPF escritos com espaço
+ucs[9][1] = "LOJA 529 982 247 25";
 ucs[5][0] = "7770001.000.000-04 Maria Canario da Silva"; // nome junto da instalação: fica só o número
 ucs[7][6] = "Joao Canario Pereira"; // UC de pessoa física: CPF no lugar do CNPJ
 ucs[7][7] = "111.444.777-35";

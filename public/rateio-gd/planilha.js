@@ -349,9 +349,10 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     const t = texto(l.v(campo));
     return inteiras.get(l.aba)?.includes(campo) || apontar(l, campo, dadosPessoais(t, { nome: true })) ? '' : t;
   };
-  /** Da instalação com nome ou contato junto fica só o número (onze dígitos aqui são instalação, não CPF). */
+  /** Da instalação com nome ou contato junto fica só o número. Só número é instalação, mesmo com cara de CPF ou telefone. */
   const instalacao = (l) => {
     const t = texto(l.v('instalacao'));
+    if (/^[\d\s()./-]+$/.test(t)) return t;
     return apontar(l, 'instalacao', dadosPessoais(t, { nome: true }).filter((x) => x !== 'CPF')) ? t.match(/\d[\d./-]*/)[0] : t;
   };
 

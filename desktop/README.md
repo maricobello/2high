@@ -62,7 +62,7 @@ O resultado fica no cartão "Auditoria LGPD" e na lista da aba Validação:
 | O que acha | O que faz | Código |
 |---|---|---|
 | Coluna de dado pessoal (CPF, e-mail, telefone, endereço, titular, responsável…) | descarta na leitura; de CPF/CNPJ fica só a raiz do CNPJ | L02 |
-| CPF, e-mail, telefone ou nome de pessoa num texto usado (apelido, usina…) | apaga o texto | L03 |
+| CPF, RG, CNH, e-mail, telefone ou nome de pessoa num texto usado (apelido, usina…) | apaga o texto | L03 |
 | UC ou usina de pessoa física (CPF, ou nome de pessoa no titular sem CNPJ) | tira do cálculo, em todas as linhas dela, e aponta como erro, com a linha | L01 |
 | UC sem CPF nem CNPJ | calcula, com o titular "por conferir" | L04 |
 

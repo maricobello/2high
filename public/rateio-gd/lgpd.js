@@ -67,7 +67,7 @@ energia telecom telecomunicacoes celular transportes logistica construtora const
 eletro presentes calcados tecidos papelaria otica joias joalheria perfumaria cosmeticos esportes autopecas pecas informatica celulares utilidades variedades artigos produtos equipamentos maquinas ferragens tintas embalagens
 grafica editora turismo viagens seguros corretora contabilidade advogados advocacia consultoria assessoria eventos academia escritorio veterinaria odontologia`);
 /** Rótulos de contato: o nome próprio que vem depois é de pessoa, mesmo sozinho. */
-const ROTULO = /\b(?:contato|resp|responsavel|falar com|tratar com|ver com|a c|aos cuidados de|sra?|srta|inquilin[oa]|locatari[oa]|locador|locadora|proprietari[oa]|moradora?|sindic[oa]|zeladora?|caseir[oa]|porteir[oa]) (?:(?:o|a|de|do|da|sr|sra) )*([a-z]+)/g;
+const ROTULO = /\b(?:contato|resp|responsavel|falar c(?:om)?|tratar c(?:om)?|ver c(?:om)?|a c|aos cuidados de|sra?|srta|inquilin[oa]|locatari[oa]|locador|locadora|prop|proprietari[oa]|moradora?|sindic[oa]|zeladora?|caseir[oa]|porteir[oa]) (?:(?:o|a|de|do|da|sr|sra) )*([a-z]+)/g;
 
 /** Terminações de nome próprio brasileiro que a lista não alcança ("Dernevaldo", "Enilson", "Lucimar"). */
 const TERMINACAO = /^[a-z]{2,}(?:aldo|ildo|lson|erson|dson|lton|[ei]mar|ilene|neide)$/;
@@ -123,15 +123,27 @@ export function titularPessoa(texto) {
 }
 
 // ---------------------------------------------------------------- texto e título
-const CPF_ROTULADO = /\bcpf\b\D{0,3}\d{3}\D?\d{3}\D?\d{3}\D?\d{2}(?!\d)/i;
-const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
-const TELEFONE = /\(\d{2}\)\s*9?\d{4}[-.\s]?\d{4}(?!\d)|(?<![\d-])9\d{4}-\d{4}(?![\d-])|\b(?:tel|telefone|fone|cel|celular|whats|whatsapp|zap)\b\D{0,3}(?:\(?\d{2}\)?\s*)?9?\d{4}[-.\s]?\d{4}(?!\d)/i;
-/** Tipos de dado pessoal num texto livre: 'CPF', 'e-mail', 'telefone' e, com `nome`, 'nome'. Onze dígitos soltos podem
- *  ser instalação: só contam com a palavra CPF ou telefone junto. */
+const CPF_ROTULADO = /\bcpf\b\D{0,20}\d{3}\D?\d{3}\D?\d{3}\D?\d{2}(?!\d)/i;
+/** Onze dígitos com algum separador ("000000000-00"): é CPF quando o dígito fecha. */
+const CPF_SEPARADO = /(?<!\d[.\s/-]?)(?!\d{11})\d{3}[.\s-]?\d{3}[.\s-]?\d{3}[.\s/-]?\d{2}(?![.\s/-]?\d)/g;
+const OUTRO_DOCUMENTO = /\b(?:rg|cnh|identidade)\b\D{0,12}\d(?:[.\s-]?\d){6,}/i;
+const EMAIL = /[^\s@]@[^\s@]{2,}/;
+const DDD = '(?:1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])';
+const TELEFONE = new RegExp([
+  String.raw`\(0?\d{2}\)\s*(?:9[.\s-]?)?\d{4}[.\s-]?\d{4}(?!\d)`, // (DD) 9 0000-0000
+  String.raw`\+55\D{0,2}\d{2}\D{0,2}9?[.\s-]?\d{4}[.\s-]?\d{4}(?!\d)`,
+  String.raw`(?<![\d.-])0?${DDD}[.\s-]9[.\s-]?\d{4}[.\s-]?\d{4}(?![.-]?\d)`, // DD 90000 0000
+  String.raw`(?<![\d.-])0?${DDD}[.\s-][2-5]\d{3}-\d{4}(?![.-]?\d)`, // fixo: DD 2000-0000
+  String.raw`(?<!\d[.\s-]?)9(?:\d{4}[.\s-]|[.\s]\d{4}-)\d{4}(?![.-]?\d)`, // sem DDD: 90000 0000, 9 0000-0000
+  String.raw`\b(?:tel|telefone|fone|cel|celular|whats|whatsapp|zap)\b\D{0,3}(?:\(?0?\d{2}\)?[.\s-]*)?(?:9[.\s-]?)?\d{4}[.\s-]?\d{4}(?!\d)`,
+].join('|'), 'i');
+/** Tipos de dado pessoal num texto livre: 'CPF', 'documento' (RG, CNH), 'e-mail', 'telefone' e, com `nome`, 'nome'. Onze
+ *  dígitos juntos podem ser instalação: só contam com a palavra CPF ou telefone perto. */
 export function dadosPessoais(texto, { nome = false } = {}) {
   const t = String(texto ?? '');
   return [
-    ((t.match(CPF_ESCRITO) || []).some(cpfValido) || CPF_ROTULADO.test(t) || CPF_MASCARADO.test(t)) && 'CPF',
+    ([...(t.match(CPF_ESCRITO) || []), ...(t.match(CPF_SEPARADO) || [])].some(cpfValido) || CPF_ROTULADO.test(t) || CPF_MASCARADO.test(t)) && 'CPF',
+    OUTRO_DOCUMENTO.test(t) && 'documento',
     EMAIL.test(t) && 'e-mail',
     TELEFONE.test(t) && 'telefone',
     nome && pareceNome(t) && 'nome',

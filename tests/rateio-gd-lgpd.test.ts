@@ -71,6 +71,28 @@ describe("auditor LGPD: dado pessoal em texto", () => {
     ["98765-4321", "telefone"],
     ["tel. 2345-6789", "telefone"],
     ["zap 21987654321", "telefone"],
+    ["Cel.: 21 9 8765 4321", "telefone"],
+    ["(21) 9 8765-4321", "telefone"],
+    ["(021) 98765.4321", "telefone"],
+    ["Loja 2 21 98765 4321", "telefone"],
+    ["21 987654321", "telefone"],
+    ["21-98765-4321", "telefone"],
+    ["21.98765.4321", "telefone"],
+    ["21 9 8765-4321", "telefone"],
+    ["21 2345-6789", "telefone"], // fixo
+    ["+5521987654321", "telefone"],
+    ["55 21 98765-4321", "telefone"],
+    ["98765 4321", "telefone"],
+    ["9 8765-4321", "telefone"],
+    ["529982247-25", "CPF"],
+    ["529 982 247 25", "CPF"],
+    ["529.982.247/25", "CPF"],
+    ["529.982.24725", "CPF"],
+    ["CPF/MF 52998224725", "CPF"],
+    ["CPF do dono: 111.111.111-11", "CPF"], // com a palavra, nem precisa fechar o dígito
+    ["RG 12.345.678-9", "documento"],
+    ["cnh nº 12345678901", "documento"],
+    ["fulano@exemplo", "e-mail"],
   ])("%s → %s", (texto, tipo) => {
     expect(dadosPessoais(texto)).toEqual([tipo]);
   });
@@ -82,6 +104,20 @@ describe("auditor LGPD: dado pessoal em texto", () => {
     "2.529.982.247-25", // CPF válido só como pedaço de um número maior
     "52998224725", // onze dígitos soltos: pode ser instalação; só com a palavra CPF
     "Loja 1234-5678",
+    "Loja 2345-6789", // sem DDD, quatro e quatro também é código
+    "35 12345678",
+    "12 3456 7890",
+    "2026 1234 5678",
+    "20 98765 4321", // 20 não é DDD
+    "21987654321", // onze dígitos juntos: pode ser instalação
+    "medidor 98765-4321-0",
+    "1.529.982.247-25",
+    "529982247-26", // o dígito não fecha
+    "12.345.678/0001-95", // CNPJ
+    "LOJA RG 1234",
+    "LOJA @ CENTRO",
+    "-22.98765 -43.21043",
+    "export 20261127 143055",
     "01/12/2026",
     "jan–nov/26",
     "20040-002",
@@ -100,6 +136,8 @@ describe("auditor LGPD: dado pessoal em texto", () => {
     "José Carlos Pereira 02",
     "Contato: Ana",
     "resp. João",
+    "falar c/ João",
+    "prop. Maria",
     "Carlos de Oliveira Júnior",
     "SOUZA, JOAO", // sobrenome na frente
     "Silva, Maria Aparecida da",
@@ -246,6 +284,14 @@ describe("auditor LGPD: planilha", () => {
   it("linha com CNPJ não sai por causa de outra com nome de pessoa", () => {
     const r = ler(usinas(), com(com([...ucs(), ["222222", 102, 5, 0, 300]], "Titular", ["", "José Carlos Pereira", "", "", ""]), "CNPJ", ["", "", "", "", CNPJ]));
     expect(r.ucs.map((u) => [u.instalacao, u.usinaId])).toEqual([["11.111-1", "101"], ["33.333-3", "102"], ["44.444-4", "102"], ["222222", "102"]]);
+  });
+
+  it("número de instalação com cara de telefone ou CPF fica inteiro: ali é instalação", () => {
+    const numeros = ["21 98765 4321", "21.98765.4322", "98765 4321", "529 982 247 25", "(21) 2345-6789"];
+    const linhas = [ucs()[0], ...numeros.map((n, i) => [n, 101, 20, i, 100])];
+    const r = ler(usinas(), linhas);
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["21 98765 4321", "21.98765.4322", "98765 4321", "529 982 247 25", "(21) 2345-6789"]);
+    expect(item(r, "L03")).toBeUndefined();
   });
 
   it("cliente da UC é o titular dela", () => {
