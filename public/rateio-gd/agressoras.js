@@ -226,6 +226,8 @@ export function curvaAgressoras(r, alt = null) {
     saldoOciosoRs: soma(itens, (x) => x.saldoOciosoRs),
     saldoOciosoKwh: soma(itens, (x) => x.saldoOciosoKwh),
     naoEntregueKwh: soma(itens, (x) => x.naoEntregueKwh),
+    // só das usinas abaixo da performance mínima: é o que se cobra da geradora
+    aCobrarKwh: soma(itens.filter((x) => x.contratadaKwh > 0 && x.performance < perfMin), (x) => x.naoEntregueKwh),
     ucsTarifaCorrigida: soma(itens, (x) => x.ucsTarifaCorrigida),
     ...caixaPorConcessao(itens, linhas, refs, proj, alt ? projAlt : null),
   };

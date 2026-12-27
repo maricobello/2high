@@ -146,9 +146,9 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
     recs.push({
       prioridade: 'media',
       titulo: `Cobrar geração de ${plural(baixaPerf.length, 'usina')} (performance < ${pct(p.performanceMinima ?? 0.8)})`,
-      detalhe: 'O rateio não resolve falta de geração',
+      detalhe: 'Energia contratada que essas usinas não entregaram: o rateio não resolve falta de geração',
       impactoRs: 0,
-      impacto: `${mwh(t.faltaGeracaoNovoKwh)} MWh/mês`,
+      impacto: `${faltaMwh(t.aCobrarKwh)} MWh/mês`,
       aba: 'usinas',
     });
   if (proxy.length)

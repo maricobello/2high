@@ -3,6 +3,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parecerExecutivo } from "../public/rateio-gd/parecer.js";
 import { curvaAgressoras } from "../public/rateio-gd/agressoras.js";
+import { dadosDoDossie } from "../public/rateio-gd/dossie.js";
 import { RESSALVAS } from "../public/rateio-gd/planilha.js";
 import { calcularRateio, gerarDemo, initSync } from "../public/rateio-gd/pkg/rateio_core.js";
 
@@ -84,6 +85,22 @@ describe("parecer executivo", () => {
     };
     expect(impacto(0.898)).toBe("0,2 MWh/mês");
     expect(impacto(0.8994)).toBe("0,1 MWh/mês");
+  });
+});
+
+describe("cobrança da geradora", () => {
+  // três usinas de 100 MWh: 60% e 75% de performance (abaixo de 80%) e uma de 90%, que não se cobra
+  const usinas = () => [0.6, 0.75, 0.9].map((performance, i) => ({ ...r.usinas[0], id: `u${i}`, nome: `UFV ${i}`, contratadaKwhMes: 100000, injetadaMediaKwh: 100000 * performance, performance, abaixoPerformance: performance < 0.8 }));
+
+  it("o número é o que as usinas abaixo do mínimo deixaram de entregar, e não a falta de crédito da carteira", () => {
+    const r2 = { ...r, usinas: usinas() };
+    const rec = (parecerExecutivo(r2, curvaAgressoras(r2, null)) as any).recomendacoes.find((x: any) => x.titulo.startsWith("Cobrar geração"));
+    expect(rec).toMatchObject({ titulo: "Cobrar geração de 2 usinas (performance < 80,0%)", impacto: "65 MWh/mês" });
+  });
+
+  it("o PDF cobra o mesmo número", () => {
+    const d: any = dadosDoDossie({ res: { ...r, usinas: usinas() } });
+    expect(d.problemas.find((x: any) => x.cod === "GD-01")).toMatchObject({ n: 2, conduta: "Carga limitada a 90,0% do contrato; cobrar da geradora 65 MWh/mês não entregues." });
   });
 });
 

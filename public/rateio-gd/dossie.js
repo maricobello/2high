@@ -145,9 +145,8 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', impo
     m.compensavelKwh += l.compensavelKwhMes || 0;
     m.saldoKwh += l.saldoKwh || 0;
   }
-  const naoEntregue = soma(itens, (x) => x.naoEntregueKwh);
   const problemas = [
-    { cod: 'GD-01', nome: 'Subperformance da geradora', criterio: `performance < ${pct(p.performanceMinima ?? 0.8)}`, n: perfBaixa, un: 'usinas', triagem: perfBaixa ? 'laranja' : 'azul', conduta: `Carga limitada a ${pct(p.cargaMinima ?? 0.9)} do contrato; cobrar da geradora ${mwh(naoEntregue)} MWh/mês não entregues.` },
+    { cod: 'GD-01', nome: 'Subperformance da geradora', criterio: `performance < ${pct(p.performanceMinima ?? 0.8)}`, n: perfBaixa, un: 'usinas', triagem: perfBaixa ? 'laranja' : 'azul', conduta: `Carga limitada a ${pct(p.cargaMinima ?? 0.9)} do contrato; cobrar da geradora ${mwh(curva.total.aCobrarKwh)} MWh/mês não entregues.` },
     { cod: 'GD-02', nome: 'Carga abaixo do mínimo', criterio: `carga nova < ${pct(p.cargaMinima ?? 0.9)}`, n: abaixo(res, 'cargaNova'), un: 'usinas', triagem: abaixo(res, 'cargaNova') ? 'amarelo' : 'azul', conduta: 'Receber UCs sem saldo de outras usinas da empresa da mesma concessão ou da base de faturas.' },
     { cod: 'GD-03', nome: 'Saldo acumulado acima do limite', criterio: `saldo > ${p.saldoMesesMax ?? 12} meses de consumo`, n: motivosZerar.saldoAcimaLimite?.ucs || 0, un: 'UCs', triagem: motivosZerar.saldoAcimaLimite ? 'amarelo' : 'azul', conduta: `Zerar as UCs para consumirem o próprio saldo (${mwh(motivosZerar.saldoAcimaLimite?.saldoKwh || 0)} MWh em estoque).` },
     { cod: 'GD-04', nome: 'UC em duas usinas', criterio: 'mesma instalação com rateio em 2 usinas', n: motivosZerar.duplicidade?.ucs || 0, un: 'UCs', triagem: motivosZerar.duplicidade ? 'amarelo' : 'azul', conduta: 'Manter a UC só em uma usina; a outra linha vai a zero com o motivo.' },
@@ -164,7 +163,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', impo
     res, p, emUso, cl, ot, nomeOt, ka, kc, ko, curva, curvaCl, curvaOt, itens, porTriagem, perfBaixa, performance,
     abaixoAtual: abaixo(res, 'cargaAtual'), abaixoCl: abaixo(cl, 'cargaNova'), abaixoOt: abaixo(ot, 'cargaNova'),
     errosCl: sev(cl, 'erro'), errosOt: sev(ot, 'erro'), alertasCl: sev(cl, 'alerta'), alertasOt: sev(ot, 'alerta'),
-    acoes, motivosZerar: Object.values(motivosZerar).sort((a, b) => b.ucs - a.ucs), problemas, naoEntregue,
+    acoes, motivosZerar: Object.values(motivosZerar).sort((a, b) => b.ucs - a.ucs), problemas,
     pjA, pjCl: projecao(cl), pjOt: projecao(ot),
     previsao: Array.isArray(previsao) ? previsao : [],
     empresa: empresa || res.usinas?.[0]?.cliente || '',
@@ -772,8 +771,7 @@ function folhaImagens2(doc, d) {
   texto(doc, `${d.perfBaixa} usina(s) abaixo de ${pct(p.performanceMinima ?? 0.8)}: carga limitada e cobrança da geradora`, W - M, y, { t: 6.4, cor: C.mudo, align: 'right' });
   grafBarrasFinas(doc, { x: M, y: y + 2, w: CW, h: 62, valores: perf.map((x) => Math.min(x.performance, 1.6)), eixo: percentual(Math.min(1.6, Math.max(1, ...perf.map((x) => x.performance)))), ref: p.performanceMinima ?? 0.8, refRot: `mínimo ${pct(p.performanceMinima ?? 0.8)}`, cor: C.cabeca, rotX: `usinas, da maior para a menor performance (${perf.length})` });
   y += 68;
-  const nao = d.naoEntregue;
-  paragrafo(doc, `Energia contratada e não entregue pelas geradoras: ${mwh(nao)} MWh/mês no total (base para a cobrança da geradora).`, M, y + 2, CW, { t: 7, cor: C.mudo });
+  paragrafo(doc, `Energia contratada e não entregue: ${mwh(d.curva.total.aCobrarKwh)} MWh/mês nas usinas abaixo de ${pct(p.performanceMinima ?? 0.8)} (base para a cobrança da geradora); ${mwh(d.curva.total.naoEntregueKwh)} MWh/mês somando todas.`, M, y + 2, CW, { t: 7, cor: C.mudo });
 }
 
 function folhaImagens3(doc, autoTable, d) {
