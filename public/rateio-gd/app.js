@@ -292,7 +292,7 @@ function render() {
             <button role="menuitem" data-exp="distribuidora" title="Uma aba por usina: instalação e percentual">Distribuidora (Excel)</button>
             <button role="menuitem" data-exp="json" title="Resultado completo, para integração e auditoria">JSON</button>
             <hr>
-            <button role="menuitem" id="btnImportar" title="Excel (abas Usinas e UCs) ou JSON; processado no navegador">⇪ Importar</button>
+            <button role="menuitem" id="btnImportar" title="Excel, CSV ou JSON; processado no navegador">⇪ Importar</button>
           </div></div>
       </div>
     </div>
@@ -1113,8 +1113,8 @@ function dados(el) {
     ${campo('mesesAteVigencia', 'Meses até valer', 1, 'Meses até o novo rateio valer. REN 1.000: ciclo seguinte ao pedido')}
     ${campo('reincluirSaldoMeses', 'Reincluir 0% até meses', 1, 'Reincluir UC 0% com saldo até N meses de energia consumida; 0 = desligado')}
   </div></div>
-  <div class="card"><div class="card-h"><h2>Importar${ajuda('Fonte única: export da base + base de faturas + tabela de contratos. Excel com as abas Usinas e UCs (baixe o modelo) ou JSON do contrato de dados. O auditor LGPD tira dado pessoal antes do cálculo. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
-    <div class="drop" id="drop"><b>Arraste o arquivo</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel ou JSON</span></div>
+  <div class="card"><div class="card-h"><h2>Importar${ajuda('Export Unidade Rateio GD da base, como sai de lá, e a planilha das usinas, que o app monta para você preencher. Também lê o modelo Excel e o JSON exportado. O auditor LGPD tira dado pessoal antes do cálculo. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
+    <div class="drop" id="drop"><b>Arraste os arquivos</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel, CSV ou JSON</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="btnModelo" title="${esc(MODELO)}">⇩ Modelo Excel</button><button class="btn" id="btnDemo" title="Recarregar dados fictícios">↻ Fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
   </div></div></div>`;
   $$('.metodo', el).forEach((b) => (b.onclick = () => { state.entrada.params.metodo = b.dataset.m; recalcular(nomeMetodo(b.dataset.m)); }));
@@ -1130,61 +1130,105 @@ function dados(el) {
   $('#btnModelo').onclick = baixarModelo;
   if (state.aferi) ligarCardAferi(el);
   $('#pick').onclick = (e) => { e.preventDefault(); $('#fileInput').click(); };
-  const d = $('#drop');
-  d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
-  d.ondragleave = () => d.classList.remove('over');
-  d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files[0]) importar(e.dataTransfer.files[0]); };
 }
 
 // ---------------------------------------------------------------- importação
-async function importar(file) {
-  const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise }, arquivo = nomeSeguro(file.name);
+/** Metade já escolhida, à espera da outra: { files, falta: 'Usinas' | 'UCs' }. Só enquanto o aviso está aberto: fechou, esquece. */
+let espera = null;
+/** Bytes ou texto do arquivo escolhido. */
+const conteudo = (f, tipo) => f[tipo]().catch(() => { throw new Error('não consegui ler o arquivo: ele mudou ou saiu do lugar, escolha de novo'); });
+async function lerArquivos(files, competencia) {
+  if (files.some((f) => /\.json$/i.test(f.name))) {
+    if (files.length > 1) throw new Error('o JSON já traz as usinas e as UCs: importe só ele');
+    return lerJson(await conteudo(files[0], 'text'));
+  }
+  await precisaXLSX();
+  const abertos = [];
+  for (const f of files) {
+    try { abertos.push({ nome: f.name, abas: abrirExcel(XLSX, await conteudo(f, 'arrayBuffer')) }); } catch (e) {
+      throw files.length > 1 ? new Error(`${e.message} (${nomeSeguro(f.name)})`) : e;
+    }
+  }
+  return lerPlanilha(abertos, competencia);
+}
+const nomesDe = (files) => (files.length > 2 ? `${nomeSeguro(files[0].name)} e mais ${files.length - 1}` : files.map((f) => nomeSeguro(f.name)).join(' + '));
+async function importar(novos) {
+  if (!novos.length) return;
+  const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise };
+  let files = novos;
   try {
     const { competencia, params } = state.entrada;
-    let lida;
-    if (file.name.toLowerCase().endsWith('.json')) lida = lerJson(await file.text());
-    else {
-      await precisaXLSX();
-      lida = lerPlanilha(abrirExcel(XLSX, await file.arrayBuffer()), competencia);
-    }
-    const entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
+    const lida = await lerArquivos(files, competencia).catch((err) => {
+      if (!err.falta || !espera || err.falta === espera.falta) throw err;
+      files = [...espera.files, ...novos]; // veio a metade que faltava
+      return lerArquivos(files, competencia);
+    });
+    const arquivo = nomesDe(files), entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
     const avisos = (entrada.conferencia || []).filter((c) => c.severidade === 'erro' || c.severidade === 'alerta').length;
     state.entrada = entrada;
     Object.assign(state, { fonte: 'arquivo', arquivo });
     state.analise = { ...state.analise, usina: '', page: 0 };
     recalcular(`${arquivo}: ${nf0.format(entrada.usinas.length)} usinas, ${nf0.format(entrada.ucs.length)} linhas de UC${avisos ? ` · ${avisos} ${avisos === 1 ? 'aviso' : 'avisos'} da planilha em Atenção` : ''}`);
+    fecharRecusa();
     location.hash = '#/rateio/visao';
   } catch (err) {
     if (state.entrada !== antes.entrada) { Object.assign(state, antes); recalcular(); }
-    abrirRecusa(arquivo, err);
+    if (err.falta) espera = { files, falta: err.falta };
+    abrirRecusa(nomesDe(files), err);
   }
 }
-/** Arquivo recusado: o que faltou e como resolver. Fica na tela até fechar; os dados de antes continuam. */
+const escolherArquivo = () => $('#fileInput').click();
+function fecharRecusa() {
+  espera = null;
+  $('#recusaModal')?.remove(); // sai da página com tudo o que o arquivo trouxe
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharRecusa(); });
+const tabelaModal = (rotulo, titulos, linhas) => `<div class="table-wrap" tabindex="0" role="region" aria-label="${rotulo}"><table class="grid"><thead><tr>${titulos}</tr></thead><tbody>${linhas.join('')}</tbody></table></div>`;
+/** Só vieram as UCs: quais usinas faltam e a planilha para preencher os dados delas. */
+const semUsinas = ({ usinas, semNome }) => ({
+  titulo: 'Faltam os dados das usinas',
+  corpo: `<p>As UCs foram lidas. Baixe a planilha das usinas, preencha a energia contratada, a gerada média e, se tiver, a tarifa, e inclua aqui.</p>
+    ${tabelaModal('Usinas do arquivo', '<th>Usina</th><th>Distribuidora</th><th class="num">UCs</th>', usinas.map((u) => `<tr><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora) || '—'}</td><td class="num">${nf0.format(u.ucs)}</td></tr>`))}
+    <p class="note">${semNome ? `${semNome === 1 ? '1 usina fica' : `${semNome} usinas ficam`} de fora: o nome parece de pessoa (LGPD). ` : ''}Guarde a planilha: na próxima vez, importe os dois arquivos juntos.</p>`,
+  acoes: [['⇩ Planilha das usinas', () => baixarPlanilhaUsinas(usinas)], ['Incluir a preenchida', escolherArquivo]],
+});
+const semUcs = () => ({
+  titulo: 'Faltam as UCs',
+  corpo: '<p>As usinas foram lidas. Inclua agora o arquivo das UCs, com instalação, usina, rateio, saldo e consumo compensável.</p>',
+  acoes: [['Incluir as UCs', escolherArquivo], ['⇩ Modelo Excel', baixarModelo]],
+});
+/** Arquivo que não serve: o que faltou e como resolver. */
+const recusado = ({ message, faltas = [], semUso = [] }) => ({
+  titulo: 'Arquivo não importado',
+  corpo: `<p>${faltas.length ? `${faltas.length === 1 ? 'Falta 1 coluna' : `Faltam ${faltas.length} colunas`} que o cálculo precisa.` : `${esc(message[0].toUpperCase() + message.slice(1))}.`} Os dados da tela continuam os mesmos.</p>
+    ${faltas.length ? tabelaModal('Colunas que faltam', '<th>Aba</th><th>Coluna que falta</th><th>Títulos aceitos</th>', faltas.map((f) => `<tr><td>${esc(f.aba)}</td><td><b>${esc(f.coluna)}</b></td><td class="wrap">${esc(f.aceitos.join(' · '))}</td></tr>`)) : ''}
+    ${semUso.length ? `<p class="note">Colunas do arquivo não reconhecidas: ${esc(semUso.map((x) => `${x.coluna} (${x.aba})`).join(' · '))}</p>` : ''}`,
+  acoes: [['Escolher outro arquivo', escolherArquivo], ['⇩ Modelo Excel', baixarModelo]],
+});
+/** Aviso da importação que não foi até o fim. Fica na tela até fechar; os dados de antes continuam. */
 function abrirRecusa(nome, err) {
-  let d = $('#recusaModal');
-  if (!d) {
-    d = document.createElement('div');
-    d.id = 'recusaModal'; d.className = 'modal-fundo';
-    d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="recusaTitulo">
-      <div class="modal-h"><h2 id="recusaTitulo">Arquivo não importado</h2><span class="hint" id="recusaNome"></span><button class="btn sm" id="recusaFechar" aria-label="Fechar">✕</button></div>
-      <div class="modal-b uma"><div id="recusaCorpo"></div><div class="recusa-acoes"><button class="btn primary" id="recusaOutro">Escolher outro arquivo</button><button class="btn" id="recusaModelo">⇩ Modelo Excel</button></div></div></div>`;
-    document.body.appendChild(d);
-    const fechar = () => d.classList.remove('open');
-    $('#recusaFechar', d).onclick = fechar;
-    $('#recusaOutro', d).onclick = () => { fechar(); $('#fileInput').click(); };
-    $('#recusaModelo', d).onclick = baixarModelo;
-    d.addEventListener('click', (e) => { if (e.target === d) fechar(); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
-  }
-  const { faltas = [], semUso = [] } = err;
-  $('#recusaNome', d).textContent = nome;
-  $('#recusaCorpo', d).innerHTML = `<p>${faltas.length ? `${faltas.length === 1 ? 'Falta 1 coluna' : `Faltam ${faltas.length} colunas`} que o cálculo precisa.` : `${esc(err.message[0].toUpperCase() + err.message.slice(1))}.`} Os dados da tela continuam os mesmos.</p>
-    ${faltas.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Colunas que faltam"><table class="grid"><thead><tr><th>Aba</th><th>Coluna que falta</th><th>Títulos aceitos</th></tr></thead><tbody>${faltas.map((f) => `<tr><td>${f.aba}</td><td><b>${esc(f.coluna)}</b></td><td class="wrap">${esc(f.aceitos.join(' · '))}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    ${semUso.length ? `<p class="note">Colunas do arquivo não reconhecidas: ${esc(semUso.map((x) => `${x.coluna} (${x.aba})`).join(' · '))}</p>` : ''}`;
-  d.classList.add('open');
+  const { titulo, corpo, acoes } = (err.usinas?.length ? semUsinas : err.falta === 'UCs' ? semUcs : recusado)(err);
+  $('#recusaModal')?.remove();
+  const d = document.createElement('div');
+  d.id = 'recusaModal'; d.className = 'modal-fundo open';
+  d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="recusaTitulo">
+    <div class="modal-h"><h2 id="recusaTitulo">${titulo}</h2><span class="hint">${esc(nome)}</span><button class="btn sm" id="recusaFechar" aria-label="Fechar">✕</button></div>
+    <div class="modal-b uma">${corpo}<div class="recusa-acoes">${acoes.map(([txt], i) => `<button class="btn${i ? '' : ' primary'}">${txt}</button>`).join('')}</div></div></div>`;
+  $$('.recusa-acoes button', d).forEach((b, i) => { b.onclick = acoes[i][1]; });
+  $('#recusaFechar', d).onclick = fecharRecusa;
+  d.onclick = (e) => { if (e.target === d) fecharRecusa(); };
+  document.body.append(d);
   $('#recusaFechar', d).focus();
 }
-$('#fileInput').onchange = (e) => { if (e.target.files[0]) importar(e.target.files[0]); e.target.value = ''; };
+$('#fileInput').onchange = (e) => { importar([...e.target.files]); e.target.value = ''; };
+// soltar arquivo em qualquer lugar da janela importa; sem isto, o navegador abriria o arquivo ou baixaria uma cópia dele
+const trazArquivo = (e) => e.dataTransfer?.types.includes('Files');
+addEventListener('dragover', (e) => { if (trazArquivo(e)) { e.preventDefault(); document.body.classList.add('soltando'); } });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('soltando'); });
+addEventListener('drop', (e) => {
+  document.body.classList.remove('soltando');
+  if (trazArquivo(e)) { e.preventDefault(); importar([...e.dataTransfer.files]); }
+});
 
 // ---------------------------------------------------------------- exportação
 /** Formato do número pelo título da coluna e largura pelo conteúdo: a planilha já abre legível. */
@@ -1362,6 +1406,12 @@ function exportarSemErro(tipo) {
   XLSX.utils.book_append_sheet(wb, folha(agr), 'Usinas agressoras');
   XLSX.utils.book_append_sheet(wb, folha(r.validacoes.map((v) => ({ Código: v.codigo, Verificação: v.descricao, Resultado: v.severidade, Detalhe: v.detalhe, Fundamento: v.fonte }))), 'Validação');
   baixarXlsx(wb, nomeArquivo('rateio', 'xlsx'));
+}
+/** Planilha das usinas que o export da base cita: nome e distribuidora prontos, o resto para preencher. */
+function baixarPlanilhaUsinas(usinas) {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, folha(usinas.map((u) => ({ Usina: u.nome, Distribuidora: u.distribuidora, 'Contratada kWh/mês': '', 'Gerada média kWh/mês': '', 'Injetada média kWh/mês': '', 'Período da média': '', 'Tarifa R$/kWh': '' }))), 'Usinas');
+  baixarXlsx(wb, 'usinas_rateio_gd.xlsx');
 }
 async function baixarModelo() {
   try { await precisaXLSX(); } catch (err) { toast(`Não foi possível gerar o modelo: ${err.message}`, 8000); return; }
@@ -1659,7 +1709,7 @@ function montarModbar() {
   // carteira própria: importar a planilha e baixar o modelo também daqui (seguem em Exportar e Parâmetros)
   menu.append(document.createElement('hr'));
   for (const [txt, titulo, acao] of [
-    ['⇪ Importar planilha', 'Excel (abas Usinas e UCs) ou JSON; fica só na memória, nada é gravado nem enviado', () => $('#fileInput').click()],
+    ['⇪ Importar planilha', 'Export da base, modelo Excel, CSV ou JSON; fica só na memória, nada é gravado nem enviado', () => $('#fileInput').click()],
     ['⇩ Modelo Excel', 'Planilha modelo com a carteira da tela, para preencher e importar', () => baixarModelo()],
   ]) {
     const b = document.createElement('button');

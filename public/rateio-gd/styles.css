@@ -257,7 +257,8 @@ table.grid tfoot td { font-weight: 700; background: #F3F4F6; border-top: 1px sol
 .form input, .form select { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 9px; background: #fff; font-weight: 400; color: var(--text); }
 .form small { font-weight: 400; color: var(--muted); }
 .drop { border: 2px dashed #D5DAE1; border-radius: var(--radius-lg); padding: 22px; text-align: center; color: var(--muted); background: #FCFCFD; }
-.drop.over { border-color: var(--primary); background: var(--primary-soft); }
+/* arquivo sobre a janela: solta em qualquer lugar */
+.soltando::after { content: "Solte para importar"; position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(255, 255, 255, .82); border: 3px dashed var(--primary); color: var(--text); font-size: 20px; font-weight: 600; pointer-events: none; }
 .drop b { color: var(--text); }
 .muted { color: var(--muted); }
 .note { font-size: 12px; color: var(--muted); }
@@ -355,6 +356,7 @@ button.rotina:hover { color: var(--text); text-decoration: underline; }
 .modal-b.uma { grid-template-columns: minmax(0, 1fr); padding-top: 14px; font-size: 13px; }
 .modal-b.uma p { margin: 0 0 10px; }
 .modal-b.uma p.note { margin: 10px 0 0; }
+.modal-b.uma .table-wrap { max-height: 44vh; }
 .recusa-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .stk h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--bc-ativo); margin: 14px 0 6px; }
 .stk dl { margin: 0; }

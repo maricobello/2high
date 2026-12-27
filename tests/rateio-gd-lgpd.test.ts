@@ -166,7 +166,7 @@ const ucs = (): Aba => [
   ["44.444-4", 102, 30, 0, 500],
 ];
 const com = (aba: Aba, titulo: string, valores: Celula[]): Aba => aba.map((l, i) => [...l, i === 0 ? titulo : (valores[i - 1] ?? "")]);
-const ler = (u: Aba = usinas(), c: Aba = ucs()) => lerPlanilha({ usinas: u, ucs: c }, COMP);
+const ler = (u: Aba = usinas(), c: Aba = ucs()) => lerPlanilha([{ nome: "carteira.xlsx", abas: [{ nome: "Usinas", matriz: u }, { nome: "UCs", matriz: c }] }], COMP);
 type Lida = ReturnType<typeof ler>;
 const item = (r: Lida, codigo: string) => r.conferencia.find((c) => c.codigo === codigo);
 
@@ -275,7 +275,8 @@ describe("auditor LGPD: planilha", () => {
     c[1][1] = "Maria Aparecida da Silva";
     c[2][1] = "Usina Nove";
     const r = ler(usinas(), c);
-    expect(r.ucs.slice(0, 2).map((u) => u.usinaId)).toEqual(["usina sem cadastro", "Usina Nove"]);
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["33.333-3", "44.444-4"]);
+    expect(item(r, "P11")?.detalhe).toBe("usina com nome de pessoa: 1 UC, Usina Nove: 1 UC");
     expect(JSON.stringify(r)).not.toMatch(/Maria/);
   });
 

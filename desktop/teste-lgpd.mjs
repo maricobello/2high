@@ -35,12 +35,25 @@ for (const [i, nome] of ["UFV CANARINHO UM", "UFV CANARINHO DOIS"].entries()) {
     ucs.push([`7770001${i}${k}`, `LOJA CANARINHO ${i}${k}`, nome, 10, k * 300, 1000, "ALFA S.A.", "12.345.678/0001-95", "canario@exemplo.com.br", "Travessa do Canario 9", "Maria Canario da Silva", "529.982.247-25"]);
 }
 ucs[4][1] = "Maria Canario da Silva"; // nome de pessoa no apelido
+ucs[5][0] = "7770001.000.000-04 Maria Canario da Silva"; // nome junto da instalação: fica só o número
 ucs[7][6] = "Joao Canario Pereira"; // UC de pessoa física: CPF no lugar do CNPJ
 ucs[7][7] = "111.444.777-35";
-const wb = XLSX.utils.book_new();
-XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(usinas), "Usinas");
-XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ucs), "UCs");
-const arquivo = { name: "Carteira Maria Canario da Silva.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(XLSX.write(wb, { type: "array", bookType: "xlsx" })) };
+const excel = (name, abas) => {
+  const wb = XLSX.utils.book_new();
+  for (const [aba, linhas] of Object.entries(abas)) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(linhas), aba);
+  return { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(XLSX.write(wb, { type: "array", bookType: "xlsx" })) };
+};
+const arquivo = excel("Carteira Maria Canario da Silva.xlsx", { Usinas: usinas, UCs: ucs });
+/** Export da base como sai de lá: só as UCs, em texto do Windows, com cabeçalho em cima. */
+const exportBase = {
+  name: "Export Maria Canario da Silva.csv", mimeType: "text/csv", buffer: Buffer.from([
+    "Unidade Rateio GD emitido por canario@exemplo.com.br", "",
+    "Nome da Usina;ID da Unidade;N° de Instalação;Apelido da Unidade;Subgrupo;% do Rateio;Saldo kWh;Consumo Compensável kWh;Telefone",
+    "#1 - ALFA ENEL RJ UFV CANARINHO UM;1;77700010;LOJA CANARINHO;B3;60,00;1.200,00;900,00;(21) 98765-4321",
+    "#1 - ALFA ENEL RJ UFV CANARINHO UM;2;77700011;Maria Canario da Silva;B3;40,00;0,00;700,00;",
+    "#2 - Joao Canario Pereira;3;77700012;529.982.247-25;B3;100,00;0,00;500,00;",
+  ].join("\r\n"), "latin1"),
+};
 
 /** Todos os textos de um .xlsx (o arquivo é compactado: não dá para procurar nos bytes). */
 const textoXlsx = (bytes) => {
@@ -96,9 +109,41 @@ const ir = async (aba) => {
 await p.goto(`${base}/#/rateio/visao`, { waitUntil: "domcontentloaded" });
 await p.waitForSelector(".tabs", { timeout: 60_000 });
 await p.waitForTimeout(800);
+
+// 0) export da base, só com as UCs: o app pede os dados das usinas e monta a planilha delas, tudo sem dado pessoal
+// o Playwright não acompanha download em janela InPrivate: pega o arquivo no momento em que a página o entrega
+await p.evaluate(() => {
+  const criar = URL.createObjectURL;
+  URL.createObjectURL = (b) => ((window.exportado = b), criar.call(URL, b));
+});
+const baixar = async (...botoes) => {
+  for (const b of botoes) await p.click(b);
+  await p.waitForFunction(() => window.exportado, null, { timeout: 30_000 });
+  return Buffer.from(await p.evaluate(async () => {
+    const b = new Uint8Array(await window.exportado.arrayBuffer());
+    window.exportado = null;
+    return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  }), "hex");
+};
+await p.setInputFiles("#fileInput", exportBase);
+await p.waitForSelector("#recusaModal.open", { timeout: 30_000 });
+const aviso = await p.innerText("#recusaModal");
+conferir(/Faltam os dados das usinas/.test(aviso) && /CANARINHO UM/.test(aviso) && /1 usina fica de fora/.test(aviso), "export da base: pede os dados das usinas", aviso.slice(0, 120));
+const montada = textoXlsx(await baixar("#recusaModal .recusa-acoes .primary"));
+const noAviso = achar((await p.content()) + montada, PESSOAL);
+conferir(!noAviso.length && /CANARINHO UM/.test(montada), "aviso e planilha das usinas sem dado pessoal", noAviso.join(" · "));
+const esperando = achar(await textosDaMemoria(), [...PESSOAL, "7770001", "CANARINHO UM"]);
+conferir(esperando.join() === "CANARINHO UM", "enquanto espera as usinas, só o nome delas na memória: nenhuma UC nem dado pessoal", esperando.join(" · "));
+await p.setInputFiles("#fileInput", excel("Usinas Joao Canario Pereira.xlsx", { Usinas: [["Usina", "Contratada", "Gerada média"], ["ALFA ENEL RJ UFV CANARINHO UM", 2000, 1800]] }));
+await p.waitForFunction(() => document.querySelector("#dataBadge")?.textContent.trim() === "Importado", null, { timeout: 30_000 }).catch(() => {});
+await ir("validacao");
+const juntos = await p.content();
+conferir(/usina com nome de pessoa: 1 UC/.test(juntos) && !achar(juntos, PESSOAL).length, "export e usinas juntos: calcula, e a usina com nome de pessoa fica de fora", achar(juntos, PESSOAL).join(" · "));
+
 await p.setInputFiles("#fileInput", arquivo);
 await p.waitForTimeout(2500);
-conferir((await p.textContent("#dataBadge")).trim() === "Importado", "planilha importada", (await p.textContent("#toast")).trim());
+const toast = (await p.textContent("#toast")).trim();
+conferir((await p.textContent("#dataBadge")).trim() === "Importado" && /2 usinas, 19 linhas/.test(toast), "planilha importada", toast);
 
 // 1) tela: nenhum dado pessoal, em nenhuma aba
 const naTela = new Set();
@@ -141,20 +186,8 @@ conferir(["CPF/CNPJ", "E-mail", "Endereço", "Responsável"].every((t) => valida
 
 // 3) exportações: a pessoa guarda o que quiser, sem dado pessoal
 const nosArquivos = new Set();
-// o Playwright não acompanha download em janela InPrivate: pega o arquivo no momento em que a página o entrega
-await p.evaluate(() => {
-  const criar = URL.createObjectURL;
-  URL.createObjectURL = (b) => ((window.exportado = b), criar.call(URL, b));
-});
 for (const tipo of ["planilha", "distribuidora", "json"]) {
-  await p.click("#btnExportar");
-  await p.click(`[data-exp="${tipo}"]`);
-  await p.waitForFunction(() => window.exportado, null, { timeout: 30_000 });
-  const bytes = Buffer.from(await p.evaluate(async () => {
-    const b = new Uint8Array(await window.exportado.arrayBuffer());
-    window.exportado = null;
-    return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-  }), "hex");
+  const bytes = await baixar("#btnExportar", `[data-exp="${tipo}"]`);
   const texto = tipo === "json" ? bytes.toString("utf8") : textoXlsx(bytes);
   achar(texto, PESSOAL).forEach((t) => nosArquivos.add(`${t} em ${tipo}`));
   if (!achar(texto, ["7770001"]).length) nosArquivos.add(`${tipo} saiu sem as UCs`);

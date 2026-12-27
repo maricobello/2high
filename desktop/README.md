@@ -9,6 +9,24 @@ Cada mudança no main gera o exe, testa num Windows de verdade e publica na rele
 (workflow `.github/workflows/rateio-gd-windows.yml`, com o print e o resultado do teste):
 https://github.com/maricobello/2high/releases/download/rateio-gd-app/RateioGD.exe
 
+## Usar com a carteira de verdade
+
+Arraste os arquivos para a janela, ou Dados › Importar planilha:
+
+1. O export *Unidade Rateio GD* da base, como sai de lá: Excel, `.xls` ou CSV, um ou vários de uma vez, sem
+   renomear aba nem coluna.
+2. A planilha das usinas, porque o export não traz contrato nem geração. Na primeira vez o app a monta com as
+   usinas do export; falta preencher contratada, gerada média e, se tiver, a tarifa. Nas seguintes, importe os dois juntos.
+
+Também servem o modelo Excel (Parâmetros) e o JSON que o app exporta. O que a planilha não traz:
+
+- Distribuidora: a da usina sai do nome dela e a da UC é a da usina (P08).
+- Tarifa: a da usina vale para as UCs dela; sem nenhuma, R$ 0,85/kWh, com alerta (P12).
+- Usina citada pelas UCs e sem dados: as UCs ficam fora do cálculo, com erro e a contagem (P11).
+
+A planilha fica **só na memória**: nunca é gravada (nem no navegador, nem em banco) nem enviada, e some ao
+fechar. Para continuar depois, Exportar › JSON guarda o arquivo onde a pessoa escolher, e ele importa de volta.
+
 ## Gerar
 
 ```bash
@@ -28,9 +46,6 @@ Sai em `desktop/dist/RateioGD.exe`. Precisa do Rust com o alvo `x86_64-pc-window
 - Cada conexão tem o próprio atendente: o navegador abre várias juntas, e uma sem resposta deixaria a tela
   parada em "Carregando…" (`teste-servidor.mjs` confere).
 - A página é a mesma do site (`src/modules/rateio-gd/pagina.ts`, com `offline: true`).
-- Carteira própria: Parâmetros › Modelo Excel, preencher e importar. A planilha importada fica **só na
-  memória**: nunca é gravada (nem no navegador, nem em banco) nem enviada, e some ao fechar. Para
-  continuar depois, Exportar › JSON guarda o arquivo onde a pessoa escolher, e ele importa de volta.
 - A página tem uma política de segurança (CSP em `pagina.ts`) que faz o próprio navegador barrar
   qualquer envio para fora do endereço que a entregou. O corretor, a sugestão de texto e o tradutor on-line do
   Edge mandariam o texto da tela para a Microsoft: a página os desliga.

@@ -7,17 +7,17 @@ type Celula = string | number | boolean;
 type Aba = Celula[][];
 const COMP = "2026-11";
 const usinas = (): Aba => [
-  ["id", "nome", "distribuidora", "contratada", "gerada media"],
-  [101, "Usina Um", "ENEL RJ", 1000, 900],
-  [102, "Usina Dois", "LIGHT", 2000, 1800],
+  ["id", "nome", "distribuidora", "contratada", "gerada media", "tarifa"],
+  [101, "Usina Um", "ENEL RJ", 1000, 900, 0.95],
+  [102, "Usina Dois", "LIGHT", 2000, 1800, 0.88],
 ];
 const ucs = (): Aba => [
-  ["instalacao", "usina", "rateio atual", "saldo", "consumo compensavel"],
-  ["11.111-1", 101, 60, 5000, 400],
-  ["22.222-2", 101, 40, 0, 300],
-  ["33.333-3", 102, 100, 0, 900],
+  ["instalacao", "usina", "rateio atual", "saldo", "consumo compensavel", "distribuidora"],
+  ["11.111-1", 101, 60, 5000, 400, "ENEL RJ"],
+  ["22.222-2", 101, 40, 0, 300, "ENEL RJ"],
+  ["33.333-3", 102, 100, 0, 900, "LIGHT"],
 ];
-const ler = (u: Aba = usinas(), c: Aba = ucs()) => lerPlanilha({ usinas: u, ucs: c }, COMP);
+const ler = (u: Aba = usinas(), c: Aba = ucs()) => lerPlanilha([{ nome: "carteira.xlsx", abas: [{ nome: "Usinas", matriz: u }, { nome: "UCs", matriz: c }] }], COMP);
 /** Acrescenta uma coluna no fim da aba. */
 const comColuna = (aba: Aba, titulo: string, valores: Celula[]): Aba => aba.map((l, i) => [...l, i === 0 ? titulo : (valores[i - 1] ?? "")]);
 function recusa(u: Aba, c: Aba): ErroPlanilha {
@@ -153,7 +153,7 @@ describe("importação: conferência dos valores", () => {
 
   it("número inválido em coluna opcional é alerta, não erro", () => {
     const r = ler(usinas(), comColuna(ucs(), "tarifa", [0.7, "n/d", "0,80"]));
-    expect(r.ucs.map((u) => u.tarifaRsKwh)).toEqual([0.7, 0, 0.8]);
+    expect(r.ucs.map((u) => u.tarifaRsKwh)).toEqual([0.7, 0.95, 0.8]); // a inválida vale a da usina
     expect(ressalvas(r).map((x) => x.severidade)).toEqual(["alerta"]);
     expect(ressalvas(r)[0].detalhe).toMatch(/tarifa.*linha 3.*n\/d/);
   });
@@ -168,13 +168,13 @@ describe("importação: conferência dos valores", () => {
   });
 
   it("coluna essencial inteira vazia é alerta: pode ter faltado preencher", () => {
-    const r = ler(usinas(), ucs().map((l, i) => (i ? [l[0], l[1], l[2], "", l[4]] : l)));
+    const r = ler(usinas(), ucs().map((l, i) => (i ? [l[0], l[1], l[2], "", ...l.slice(4)] : l)));
     expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "alerta", detalhe: expect.stringMatching(/saldo/) })]);
   });
 
   it("coluna opcional ou alternativa em branco não é alerta: id vazio com o nome preenchido, distribuidora da UC", () => {
     const u = usinas().map((l, i) => (i ? ["", ...l.slice(1)] : l));
-    const c = comColuna(ucs(), "distribuidora", []).map((l, i) => (i ? [l[0], l[1] === 101 ? "Usina Um" : "Usina Dois", ...l.slice(2)] : l));
+    const c = ucs().map((l, i) => (i ? [l[0], l[1] === 101 ? "Usina Um" : "Usina Dois", ...l.slice(2, 5), ""] : l));
     expect(ressalvas(ler(u, c))).toEqual([]);
   });
 
@@ -258,7 +258,7 @@ describe("importação: arquivo Excel (mesma biblioteca do app)", () => {
     });
     return XLSX.CFB.write(zip, { fileType: "zip", type: "array" });
   }
-  const importar = (bytes: ArrayBuffer) => lerPlanilha(abrirExcel(XLSX, bytes), COMP);
+  const importar = (bytes: ArrayBuffer) => lerPlanilha([{ nome: "carteira.xlsx", abas: abrirExcel(XLSX, bytes) }], COMP);
 
   it("lê as abas e aponta a linha do Excel certa, mesmo com a tabela começando mais abaixo", () => {
     const c = ucs();
@@ -305,7 +305,7 @@ describe("importação: arquivo Excel (mesma biblioteca do app)", () => {
 });
 
 describe("importação: JSON", () => {
-  const entrada = { competencia: COMP, usinas: [{ id: "101" }], ucs: [{ instalacao: "1" }], params: { metodo: "classico" } };
+  const entrada = { competencia: COMP, usinas: [{ id: "101", contratadaKwhMes: 1000 }], ucs: [{ instalacao: "1" }], params: { metodo: "classico" } };
 
   it("aceita a entrada e o JSON que o próprio app exporta (resultado com a entrada dentro)", () => {
     expect(lerJson(JSON.stringify(entrada))).toMatchObject(entrada);
