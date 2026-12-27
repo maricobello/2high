@@ -427,10 +427,10 @@ function cardComparacao(r) {
   const ms = METODOS.filter((m) => todos[m]);
   const mwhC = (v) => nf0.format(Math.round(v / 1000));
   const linhas = [
-    ['Pago sem crédito', (x) => `${brl.format(x.custoRs)}/mês`, (x) => x.custoRs, -1, 'Consumo das UCs sem crédito no horizonte × tarifa da UC: o que a empresa paga à distribuidora. É o critério para escolher o método.'],
-    ['Eficiência', (x) => pct(x.kpis.eficienciaNova), (x) => x.kpis.eficienciaNova, 1, 'Crédito gerado que compensa consumo no mês (o resto vira saldo).'],
-    [`Saldo em ${r.params.horizonteMeses} meses · MWh`, (x) => mwhC(x.kpis.saldoFimUniversoNovoKwh), (x) => x.kpis.saldoFimUniversoNovoKwh, -1],
-    ['Saldo → desconto', (x) => brl.format(x.kpis.saldoConvertidoRs), (x) => x.kpis.saldoConvertidoRs, 1, `Saldo parado que passa a ser usado em ${r.params.horizonteMeses} meses. Antecipa o uso do saldo; não é economia nova.`],
+    ['Pago sem crédito', 'R$/mês', (x) => nf0.format(x.custoRs), (x) => x.custoRs, -1, 'Consumo das UCs sem crédito no horizonte × tarifa da UC: o que a empresa paga à distribuidora. É o critério para escolher o método.'],
+    ['Eficiência', '', (x) => pct(x.kpis.eficienciaNova), (x) => x.kpis.eficienciaNova, 1, 'Crédito gerado que compensa consumo no mês (o resto vira saldo).'],
+    [`Saldo em ${r.params.horizonteMeses} meses`, 'MWh', (x) => mwhC(x.kpis.saldoFimUniversoNovoKwh), (x) => x.kpis.saldoFimUniversoNovoKwh, -1],
+    ['Saldo → desconto', 'R$', (x) => nf0.format(x.kpis.saldoConvertidoRs), (x) => x.kpis.saldoConvertidoRs, 1, `Saldo parado que passa a ser usado em ${r.params.horizonteMeses} meses. Antecipa o uso do saldo; não é economia nova.`],
   ];
   const melhorDe = (f, dir) => { const vs = ms.map((m) => f(todos[m]) * dir); const max = Math.max(...vs); return vs.filter((v) => Math.abs(v - max) < 1e-6 * Math.max(1, Math.abs(max))).length === vs.length ? '' : ms[vs.indexOf(max)]; };
   const best = ms.slice().sort((a, b) => todos[a].custoRs - todos[b].custoRs)[0];
@@ -439,8 +439,8 @@ function cardComparacao(r) {
   const botao = best !== emUsoM && ganhoRs >= 1 ? `<button class="btn sm right" id="btnTrocaMetodo" data-m="${best}">Usar ${nomeMetodo(best).toLowerCase()}</button>` : '';
   const emUso = (m) => (emUsoM === m ? ' <span class="em-uso">em uso</span>' : '');
   return `<div class="card comp"><div class="card-h"><h2>Métodos${ajuda('Mesmas UCs, ações e regras do rateio; muda só o cálculo do percentual. Personalizado = ótimo por UC (consumo sazonal, tarifa, saldo e injeção prevista). Otimizado = water-filling. Clássica = fórmula da planilha empresa (L/M/N).')}</h2>${selo}${botao}</div>
-    <div class="grid-wrap"><table class="grid comp-tab"><thead><tr><th></th>${ms.map((m) => `<th class="num">${NOME_METODO[m]}${emUso(m)}</th>`).join('')}</tr></thead>
-    <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const mm = melhorDe(f, dir); return `<tr><td>${n}${ajuda(t)}</td>${ms.map((m) => `<td class="num ${mm === m ? 'melhor' : ''}">${fmt(todos[m])}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
+    <div class="grid-wrap"><table class="grid comp-tab metodos"><thead><tr><th></th>${ms.map((m) => `<th class="num">${NOME_METODO[m]}${emUso(m)}</th>`).join('')}</tr></thead>
+    <tbody>${linhas.map(([n, un, fmt, f, dir, t]) => { const mm = melhorDe(f, dir); return `<tr><td>${n}${un && ' ·'} <span>${un}${ajuda(t)}</span></td>${ms.map((m) => `<td class="num ${mm === m ? 'melhor' : ''}">${fmt(todos[m])}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
 /** Cenário Estável × regra padrão, comparados em R$ no consumo real dos últimos meses (backtest do motor). */
 /** Cenário Estável × regra padrão (mesmo método): só com o histórico de consumo das UCs (comparação em R$). */
