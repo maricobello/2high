@@ -90,6 +90,7 @@ function recalcular(msg) {
   b.textContent = state.fonte === 'demo' ? 'Fictício' : state.fonte === 'base' ? `Foto ${compBR(state.banco.competenciaDados)}` : 'Importado';
   b.classList.toggle('real', state.fonte !== 'demo');
   pintarRotina();
+  pintarCarteira();
   b.title = state.fonte === 'demo' ? 'Dados fictícios (demonstração)' : state.fonte === 'base' ? `Foto da base ${compBR(state.banco.competenciaDados)}${state.banco.atualizadoEm ? ` · lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}` : `Dados importados: ${state.arquivo}`;
   render();
 }
@@ -193,9 +194,10 @@ function renderTopo() {
     <button class="oh-btn sec" title="Gerenciar Funcionalidades">${ICO.usuarioEngrenagem}</button>
     <button class="oh-ico cal1" title="Abrir Calendário">${ICO.calendarioGrade}</button>
     <button class="oh-ico cal2" title="Abrir Calendário">${ICO.calendario}</button>
-    <div class="oh-emp"><div><small>empresa padrão</small><strong>ALFA (fictícia)</strong></div><button aria-label="Trocar empresa">${ICO.lupa}</button></div>
+    <div class="oh-emp"><div></div><button aria-label="Trocar empresa">${ICO.lupa}</button></div>
     <button class="oh-ico sino" title="Notificações">${ICO.sino}</button>
     <button class="oh-ico avatar" title="Usuário">${ICO.avatar}<span class="caret">▾</span></button>`;
+  pintarCarteira();
 }
 function cardModulo(m, fav) {
   const novo = m === MODULO_NOVO;
@@ -472,7 +474,7 @@ function cardEstavel(r) {
   const e = state.est;
   if (!e) return '';
   const bt = e.padrao.backtest, be = e.estavel.backtest;
-  const fim = state.banco?.competenciaDados || state.entrada.competencia;
+  const fim = (state.fonte === 'base' && state.banco?.competenciaDados) || state.entrada.competencia;
   const [a, m] = fim.split('-').map(Number);
   const ini = new Date(Date.UTC(a, m - bt.meses, 1));
   const periodo = `${String(ini.getUTCMonth() + 1).padStart(2, '0')}/${ini.getUTCFullYear()} a ${compBR(fim)}`;
@@ -979,7 +981,7 @@ function concessoes(el) {
 
 /** UCs fora do rateio; com todas as empresas as novas não entram (mesmo titular), então explica em vez da lista vazia. */
 function foraDoRateio(r) {
-  if (state.empresa === '*' && !r.novasNaoAlocadas.length) return '<p class="note" style="padding:12px 16px">Com todas as empresas, as UCs novas ficam de fora: cada uma só vai para usina do mesmo titular. Escolha uma empresa para vê-las.</p>';
+  if (state.fonte === 'base' && state.empresa === '*' && !r.novasNaoAlocadas.length) return '<p class="note" style="padding:12px 16px">Com todas as empresas, as UCs novas ficam de fora: cada uma só vai para usina do mesmo titular. Escolha uma empresa para vê-las.</p>';
   return `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num" title="Compensável, kWh/mês">Compensável</th><th class="num" title="Saldo, kWh">Saldo</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
     .map((l) => `<tr><td class="mono">${esc(l.instalacao)}</td><td>${esc(l.apelido)}</td><td>${esc(l.distribuidora)}</td><td class="num">${kwh(l.compensavelKwhMes)}</td><td class="num">${kwh(l.saldoKwh)}</td><td title="${esc(l.motivoTexto)}">${situacaoCurta(l.motivoTexto)}</td></tr>`)
     .join('')}</tbody></table></div>`;
@@ -1070,7 +1072,8 @@ async function carregarDuplicados() {
 function telaDuplicados(el) {
   const r = state.res;
   const lista = duplicadosNaFoto();
-  const hist = new Map((state.duplicados?.abertas || []).map((d) => [d.chave, d]));
+  // o histórico (desde quando, corrigidas) é da carteira simulada: planilha importada não tem
+  const hist = importada() ? null : new Map((state.duplicados?.abertas || []).map((d) => [d.chave, d]));
   const corrigidas = state.duplicados?.corrigidas || [];
   const data = (iso) => (iso ? new Date(iso).toLocaleDateString('pt-BR') : '—');
   const fica = (d) => {
@@ -1080,13 +1083,13 @@ function telaDuplicados(el) {
   const usinasTxt = (us) => us.map((u) => `${esc(u.nome)} <span class="note">(${nf2.format(u.pct)}%)</span>`).join('<br>');
   el.innerHTML = `
     <div class="card"><div class="card-h"><h2>Abertas${ajuda(`UCs com rateio em mais de uma usina na foto de ${compBR(r.competencia)}. A ferramenta só lê a base: aponta a duplicidade e acompanha a correção, que é feita na base. No novo rateio a UC fica numa usina só (motivo "Atendida pela usina X").`)}</h2><span class="count ${lista.length ? 'alerta' : ''}">${nf0.format(lista.length)}</span></div>
-    ${lista.length ? `<div class="table-wrap" style="max-height:520px"><table class="grid"><thead><tr><th>Instalação</th><th title="Usinas na base (% atual)">Na base</th><th title="Usina onde a UC fica no novo rateio">Fica em</th><th>Desde</th><th>Situação</th></tr></thead><tbody>${lista
-      .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${fica(d)}</td><td>${data(hist.get(d.chave)?.primeiraVez)}</td><td><span class="pill alerta" title="Corrigir o cadastro na base">⚠ Corrigir</span></td></tr>`)
-      .join('')}</tbody></table></div>` : '<div class="card-b muted">Nenhuma</div>'}</div>
+    ${lista.length ? `<div class="table-wrap" style="max-height:520px"><table class="grid"><thead><tr><th>Instalação</th><th title="Usinas na base (% atual)">Na base</th><th title="Usina onde a UC fica no novo rateio">Fica em</th>${hist ? '<th>Desde</th>' : ''}<th>Situação</th></tr></thead><tbody>${lista
+      .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${fica(d)}</td>${hist ? `<td>${data(hist.get(d.chave)?.primeiraVez)}</td>` : ''}<td><span class="pill alerta" title="Corrigir o cadastro na base">⚠ Corrigir</span></td></tr>`)
+      .join('')}</tbody></table></div>` : '<div class="card-b muted">Nenhuma</div>'}</div>${!hist ? '' : `
     <div class="card" style="margin-top:14px"><div class="card-h"><h2>Corrigidas${ajuda('Sumiram da foto da base nos últimos 90 dias.')}</h2><span class="count">${nf0.format(corrigidas.length)}</span></div>
     ${corrigidas.length ? `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Estava em</th><th>Aberta</th><th>Corrigida</th></tr></thead><tbody>${corrigidas
       .map((d) => `<tr><td class="mono">${esc(d.instalacao)}</td><td class="wrap">${usinasTxt(d.usinas)}</td><td>${data(d.primeiraVez)}</td><td><span class="pill ok">✓ ${data(d.corrigidaEm)}</span></td></tr>`)
-      .join('')}</tbody></table></div>` : `<div class="card-b muted">${state.duplicados?.erro ? `Histórico indisponível: ${esc(state.duplicados.erro)}` : `Nenhuma${ajuda(state.aferi ? 'Cada rateio gerado confere a foto e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).')}`}</div>`}</div>`;
+      .join('')}</tbody></table></div>` : `<div class="card-b muted">${state.duplicados?.erro ? `Histórico indisponível: ${esc(state.duplicados.erro)}` : `Nenhuma${ajuda(state.aferi ? 'Cada rateio gerado confere a foto e marca aqui o que foi corrigido.' : 'O histórico de correções aparece com os dados da base (admin da Aferi).')}`}</div>`}</div>`}`;
 }
 
 function dados(el) {
@@ -1484,7 +1487,8 @@ async function carregarAferi(comp, params, valido = () => true) {
   try {
     const j = await api(`/api/admin/rateio-gd/entrada?competencia=${comp}&empresa=${encodeURIComponent(empresa)}`);
     if (!vale()) return null;
-    pintarEmpresas(j.empresas);
+    if (Array.isArray(j.empresas)) state.empresas = j.empresas;
+    pintarCarteira();
     // sem foto até esta competência: mantém a foto que já estava na tela (só atualiza a lista)
     if (!j.entrada || !j.entrada.ucs.length) { state.banco = state.fonte === 'base' && state.banco ? { ...state.banco, disponiveis: j.disponiveis } : j; return false; }
     state.banco = j;
@@ -1498,17 +1502,21 @@ async function carregarAferi(comp, params, valido = () => true) {
     return false;
   }
 }
-/** Seletor de empresa: as empresas com UCs guardadas na foto (a escolhida fica mesmo sem dados). */
-function pintarEmpresas(lista) {
-  const sel = $('#empresa');
-  if (!sel || !Array.isArray(lista)) return;
+/** De quem é a carteira na tela, no seletor e na caixa do topo: a empresa (as com UCs guardadas na foto; a escolhida fica
+ *  mesmo sem dados) ou a planilha importada, que é a opção de valor vazio. */
+function pintarCarteira() {
+  const imp = importada(), sel = $('#empresa'), caixa = $('.oh-emp > div'), lista = state.empresas;
+  if (caixa) caixa.innerHTML = imp ? `<small>planilha importada</small><strong title="${esc(state.arquivo)}">${esc(state.arquivo)}</strong>` : '<small>empresa padrão</small><strong>ALFA (fictícia)</strong>';
+  if (!sel || !lista) return;
   const opts = lista.map((e) => [e.nome, `${e.nome} (${nf0.format(e.usinas)})`]);
   if (!opts.some(([v]) => v === state.empresa) && state.empresa !== '*') opts.unshift([state.empresa, `${state.empresa} (0)`]);
   if (lista.length > 1) opts.push(['*', `Todas (${nf0.format(lista.reduce((a, e) => a + e.usinas, 0))})`]);
-  sel.innerHTML = opts.map(([v, n]) => `<option value="${esc(v)}" ${v === state.empresa ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  if (imp) opts.unshift(['', `Planilha (${nf0.format(state.entrada.usinas.length)})`]);
+  sel.innerHTML = opts.map(([v, n]) => `<option value="${esc(v)}" ${v === (imp ? '' : state.empresa) ? 'selected' : ''}>${esc(n)}</option>`).join('');
 }
 async function trocarEmpresa(e) {
-  if (coletando) { toast('Aguarde o rateio terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
+  if (coletando) { toast('Aguarde o rateio terminar para trocar de empresa.'); return pintarCarteira(); }
+  if (importada() && !confirm('Sair da planilha importada? Ela não fica guardada: para voltar, importe de novo.')) return pintarCarteira();
   state.empresa = e;
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
   if (importada()) return apagarImportada();
