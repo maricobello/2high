@@ -205,10 +205,12 @@ const RESSALVAS = {
   P13: ['info', 'Instalação escrita de jeitos diferentes: é uma UC só'],
   P14: ['alerta', 'UC nova repetida, ou que já está em uma usina: contada uma vez'],
   P15: ['alerta', 'UC nova sem distribuidora: ficou de fora, não dá para saber a concessão'],
+  P16: ['alerta', 'Linhas não somam o total da planilha: confira se o arquivo está inteiro'],
 };
 /** Falam das UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12'];
 const SEM_RESSALVA = { L: ['L00', 'Nenhum dado pessoal nos campos usados', PESSOA], P: ['P00', 'Planilha importada lida por inteiro', ''] };
+const inteiro = (v) => Math.round(v).toLocaleString('pt-BR');
 const reais = (v) => `R$ ${v.toFixed(2).replace('.', ',')}`;
 const lista = (v, max) => v.slice(0, max).join(', ') + (v.length > max ? ` e mais ${v.length - max}` : '');
 /** Junta o que foi apontado por código e lugar. `anteriores` = ressalvas de um JSON que o app exportou: continuam valendo. */
@@ -270,6 +272,27 @@ const SEM_NOME = 'usina com nome de pessoa';
 const CODIGO = /^(?=.*\d)[\w./-]{1,20}$/;
 /** No lugar do id de uma usina de pessoa física: as UCs que apontam para ela também saem. */
 const FISICA = 'pessoa física';
+/** Instalação da linha. Vazia na de total, mesmo com a contagem de UCs no lugar dela. */
+const instalacaoDaLinha = (l) => { const v = identificador(l.v('instalacao')); return /\d/.test(v) && !ehTotal(l.v('usinaId')) ? v : ''; };
+/** O export termina com o total: linhas que não somam isso são arquivo cortado (uma página só, linha apagada). Volta as
+ *  colunas que não batem. Subtotal não conta; com vários totais, vale o "geral". */
+function totalQueNaoBate(aba) {
+  const diz = (l, palavra) => Object.values(l.cel).some((v) => ehTotal(v) && palavra.test(semAcento(v)));
+  const linhas = [], totais = [];
+  for (const l of aba.linhas) {
+    if (instalacaoDaLinha(l) || !diz(l, /tota/)) linhas.push(l);
+    else if (!diz(l, /^sub/)) totais.push(l);
+  }
+  const total = totais.length > 1 ? totais.find((l) => diz(l, /gera/)) : totais[0];
+  const folga = 1 + 2 * Math.sqrt(linhas.length); // células arredondadas
+  return ['saldoKwh', 'compensavelKwhMes'].flatMap((campo) => {
+    const escrito = total && lerNumero(total.v(campo));
+    if (!escrito) return [];
+    const valores = linhas.map((l) => lerNumero(l.v(campo)) ?? 0), soma = (f) => Math.abs(valores.reduce((s, v) => s + f(v), 0));
+    const bate = [Number, Math.abs].some((sinal) => Math.abs(soma(sinal) - Math.abs(escrito)) <= folga); // a base tira o sinal do saldo
+    return bate ? [] : [{ linha: total, campo, soma: soma(Math.abs), total: escrito }];
+  });
+}
 
 /**
  * Tabelas de usinas e de UCs → entrada do motor, conferida e sem dado pessoal. O que entrou com ressalva volta em
@@ -296,8 +319,9 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     if (cheias.length && !cheias.some(ehTotal)) conf.anotar('P03', `${aba.rotulo}:`, l.n);
     return false;
   })));
+  for (const x of tabUcs.flatMap(totalQueNaoBate)) conf.anotar('P16', lugar(x.linha, x.campo), 0, `soma ${inteiro(x.soma)}, total ${inteiro(x.total)}`);
   const linhasUsina = identificadas(tabUsinas, (l) => identificador(l.v('id')) || identificador(l.v('nome')));
-  const linhasUc = identificadas(tabUcs, (l) => { const v = identificador(l.v('instalacao')); return /\d/.test(v) ? v : ''; });
+  const linhasUc = identificadas(tabUcs, instalacaoDaLinha);
   if (!linhasUc.length) throw new Error(`nenhuma UC preenchida em ${tabUcs[0].rotulo}`);
   if (!tabUsinas.length) throw new ErroSemUsinas([...citadas(linhasUc).values()]);
 

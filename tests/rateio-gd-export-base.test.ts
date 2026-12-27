@@ -319,6 +319,75 @@ describe("export da base: arquivo de texto (.csv, ou tabela HTML com nome .xls)"
   });
 });
 
+describe("export da base: a linha de total confere o arquivo", () => {
+  /** O export com as linhas de UC e de total dadas. */
+  const com = (linhas: Aba, ...totais: Aba) => [...exportBase().slice(0, 3), ...linhas, ...totais];
+  const linhas = () => exportBase().slice(3, 6);
+  const TOTAL = exportBase()[6];
+  const total = (nome: string, saldo: Celula, compensavel: Celula) => [nome, "", "", "", "", "", saldo, compensavel, "", ""];
+  const P16 = (c: Aba) => item(lerBase(c), "P16");
+
+  it("linhas que somam o total: nada a dizer", () => {
+    expect(P16(exportBase())).toBeUndefined();
+    expect(P16(com(linhas()))).toBeUndefined();
+  });
+
+  it("arquivo cortado: aponta a coluna, a soma e o total", () => {
+    expect(P16(com(linhas().slice(1), TOTAL))).toMatchObject({
+      severidade: "alerta", detalhe: "UCs (Unidade Rateio GD), Saldo kWh: soma 0, total 3.000 · UCs (Unidade Rateio GD), Consumo Compensável kWh: soma 2.100, total 3.301",
+    });
+  });
+
+  it("saldo negativo: o total vale com ou sem o sinal", () => {
+    const l = linhas();
+    l[1][6] = -500;
+    for (const saldo of [2500, 3500, "3.500,00", -2500]) expect(P16(com(l, total("Totais", saldo, 3300.5)))).toBeUndefined();
+    expect(P16(com(l, total("Totais", 4000, 3300.5)))?.detalhe).toBe("UCs (Unidade Rateio GD), Saldo kWh: soma 3.500, total 4.000");
+  });
+
+  it("conta o que está no arquivo, com as linhas que ficam fora do cálculo", () => {
+    const l = linhas();
+    l[1][2] = ""; // sem instalação
+    l[2][0] = "Usina sem dados";
+    expect(P16(com(l, TOTAL))).toBeUndefined();
+    const cpf = com(l, TOTAL).map((x, i) => [...x, ["", "", "CPF", "", "529.982.247-25"][i] ?? ""]);
+    expect(P16(cpf)).toBeUndefined();
+  });
+
+  it("células arredondadas não são arquivo cortado", () => {
+    const l = Array.from({ length: 400 }, (_, i) => [CEDRO, i, `7${1000 + i}`, "LOJA", "B3", 0.25, 100, 50, 0, 0]);
+    expect(P16(com(l, total("Totais", 40000 + 400 * 0.05, 20000 - 400 * 0.05)))).toBeUndefined();
+    expect(P16(com(l.slice(1), total("Totais", 40000, 20000)))?.detalhe).toBe("UCs (Unidade Rateio GD), Saldo kWh: soma 39.900, total 40.000 · UCs (Unidade Rateio GD), Consumo Compensável kWh: soma 19.950, total 20.000");
+  });
+
+  it("subtotal não é o total; com vários, vale o geral; sem saber qual, não diz nada", () => {
+    const [um, dois, tres] = linhas();
+    const porUsina = [um, dois, total("Subtotal", 3000, 2100.5), tres, total("Subtotal", 0, 1200)];
+    expect(P16(com(porUsina))).toBeUndefined();
+    expect(P16(com(porUsina, total("Total geral", 3000, 3300.5)))).toBeUndefined();
+    expect(P16(com(porUsina, total("Total geral", 3000, 9999)))?.detalhe).toBe("UCs (Unidade Rateio GD), Consumo Compensável kWh: soma 3.301, total 9.999");
+    expect(P16(com([um, dois, total("Total", 3000, 2100.5), tres], total("Total", 0, 1200)))).toBeUndefined();
+  });
+
+  it("total sem número não confere nada", () => {
+    expect(P16(com(linhas(), ["Totais"]))).toBeUndefined();
+    expect(P16(com(linhas(), total("Totais", "", "-")))).toBeUndefined();
+    expect(P16(com(linhas(), total("Totais", "#REF!", "ver aba")))).toBeUndefined();
+  });
+
+  it("total com a contagem de UCs na coluna da instalação não é UC", () => {
+    const r = lerBase(com(linhas(), ["Totais", 3, 3, 3, "", 200, 3000, 3300.5, "", ""]));
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["1.234.567.890-12", "22.222-2", "33.333-3"]);
+    expect([item(r, "P11"), item(r, "P16")]).toEqual([undefined, undefined]);
+  });
+
+  it("cada arquivo confere com o próprio total", () => {
+    const a = com(linhas().slice(0, 2), total("Totais", 3000, 2100.5)), b = com(linhas().slice(2), total("Totais", 0, 5000));
+    const r = lerPlanilha([{ nome: "sul.xlsx", abas: [{ nome: "Rateio", matriz: a }] }, { nome: "rio.xlsx", abas: [{ nome: "Rateio", matriz: b }] }, { nome: "usinas.xlsx", abas: [{ nome: "Usinas", matriz: usinas() }] }], COMP);
+    expect(item(r, "P16")?.detalhe).toBe("UCs (rio.xlsx), Consumo Compensável kWh: soma 1.200, total 5.000");
+  });
+});
+
 describe("foto vigente: o rateio em vigor, como está na planilha", () => {
   const titular = (c: Aba, ...docs: string[]): Aba => c.map((l, i) => [...l, i === 2 ? "CNPJ" : (docs[i - 3] ?? "")]);
   const ALFA = "12.345.678/0001-95";
