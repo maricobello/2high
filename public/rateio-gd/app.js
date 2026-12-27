@@ -291,7 +291,7 @@ function render() {
       <div class="actions">
         <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
           <div class="dropdown-menu" id="ddExportMenu" role="menu">
-            <button role="menuitem" data-exp="dossie" title="Prontuário: atual × clássico × otimizado, gráficos e conduta">Dossiê (PDF)</button>
+            <button role="menuitem" data-exp="dossie" title="Prontuário: rateio atual × fórmula clássica × método otimizador, gráficos e conduta">Dossiê (PDF)</button>
             <button role="menuitem" data-exp="planilha" title="Resumo · Análise do Rateio (com filtro) · Notas · Validação">Planilha (Excel)</button>
             <button role="menuitem" data-exp="distribuidora" title="Uma aba por usina: instalação e percentual">Distribuidora (Excel)</button>
             <button role="menuitem" data-exp="json" title="Resultado completo, para integração e auditoria">JSON</button>
@@ -1900,7 +1900,7 @@ const STACK = [
     ...(window.RGD_OFFLINE ? [] : [
       ['Servidor MCP', 'Model Context Protocol (mcp-handler da Vercel + SDK oficial v2, Streamable HTTP) em /api/mcp: o Claude consulta a carteira, o rateio da competência, a curva de agressoras e cada usina, com chave própria.'],
     ]),
-    ['Dossiê em PDF (prontuário)', 'jsPDF + jsPDF-AutoTable no navegador, com a fonte Geist embutida: texto e gráficos vetoriais (selecionáveis), atual × fórmula clássica × otimizado, classificação de risco, exames com valor de referência, previsões e conduta.'],
+    ['Dossiê em PDF (prontuário)', 'jsPDF + jsPDF-AutoTable no navegador, com a fonte Geist embutida: texto e gráficos vetoriais (selecionáveis), rateio atual × fórmula clássica × método otimizador, classificação de risco, exames com valor de referência, previsões e conduta.'],
     ...(window.RGD_OFFLINE
       ? [['Aplicativo offline', 'Executável único (Rust) que serve as telas só neste computador (127.0.0.1) e abre uma janela InPrivate do Edge: ao fechar, nada fica gravado, nem os rateios salvos. Carteira simulada, previsão e motor rodam aqui mesmo. Sem internet, sem login e sem o conector do Claude.']]
       : [
@@ -1919,7 +1919,7 @@ const FERRAMENTAS_MCP = [
   ['rateio_da_competencia', 'rateio da competência pelas regras do rateio, atual × novo, nos dois métodos'],
   ['usinas_agressoras', 'curva ABC da perda evitável, economia do novo rateio e ações por usina'],
   ['detalhe_usina', 'UCs da usina com ação, motivo e percentual atual → novo'],
-  ['dossie_pdf', 'prontuário executivo em PDF (atual × clássico × otimizado)'],
+  ['dossie_pdf', 'prontuário executivo em PDF (rateio atual × fórmula clássica × método otimizador)'],
   ['rateios_salvos', 'histórico de rateios salvos'],
 ];
 async function abrirClaude() {

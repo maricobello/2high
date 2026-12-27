@@ -114,6 +114,19 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(daPlanilha).not.toMatch(/média da base|foto da base|lidos? da base|dados da base|histórico de injeção da base/);
   });
 
+  it("chama o método pelo nome do que foi calculado: com o personalizado, o PDF não fala em otimizado", async () => {
+    const lib = { jsPDF, autoTable, fontes: { regular: fonte("Geist-Regular.ttf"), negrito: fonte("Geist-SemiBold.ttf") } };
+    const texto = async (res: object, alt: object) => (await textoDoPdf(montarDossie(lib, { res, alt, empresa: "ALFA" }))).text.replace(/\s+/g, " ");
+    const pe = JSON.parse(calcularRateio(JSON.stringify({ ...entrada, params: { ...entrada.params, metodo: "personalizado" } })));
+    for (const t of [await texto(pe, cl), await texto(cl, pe)]) {
+      expect(t.match(/.{40}\botim(iz|\.).{20}/i)?.[0]).toBeUndefined();
+      for (const s of ["(fórmula clássica e personalizado)", "% no personalizado", "person. ", "Novo · personalizado", "Novo rateio personalizado: saldo", "método personalizado ("]) expect(t).toContain(s);
+    }
+    const comOtimizado = await texto(ot, cl);
+    expect(comOtimizado.match(/.{40}\bperson(aliz|\.).{20}/i)?.[0]).toBeUndefined();
+    for (const s of ["(fórmula clássica e otimizado)", "Novo rateio otimizado: saldo", "método otimizado ("]) expect(comOtimizado).toContain(s);
+  });
+
   it("as propriedades do arquivo não citam a empresa fictícia", async () => {
     const doc = montarDossie({ jsPDF, autoTable, fontes: { regular: fonte("Geist-Regular.ttf"), negrito: fonte("Geist-SemiBold.ttf") } }, { res: cl, alt: ot, origem: "Importado: carteira.xlsx", importada: true });
     const { info } = (await (await getDocumentProxy(new Uint8Array(doc.output("arraybuffer")))).getMetadata()) as { info: any };

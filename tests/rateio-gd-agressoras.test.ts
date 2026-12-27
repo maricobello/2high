@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { acoesDaUsina, curvaAgressoras, referenciasDeTarifa, tarifaDaUc } from "../public/rateio-gd/agressoras.js";
 import { calcularRateio, gerarDemo, initSync } from "../public/rateio-gd/pkg/rateio_core.js";
 
-type Item = { id: string; classe: string; perdaAtualRs: number; perdaNovoRs: number; recuperavelRs: number; acumulado: number; acoes: { regra: string }[]; tarifaEstimada: boolean };
+type Item = { id: string; classe: string; perdaAtualRs: number; perdaNovoRs: number; recuperavelRs: number; acumulado: number; acoes: { regra: string; texto: string }[]; tarifaEstimada: boolean };
 type Curva = { itens: Item[]; total: { perdaAtualRs: number; perdaNovoRs: number; perdaAltRs: number | null; recuperavelRs: number }; concentracao: { usinasA: number; fracaoPerda: number }; metodoMelhor: string | null };
 
 let demo: Record<string, unknown>;
@@ -113,6 +113,13 @@ describe("conta conferível à mão", () => {
     expect(regras("1")).toEqual(expect.arrayContaining(["performance"]));
     // U2: carga 60% < 90%, saldo 2000 > 12 × 100, sobra 300 > 5% de 1000, 50 sem crédito > 5% de 600, sem distribuidora
     expect(regras("2")).toEqual(["carga", "saldo", "sobra", "descoberto", "cadastro"]);
+  });
+
+  it("consumo sem crédito: na fórmula clássica, o personalizado resolve; com um otimizador em uso, só liberando UCs", () => {
+    const texto = (metodo: string) => (curvaAgressoras({ ...base, params: { ...base.params, metodo } }) as Curva).itens.find((x) => x.id === "2")!.acoes.find((a) => a.regra === "descoberto")!.texto;
+    expect(texto("classico")).toBe("0,1 MWh/mês de consumo sem crédito: usar o método personalizado ou liberar UCs para outra usina da concessão.");
+    expect(texto("personalizado")).toBe("0,1 MWh/mês de consumo sem crédito: liberar UCs para outra usina da concessão.");
+    expect(texto("otimizado")).toBe(texto("personalizado"));
   });
 
   it("sem tarifa na usina usa a mediana geral e marca como estimada", () => {

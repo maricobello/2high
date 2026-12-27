@@ -213,7 +213,7 @@ export function curvaAgressoras(r, alt = null) {
     // então o sem crédito da usina sozinho não mede caixa; a economia de caixa fica no total)
     item.recuperavelRs = item.perdaAtualRs - item.perdaNovoRs;
     item.recuperavelAltRs = ma ? item.perdaAtualRs - item.perdaAltRs : null;
-    item.acoes = acoesDaUsina(u, item, { cargaMin, perfMin, mesesSaldo });
+    item.acoes = acoesDaUsina(u, item, { cargaMin, perfMin, mesesSaldo, metodo: r.params?.metodo });
     return item;
   });
 
@@ -257,7 +257,7 @@ const fmtTarifa = (t) => `R$ ${(t || 0).toLocaleString('pt-BR', { minimumFractio
 const fmtMwh = (k) => `${(k / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MWh`;
 
 /** Ações da usina pelas regras do rateio (lista fechada), da mais importante para a menos. */
-export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo = 12 } = {}) {
+export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo = 12, metodo = '' } = {}) {
   const out = [];
   if (u.contratadaKwhMes > 0 && u.performance < perfMin)
     out.push({ regra: 'performance', texto: `Performance ${fmtPct(u.performance)} < ${fmtPct(perfMin)}: carga limitada a ${fmtPct(cargaMin)} e UCs sem saldo liberadas; cobrar da geradora ${fmtMwh(it.naoEntregueKwh)}/mês não entregues.` });
@@ -268,7 +268,7 @@ export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo 
   if (it.injetadaKwh > 0 && it.sobraNovoKwh > 0.05 * it.injetadaKwh)
     out.push({ regra: 'sobra', texto: `Ainda sobram ${fmtMwh(it.sobraNovoKwh)}/mês de crédito no novo rateio: incluir UCs sem saldo (base de faturas do mês).` });
   if (it.descobertoNovoKwh > 0.05 * Math.max(1, u.compensavelNovoKwh || 0))
-    out.push({ regra: 'descoberto', texto: `${fmtMwh(it.descobertoNovoKwh)}/mês de consumo sem crédito: aumentar o rateio das UCs descobertas (método otimizado).` });
+    out.push({ regra: 'descoberto', texto: `${fmtMwh(it.descobertoNovoKwh)}/mês de consumo sem crédito: ${metodo === 'classico' ? 'usar o método personalizado ou ' : ''}liberar UCs para outra usina da concessão.` });
   if (!it.distribuidora)
     out.push({ regra: 'cadastro', texto: 'Sem distribuidora na base: a usina fica fora de transferências; corrigir o cadastro.' });
   if (it.ucsTarifaCorrigida > 0)

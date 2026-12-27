@@ -224,7 +224,7 @@ export function registrarFerramentas(server: Servidor) {
     {
       title: "Dossiê executivo em PDF (prontuário do rateio)",
       description:
-        "Gera o prontuário do rateio em PDF com os dados guardados: indicadores do rateio atual, da fórmula clássica e do otimizado lado a lado, classificação de risco por usina, gráficos (saldo projetado, consumo sem crédito, carga, performance, curva ABC, previsão de injeção), hipóteses diagnósticas, conduta e prognóstico. Devolve o link de download (abre para quem está logado no admin da Aferi) e o resumo do documento.",
+        "Gera o prontuário do rateio em PDF com os dados guardados: indicadores do rateio atual, da fórmula clássica e do método otimizador lado a lado, classificação de risco por usina, gráficos (saldo projetado, consumo sem crédito, carga, performance, curva ABC, previsão de injeção), hipóteses diagnósticas, conduta e prognóstico. Devolve o link de download (abre para quem está logado no admin da Aferi) e o resumo do documento.",
       inputSchema: z.object({ competencia: COMP, empresa: EMPRESA, metodo: METODO }),
       annotations: leitura,
     },

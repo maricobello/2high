@@ -2,7 +2,7 @@
 // risco, sinais vitais, exames (indicadores com valor de referência), exames de imagem (gráficos
 // em fundo branco, sem enfeites), hipóteses diagnósticas, conduta, evolução e prognóstico.
 // Módulo puro (sem DOM): recebe jsPDF, autoTable e as fontes; usado pela tela e pelos testes.
-// Três cenários lado a lado: rateio atual (base), novo pela fórmula clássica e novo otimizado.
+// Três cenários lado a lado: rateio atual (base), novo pela fórmula clássica e novo por um método otimizador.
 import { curvaAgressoras } from './agressoras.js';
 import { escala } from './eixo.js';
 import { plural } from './texto.js';
@@ -21,8 +21,10 @@ const hex = (h) => [0, 2, 4].map((i) => parseInt(h.replace('#', '').slice(i, i +
 // paleta validada (3 primeiras posições da paleta categórica de referência)
 const SERIE = { atual: hex('#257de0'), classico: hex('#f47230'), otimizado: hex('#00b894') };
 const NOME_SERIE = { atual: 'Rateio atual', classico: 'Novo · fórmula clássica', otimizado: 'Novo · otimizado' };
-// o slot "otimizado" mostra o método otimizador em uso ou comparado (otimizado ou personalizado)
-const rotuloOt = (m) => (m === 'personalizado' ? 'Novo · personalizado' : 'Novo · otimizado');
+// o lugar "otimizado" é do método otimizador em uso ou comparado: no app são dois botões, e o texto diz qual deles é
+const nomeDoOtimizador = (r) => (r?.params?.metodo === 'personalizado' ? 'personalizado' : 'otimizado');
+const ABREV = { personalizado: 'person.', otimizado: 'otim.' };
+const maiuscula = (s) => s[0].toUpperCase() + s.slice(1);
 const C = {
   tinta: [25, 25, 25],
   mudo: [102, 102, 102],
@@ -79,7 +81,7 @@ export function numeroProntuario(res, empresa) {
 export function cenarios(res, alt) {
   const emUso = res.params?.metodo === 'classico' ? 'classico' : 'otimizado';
   const ot = emUso === 'otimizado' ? res : alt || null;
-  NOME_SERIE.otimizado = rotuloOt(ot?.params?.metodo);
+  NOME_SERIE.otimizado = `Novo · ${nomeDoOtimizador(ot)}`;
   return { emUso, cl: emUso === 'classico' ? res : alt || null, ot };
 }
 
@@ -116,6 +118,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', impo
   const onde = importada ? 'planilha' : 'base', novasDe = importada ? 'planilha' : 'base de faturas';
   const p = res.params || {};
   const { emUso, cl, ot } = cenarios(res, alt);
+  const nomeOt = nomeDoOtimizador(ot);
   const ka = res.kpis;
   const kc = cl?.kpis || null;
   const ko = ot?.kpis || null;
@@ -149,7 +152,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', impo
     { cod: 'GD-03', nome: 'Saldo acumulado acima do limite', criterio: `saldo > ${p.saldoMesesMax ?? 12} meses de consumo`, n: motivosZerar.saldoAcimaLimite?.ucs || 0, un: 'UCs', triagem: motivosZerar.saldoAcimaLimite ? 'amarelo' : 'azul', conduta: `Zerar as UCs para consumirem o próprio saldo (${mwh(motivosZerar.saldoAcimaLimite?.saldoKwh || 0)} MWh em estoque).` },
     { cod: 'GD-04', nome: 'UC em duas usinas', criterio: 'mesma instalação com rateio em 2 usinas', n: motivosZerar.duplicidade?.ucs || 0, un: 'UCs', triagem: motivosZerar.duplicidade ? 'amarelo' : 'azul', conduta: 'Manter a UC só em uma usina; a outra linha vai a zero com o motivo.' },
     { cod: 'GD-05', nome: 'Crédito sobrando no novo rateio', criterio: 'sobra > 5% da injetada', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'sobra')).length, un: 'usinas', triagem: 'verde', conduta: 'Incluir UCs sem saldo da base de faturas do mês.' },
-    { cod: 'GD-06', nome: 'Consumo sem crédito', criterio: 'consumo compensável sem crédito > 5%', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'descoberto')).length, un: 'usinas', triagem: 'verde', conduta: 'Aumentar o rateio das UCs descobertas (método otimizado) ou liberar UCs excedentes.' },
+    { cod: 'GD-06', nome: 'Consumo sem crédito', criterio: 'consumo compensável sem crédito > 5%', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'descoberto')).length, un: 'usinas', triagem: 'verde', conduta: `${emUso === 'classico' ? 'Usar o método personalizado ou liberar' : 'Liberar'} UCs para outra usina da concessão.` },
     { cod: 'GD-07', nome: `Tarifa implausível na ${onde}`, criterio: 'R$/kWh fora da faixa ou 3× a mediana', n: curva.total.ucsTarifaCorrigida || 0, un: 'UCs', triagem: curva.total.ucsTarifaCorrigida ? 'verde' : 'azul', conduta: 'No cálculo vale a mediana da distribuidora; conferir as faturas na base.' },
     { cod: 'GD-08', nome: 'Cadastro incompleto', criterio: 'usina sem distribuidora ou injetada sem fatura', n: itens.filter((x) => x.acoes.some((a) => a.regra === 'cadastro')).length + res.usinas.filter((u) => u.injetadaProxy).length, un: 'usinas', triagem: 'verde', conduta: 'Completar o cadastro na base (a usina fica fora de transferências).' },
     { cod: 'GD-09', nome: 'Erro de validação', criterio: 'checagens do lote', n: sev(res, 'erro'), un: 'erros', triagem: sev(res, 'erro') ? 'vermelho' : 'azul', conduta: 'Corrigir antes de enviar à distribuidora.' },
@@ -158,7 +161,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', impo
   const pjA = projecao(res);
   return {
     avisos: (avisos || []).map((a) => ({ usina: a.usina || '', texto: a.texto || String(a) })),
-    res, p, emUso, cl, ot, ka, kc, ko, curva, curvaCl, curvaOt, itens, porTriagem, perfBaixa, performance,
+    res, p, emUso, cl, ot, nomeOt, ka, kc, ko, curva, curvaCl, curvaOt, itens, porTriagem, perfBaixa, performance,
     abaixoAtual: abaixo(res, 'cargaAtual'), abaixoCl: abaixo(cl, 'cargaNova'), abaixoOt: abaixo(ot, 'cargaNova'),
     errosCl: sev(cl, 'erro'), errosOt: sev(ot, 'erro'), alertasCl: sev(cl, 'alerta'), alertasOt: sev(ot, 'alerta'),
     acoes, motivosZerar: Object.values(motivosZerar).sort((a, b) => b.ucs - a.ucs), problemas, naoEntregue,
@@ -474,12 +477,12 @@ export function exames(d) {
 
 // ------------------------------------------------------------------ folhas
 function folhaRosto(doc, d) {
-  const { ka, kc, ko, p, emUso } = d;
+  const { ka, kc, ko, p, emUso, nomeOt } = d;
   // cabeçalho grande
   doc.setFillColor(...C.cabeca);
   doc.rect(0, 0, W, 30, 'F');
   texto(doc, 'PRONTUÁRIO DO RATEIO GD', M, 12, { t: 15, b: true, cor: [255, 255, 255] });
-  texto(doc, 'Dossiê executivo · rateio atual × novo rateio (fórmula clássica e otimizado) · regras do rateio', M, 18.5, { t: 7.6, cor: [205, 225, 230] });
+  texto(doc, `Dossiê executivo · rateio atual × novo rateio (fórmula clássica e ${nomeOt}) · regras do rateio`, M, 18.5, { t: 7.6, cor: [205, 225, 230] });
   texto(doc, 'Nº DO PRONTUÁRIO', W - M, 10, { t: 5.8, b: true, cor: [205, 225, 230], align: 'right' });
   doc.setFont('courier', 'bold');
   doc.setFontSize(10.5);
@@ -541,11 +544,11 @@ function folhaRosto(doc, d) {
 
   // 3. sinais vitais
   y = titulo(doc, 3, 'Sinais vitais', y, 'novo rateio no método em uso; atual e outro método abaixo');
-  const kn = emUso === 'otimizado' ? ko : kc;
+  const kn = emUso === 'otimizado' ? ko : kc, abrevOt = ABREV[nomeOt];
   const vitais = [
-    ['Carga dos contratos', pct(kn?.cargaNova), `atual ${pct(ka.cargaAtual)} · ref. ≥ ${pct(p.cargaMinima ?? 0.9)}`, `cláss. ${pct(kc?.cargaNova)} · otim. ${pct(ko?.cargaNova)}`],
-    ['Eficiência do crédito', pct(kn?.eficienciaNova), `atual ${pct(ka.eficienciaAtual)}`, `cláss. ${pct(kc?.eficienciaNova)} · otim. ${pct(ko?.eficienciaNova)}`],
-    [`Saldo em ${p.horizonteMeses ?? 6} meses`, `${mwh(kn?.saldoFimUniversoNovoKwh)} MWh`, `atual ${mwh(ka.saldoFimUniversoAtualKwh)} MWh`, `cláss. ${mwh(kc?.saldoFimUniversoNovoKwh)} · otim. ${mwh(ko?.saldoFimUniversoNovoKwh)}`],
+    ['Carga dos contratos', pct(kn?.cargaNova), `atual ${pct(ka.cargaAtual)} · ref. ≥ ${pct(p.cargaMinima ?? 0.9)}`, `cláss. ${pct(kc?.cargaNova)} · ${abrevOt} ${pct(ko?.cargaNova)}`],
+    ['Eficiência do crédito', pct(kn?.eficienciaNova), `atual ${pct(ka.eficienciaAtual)}`, `cláss. ${pct(kc?.eficienciaNova)} · ${abrevOt} ${pct(ko?.eficienciaNova)}`],
+    [`Saldo em ${p.horizonteMeses ?? 6} meses`, `${mwh(kn?.saldoFimUniversoNovoKwh)} MWh`, `atual ${mwh(ka.saldoFimUniversoAtualKwh)} MWh`, `cláss. ${mwh(kc?.saldoFimUniversoNovoKwh)} · ${abrevOt} ${mwh(ko?.saldoFimUniversoNovoKwh)}`],
     ['Performance da carteira', pct(d.performance), `ref. ≥ ${pct(p.performanceMinima ?? 0.8)}`, `${d.perfBaixa} usina(s) abaixo`],
   ];
   const vw = (CW - 3 * 2.5) / 4;
@@ -613,13 +616,13 @@ export function prognostico(d) {
   const out = [];
   if (pjA) out.push({ k: 'atual', s: `Mantido o rateio atual: o saldo vai de ${mwh(pjA.aberturaAtualKwh)} para ${mwh(fim(pjA, 'saldoAtualKwh'))} MWh; ${mwh(ka.sobraAtualKwh)} MWh de crédito sobram e ${mwh(ka.descobertoAtualKwh)} MWh de consumo ficam sem crédito no período.` });
   if (pjCl && kc) out.push({ k: 'classico', s: `Novo rateio pela fórmula clássica: saldo de ${mwh(pjCl.aberturaNovoKwh)} para ${mwh(fim(pjCl, 'saldoNovoKwh'))} MWh; sobra ${mwh(kc.sobraNovoKwh)} MWh e consumo sem crédito ${mwh(kc.descobertoNovoKwh)} MWh; eficiência ${pct(kc.eficienciaNova)}.` });
-  if (pjOt && ko) out.push({ k: 'otimizado', s: `Novo rateio otimizado: saldo de ${mwh(pjOt.aberturaNovoKwh)} para ${mwh(fim(pjOt, 'saldoNovoKwh'))} MWh; sobra ${mwh(ko.sobraNovoKwh)} MWh e consumo sem crédito ${mwh(ko.descobertoNovoKwh)} MWh; eficiência ${pct(ko.eficienciaNova)}.` });
+  if (pjOt && ko) out.push({ k: 'otimizado', s: `Novo rateio ${d.nomeOt}: saldo de ${mwh(pjOt.aberturaNovoKwh)} para ${mwh(fim(pjOt, 'saldoNovoKwh'))} MWh; sobra ${mwh(ko.sobraNovoKwh)} MWh e consumo sem crédito ${mwh(ko.descobertoNovoKwh)} MWh; eficiência ${pct(ko.eficienciaNova)}.` });
   if (kc && ko) {
     const dif = ko.eficienciaNova - kc.eficienciaNova;
     const rec = Math.abs(dif) < 1e-4
       ? 'Os dois métodos aproveitam o crédito igualmente: a fórmula clássica, a da planilha de rateio, basta.'
       : dif > 0
-        ? `Recomendado: método otimizado, ${N1.format(dif * 100)} p.p. a mais de crédito aproveitado com as mesmas UCs, ações e regras do rateio${kc.descobertoNovoKwh - ko.descobertoNovoKwh >= 500 ? ` (${mwh(kc.descobertoNovoKwh - ko.descobertoNovoKwh)} MWh a menos de consumo sem crédito)` : ''}${kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh >= 500 ? `; ${mwh(kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh)} MWh a menos de saldo parado` : ''}.`
+        ? `Recomendado: método ${d.nomeOt}, ${N1.format(dif * 100)} p.p. a mais de crédito aproveitado com as mesmas UCs, ações e regras do rateio${kc.descobertoNovoKwh - ko.descobertoNovoKwh >= 500 ? ` (${mwh(kc.descobertoNovoKwh - ko.descobertoNovoKwh)} MWh a menos de consumo sem crédito)` : ''}${kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh >= 500 ? `; ${mwh(kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh)} MWh a menos de saldo parado` : ''}.`
         : `Recomendado: fórmula clássica, ${N1.format(-dif * 100)} p.p. a mais de crédito aproveitado nestes dados.`;
     out.push({ k: null, s: rec });
   }
@@ -628,20 +631,20 @@ export function prognostico(d) {
 
 /** Frases do resumo executivo (só fatos do cálculo, sem promessa). */
 export function resumoExecutivo(d) {
-  const { ka, kc, ko, p, curva, emUso } = d;
+  const { ka, kc, ko, p, curva, emUso, nomeOt } = d;
   const hz = p.horizonteMeses ?? 6;
   const out = [];
   out.push(`Carteira com ${plural(d.res.usinas.length, 'usina')} e ${plural(ka.ucsAtual, 'UC')} no rateio atual: ${mwh(ka.contratadaKwhMes)} MWh/mês contratados e ${mwh(ka.injetadaKwhMes)} MWh/mês injetados (performance ${pct(d.performance)}; ${d.perfBaixa} usina(s) abaixo de ${pct(p.performanceMinima ?? 0.8)}).`);
-  out.push(`Carga dos contratos: ${pct(ka.cargaAtual)} no rateio atual, ${pct(kc?.cargaNova)} na fórmula clássica e ${pct(ko?.cargaNova)} no otimizado. Usinas abaixo do mínimo de ${pct(p.cargaMinima ?? 0.9)}: ${f0(d.abaixoAtual)} hoje e ${f0(emUso === 'otimizado' ? d.abaixoOt : d.abaixoCl)} no novo rateio.`);
+  out.push(`Carga dos contratos: ${pct(ka.cargaAtual)} no rateio atual, ${pct(kc?.cargaNova)} na fórmula clássica e ${pct(ko?.cargaNova)} no ${nomeOt}. Usinas abaixo do mínimo de ${pct(p.cargaMinima ?? 0.9)}: ${f0(d.abaixoAtual)} hoje e ${f0(emUso === 'otimizado' ? d.abaixoOt : d.abaixoCl)} no novo rateio.`);
   if (kc && ko) {
     const melhor = ko.eficienciaNova > kc.eficienciaNova + 1e-4 ? 'otimizado' : kc.eficienciaNova > ko.eficienciaNova + 1e-4 ? 'classico' : null;
-    out.push(`Eficiência do crédito: ${pct(ka.eficienciaAtual)} hoje, ${pct(kc.eficienciaNova)} na fórmula clássica e ${pct(ko.eficienciaNova)} no otimizado${melhor ? `; o ${melhor === 'otimizado' ? 'otimizado' : 'método clássico'} aproveita mais o crédito gerado` : '; os dois métodos empatam'}.`);
+    out.push(`Eficiência do crédito: ${pct(ka.eficienciaAtual)} hoje, ${pct(kc.eficienciaNova)} na fórmula clássica e ${pct(ko.eficienciaNova)} no ${nomeOt}${melhor ? `; o ${melhor === 'otimizado' ? nomeOt : 'método clássico'} aproveita mais o crédito gerado` : '; os dois métodos empatam'}.`);
   }
   const kn = emUso === 'otimizado' ? ko : kc;
   if (kn) out.push(`Saldo em ${hz} meses no mesmo universo de UCs: ${mwh(ka.saldoFimUniversoAtualKwh)} MWh mantendo o rateio atual e ${mwh(kn.saldoFimUniversoNovoKwh)} MWh com o novo (${kn.saldoFimUniversoNovoKwh <= ka.saldoFimUniversoAtualKwh ? `${mwh(ka.saldoFimUniversoAtualKwh - kn.saldoFimUniversoNovoKwh)} MWh de crédito parado a menos` : `${mwh(kn.saldoFimUniversoNovoKwh - ka.saldoFimUniversoAtualKwh)} MWh a mais`}).`);
   if (kn) out.push(`Movimentação de UCs: incluir ${f0(kn.incluidas)}, zerar ${f0(kn.zeradas)} e transferir ${f0(kn.realocadas)}; ${f0(kn.ucsNovo)} UCs ficam no rateio.`);
   const { curvaCl, curvaOt } = d;
-  out.push(`Consumo pago à distribuidora sem crédito: ${brl(curva.total.semCreditoAtualRs)}/mês hoje${curvaCl ? `, ${brl(curvaCl.total.semCreditoNovoRs)} na fórmula clássica` : ''}${curvaOt ? ` e ${brl(curvaOt.total.semCreditoNovoRs)} no otimizado` : ''}; economia estimada do novo rateio de ${brl(curvaCl?.total.recuperavelRs)}/mês (clássico) e ${brl(curvaOt?.total.recuperavelRs)}/mês (otimizado), média dos ${hz} meses projetados; boa parte vem do saldo acumulado sendo usado, que diminui com o tempo.`);
+  out.push(`Consumo pago à distribuidora sem crédito: ${brl(curva.total.semCreditoAtualRs)}/mês hoje${curvaCl ? `, ${brl(curvaCl.total.semCreditoNovoRs)} na fórmula clássica` : ''}${curvaOt ? ` e ${brl(curvaOt.total.semCreditoNovoRs)} no ${nomeOt}` : ''}; economia estimada do novo rateio de ${brl(curvaCl?.total.recuperavelRs)}/mês (clássico) e ${brl(curvaOt?.total.recuperavelRs)}/mês (${nomeOt}), média dos ${hz} meses projetados; boa parte vem do saldo acumulado sendo usado, que diminui com o tempo.`);
   out.push(`Perda evitável (consumo pago enquanto sobra crédito na mesma usina): ${brl(curva.total.perdaAtualRs)}/mês hoje e ${brl(curva.total.perdaNovoRs)}/mês com o novo rateio; ${curva.concentracao.usinasA} usina(s) somam ${pct(curva.concentracao.fracaoPerda)} dela. Falta de geração de ${mwh(curva.total.faltaGeracaoAtualKwh)} MWh/mês não é resolvida pelo rateio.`);
   const erros = emUso === 'otimizado' ? d.errosOt : d.errosCl;
   out.push(erros ? `Validação: ${erros} erro(s) a corrigir antes do envio à distribuidora.` : 'Validação: nenhum erro; lote apto para envio à distribuidora (alertas explicados na seção de validação).');
@@ -660,9 +663,9 @@ function folhaExames(doc, autoTable, d) {
   });
   y = tabela(doc, autoTable, {
     startY: y,
-    head: [['Exame', 'Rateio atual', 'Novo · clássico', 'Novo · otimizado', 'Referência']],
+    head: [['Exame', 'Rateio atual', 'Novo · clássico', NOME_SERIE.otimizado, 'Referência']],
     body: corpo,
-    columnStyles: { 0: { cellWidth: 72 }, 1: { halign: 'right', cellWidth: 26 }, 2: { halign: 'right', cellWidth: 26 }, 3: { halign: 'right', cellWidth: 26 }, 4: { textColor: C.mudo, fontSize: 6.4 } },
+    columnStyles: { 0: { cellWidth: 69 }, 1: { halign: 'right', cellWidth: 26 }, 2: { halign: 'right', cellWidth: 26 }, 3: { halign: 'right', cellWidth: 29 }, 4: { textColor: C.mudo, fontSize: 6.4 } },
     didParseCell: (h) => {
       if (h.section !== 'body') return;
       const l = L[h.row.index];
@@ -696,7 +699,7 @@ function folhaConcessoes(doc, autoTable, d, y0) {
   const y = titulo(doc, 7, 'Exame por concessão', y0, 'UC em duas usinas conta uma vez');
   tabela(doc, autoTable, {
     startY: y,
-    head: [['Concessão', 'Usinas', 'Contratada', 'Injetada', 'Carga atual', 'Carga cláss.', 'Carga otim.', 'Saldo hoje', 'Abertura novo', 'Novas alocadas']],
+    head: [['Concessão', 'Usinas', 'Contratada', 'Injetada', 'Carga atual', 'Carga cláss.', `Carga ${ABREV[d.nomeOt]}`, 'Saldo hoje', 'Abertura novo', 'Novas alocadas']],
     body: base.map((c) => [c.distribuidora || '—', f0(c.usinas), mwh(c.contratadaKwhMes), mwh(c.injetadaKwhMes), pct(c.cargaAtual), pct(cl.get(c.distribuidora)?.cargaNova), pct(ot.get(c.distribuidora)?.cargaNova), mwh(c.saldoAtualKwh), mwh(c.saldoAberturaNovoKwh), f0(c.novasAlocadas)]),
     columnStyles: { 0: { cellWidth: 38 }, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => [i, { halign: 'right' }])) },
     didParseCell: (h) => {
@@ -781,7 +784,7 @@ function folhaImagens3(doc, autoTable, d) {
   const top = d.itens.filter((x) => x.perdaAtualRs > 0).slice(0, 10);
   y = tabela(doc, autoTable, {
     startY: y,
-    head: [['#', 'Usina (10 maiores perdas evitáveis)', 'Risco', 'Perda hoje', 'Clássico', 'Otimizado', 'Tarifa R$/kWh']],
+    head: [['#', 'Usina (10 maiores perdas evitáveis)', 'Risco', 'Perda hoje', 'Clássico', maiuscula(d.nomeOt), 'Tarifa R$/kWh']],
     body: top.map((it, i) => [String(i + 1), it.nome, TRI[it.triagem].nome, brl(it.perdaAtualRs), brl(d.curvaCl?.itens.find((x) => x.id === it.id)?.perdaNovoRs), brl(d.curvaOt?.itens.find((x) => x.id === it.id)?.perdaNovoRs), `${N2.format(it.tarifa)}${it.ucsTarifaCorrigida ? ' †' : ''}`]),
     columnStyles: { 0: { cellWidth: 7, halign: 'right' }, 1: { cellWidth: 70 }, 2: { cellWidth: 17 }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
     didParseCell: (h) => {
@@ -932,7 +935,7 @@ function folhaAnexo(doc, autoTable, d) {
   const itens = d.itens;
   tabela(doc, autoTable, {
     startY: y,
-    head: [['#', 'Risco', 'Usina', 'Distribuidora', 'Perf.', 'Carga atual', 'Cláss.', 'Otim.', 'Saldo hoje (MWh)', 'Perda evit. R$/mês', 'Conduta principal']],
+    head: [['#', 'Risco', 'Usina', 'Distribuidora', 'Perf.', 'Carga atual', 'Cláss.', maiuscula(ABREV[d.nomeOt]), 'Saldo hoje (MWh)', 'Perda evit. R$/mês', 'Conduta principal']],
     body: itens.map((it, i) => [String(i + 1), TRI[it.triagem].nome, it.nome, it.distribuidora || '—', pct(it.performance), pct(it.cargaAtual), pct(it.cargaCl), pct(it.cargaOt), mwh(d.res.usinas.find((u) => u.id === it.id)?.saldoAtualKwh), brl(it.perdaAtualRs), it.acoes[0]?.texto || 'Dentro das regras.']),
     styles: { font: 'Geist', fontSize: 5.9, cellPadding: 0.9, textColor: C.tinta, lineColor: C.linha, lineWidth: 0.12, overflow: 'linebreak', valign: 'middle' },
     headStyles: { fillColor: C.cabeca, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 5.8 },
@@ -965,7 +968,7 @@ function folhaTermo(doc, d) {
   const notas = [
     d.importada ? 'Fontes: foto do rateio, saldos, consumo compensável, tarifa, contratada e injetada lidos da planilha importada, só na memória do computador (nada foi gravado nem enviado). Dado pessoal reconhecido foi descartado na leitura e titular pessoa física ficou fora do cálculo (LGPD).'
       : 'Fontes: foto do rateio, saldos, consumo compensável e tarifa por UC lidos da base em modo somente leitura (nenhum dado foi alterado na base); contratada pela tabela do contrato; injetada pela média mensal da base, com o período informado em cada usina.',
-    'Rateio novo: fórmula clássica da planilha da empresa (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
+    `Rateio novo: fórmula clássica da planilha da empresa (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método ${d.nomeOt} (${d.nomeOt === 'personalizado' ? 'o percentual de cada UC que deixa o menor valor pago à distribuidora' : 'distribuição por necessidade'}; mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.`,
     `Regras do rateio aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo da ${d.onde} é crédito e vale sem o sinal; UCs novas só da ${d.novasDe} e só sem saldo.`,
     'Projeção mês a mês por UC: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Os créditos novos são os mesmos nos três cenários.',
     'Financeiro: consumo sem crédito × tarifa é o que a empresa paga à distribuidora; economia do novo rateio = consumo sem crédito a menos; perda evitável = parte paga enquanto sobrava crédito na mesma usina. Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',
