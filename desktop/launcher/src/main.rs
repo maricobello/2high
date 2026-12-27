@@ -5,21 +5,26 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use include_dir::{include_dir, Dir};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tiny_http::{Header, Response, Server};
 
 static RECURSOS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../resources");
 /// Porta fixa: o navegador guarda os rateios salvos por endereço, então ela não pode mudar.
 const PORTA: u16 = 47391;
 /// Segundos sem sinal da janela até fechar (abas em segundo plano avisam só 1 vez por minuto).
 const ESPERA_SEM_JANELA: u64 = 180;
+/// Último pedido da janela (segundos).
+static ULTIMO_SINAL: AtomicU64 = AtomicU64::new(0);
 
 fn agora() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn tipo(caminho: &str) -> &'static str {
@@ -43,8 +48,8 @@ fn decodificar(s: &str) -> String {
     let mut saida = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+        if b[i] == b'%' {
+            if let Some(Ok(v)) = s.get(i + 1..i + 3).map(|h| u8::from_str_radix(h, 16)) {
                 saida.push(v);
                 i += 3;
                 continue;
@@ -78,7 +83,10 @@ fn abrir_janela(url: &str) {
             }
         }
         // sem Edge: navegador padrão
-        let _ = Command::new("cmd").args(["/C", "start", "", url]).creation_flags(SEM_CONSOLE).spawn();
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(SEM_CONSOLE)
+            .spawn();
     }
     #[cfg(not(windows))]
     {
@@ -86,45 +94,73 @@ fn abrir_janela(url: &str) {
     }
 }
 
+/// Responde um pedido e fecha a conexão.
+fn atender(mut conexao: TcpStream) -> std::io::Result<()> {
+    conexao.set_nodelay(true)?;
+    conexao.set_read_timeout(Some(Duration::from_secs(30)))?; // o navegador abre conexões de reserva e nem sempre usa
+    let mut linhas = BufReader::new(conexao.try_clone()?.take(1 << 20)).split(b'\n');
+    let Some(pedido) = linhas.next() else {
+        return Ok(());
+    };
+    let pedido = String::from_utf8_lossy(&pedido?).into_owned(); // GET /caminho?consulta HTTP/1.1
+    for cabecalho in linhas {
+        if matches!(cabecalho?.as_slice(), b"" | b"\r") {
+            break;
+        }
+    }
+    ULTIMO_SINAL.store(agora(), Ordering::Relaxed);
+    let alvo = pedido.split(' ').nth(1).unwrap_or("/");
+    let mut caminho = decodificar(
+        alvo.split(['?', '#'])
+            .next()
+            .unwrap_or("/")
+            .trim_start_matches('/'),
+    );
+    if caminho == "__vivo" {
+        return conexao.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+    }
+    if caminho.is_empty() {
+        caminho = "index.html".into();
+    }
+    let (situacao, tipo, corpo) = match RECURSOS.get_file(&caminho) {
+        Some(f) => ("200 OK", tipo(&caminho), f.contents()),
+        None => (
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            "não encontrado".as_bytes(),
+        ),
+    };
+    write!(
+        conexao,
+        "HTTP/1.1 {situacao}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        corpo.len()
+    )?;
+    conexao.write_all(corpo)?;
+    conexao.shutdown(Shutdown::Write)
+}
+
 fn main() {
     let url = format!("http://127.0.0.1:{PORTA}/");
-    let servidor = match Server::http(("127.0.0.1", PORTA)) {
-        Ok(s) => s,
-        Err(_) => {
-            // já está aberto (ou a porta está ocupada): só abre outra janela
-            abrir_janela(&url);
-            return;
-        }
+    let Ok(servidor) = TcpListener::bind(("127.0.0.1", PORTA)) else {
+        // já está aberto (ou a porta está ocupada): só abre outra janela
+        abrir_janela(&url);
+        return;
     };
-    let ultimo_sinal = Arc::new(AtomicU64::new(agora()));
-    {
-        let ultimo = Arc::clone(&ultimo_sinal);
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_secs(10));
-            if agora().saturating_sub(ultimo.load(Ordering::Relaxed)) > ESPERA_SEM_JANELA {
-                std::process::exit(0);
-            }
-        });
-    }
+    ULTIMO_SINAL.store(agora(), Ordering::Relaxed);
+    thread::spawn(|| loop {
+        thread::sleep(Duration::from_secs(10));
+        if agora().saturating_sub(ULTIMO_SINAL.load(Ordering::Relaxed)) > ESPERA_SEM_JANELA {
+            std::process::exit(0);
+        }
+    });
     if std::env::var_os("RATEIO_GD_SEM_JANELA").is_none() {
         abrir_janela(&url);
     }
-    for req in servidor.incoming_requests() {
-        ultimo_sinal.store(agora(), Ordering::Relaxed);
-        let caminho = decodificar(req.url().split(['?', '#']).next().unwrap_or("/").trim_start_matches('/'));
-        if caminho == "__vivo" {
-            let _ = req.respond(Response::empty(204));
-            continue;
+    // uma thread por conexão: o navegador abre várias ao mesmo tempo, e nenhuma pode esperar outra fechar
+    for conexao in servidor.incoming() {
+        match conexao {
+            Ok(c) => drop(thread::Builder::new().spawn(|| atender(c))),
+            Err(_) => thread::sleep(Duration::from_millis(50)),
         }
-        let caminho = if caminho.is_empty() { "index.html".to_string() } else { caminho };
-        let resposta = match RECURSOS.get_file(&caminho) {
-            Some(f) => Response::from_data(f.contents())
-                .with_header(Header::from_bytes("Content-Type", tipo(&caminho)).unwrap())
-                .with_header(Header::from_bytes("Cache-Control", "no-cache").unwrap()),
-            None => Response::from_string("não encontrado")
-                .with_status_code(404)
-                .with_header(Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap()),
-        };
-        let _ = req.respond(resposta);
     }
 }

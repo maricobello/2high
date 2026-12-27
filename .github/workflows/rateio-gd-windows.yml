@@ -55,6 +55,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $log = New-Object System.Collections.Generic.List[string]
           function Ok($m) { $log.Add("OK    $m"); Write-Host "OK    $m" }
           function Falha($m) { $log.Add("FALHA $m"); $log | Set-Content teste-windows.txt; throw $m }
@@ -75,6 +77,10 @@ jobs:
           $w = Invoke-WebRequest "$base/rateio-gd/pkg/rateio_core_bg.wasm" -UseBasicParsing
           if ($w.Headers['Content-Type'] -ne 'application/wasm') { Falha "wasm com tipo $($w.Headers['Content-Type'])" }
           Ok "motor wasm servido ($($w.RawContentLength) bytes)"
+          $servidor = & node desktop/teste-servidor.mjs
+          $saida = $LASTEXITCODE
+          $servidor | ForEach-Object { $log.Add($_); Write-Host $_ }
+          if ($saida -ne 0) { Falha 'o servidor local deixou pedido sem resposta' }
 
           # 2) telas no Edge (headless): a visão geral precisa calcular o rateio
           $dom = & $edge --headless=new --disable-gpu --no-first-run --virtual-time-budget=40000 --dump-dom "$base/#/rateio/visao" 2>$null | Out-String
@@ -85,8 +91,6 @@ jobs:
           Ok 'print da tela gerado'
 
           # 3) LGPD: importa planilha com dado pessoal falso e procura o rastro da tela até o disco do navegador
-          $PSNativeCommandUseErrorActionPreference = $false
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           npm install --silent --no-audit --no-fund --prefix "$env:RUNNER_TEMP\pw" playwright-core@1.63.0
           $env:PLAYWRIGHT = ([System.Uri]"$env:RUNNER_TEMP\pw\node_modules\playwright-core\index.mjs").AbsoluteUri
           $env:CANAL = 'msedge'

@@ -25,6 +25,8 @@ Sai em `desktop/dist/RateioGD.exe`. Precisa do Rust com o alvo `x86_64-pc-window
   (carteira simulada, previsão, gerar rateio, rateios salvos em `localStorage`, duplicados).
 - `launcher/` é um servidor HTTP só em `127.0.0.1:47391` que entrega os arquivos embutidos e abre a
   janela no Edge em modo aplicativo. Fecha sozinho 3 minutos depois que a janela é fechada.
+- Cada conexão tem o próprio atendente: o navegador abre várias juntas, e uma sem resposta deixaria a tela
+  parada em "Carregando…" (`teste-servidor.mjs` confere).
 - A página é a mesma do site (`src/modules/rateio-gd/pagina.ts`, com `offline: true`).
 - Carteira própria: Parâmetros › Modelo Excel, preencher e importar. A planilha importada fica **só na
   memória**: nunca é gravada (nem no navegador, nem em banco) nem enviada, e some ao fechar. Para
