@@ -26,11 +26,11 @@ describe("competência fechada antes da primeira foto", () => {
 describe("geração pelo compensado nas faturas das UCs", () => {
   it("média dos meses com compensação, com o período", () => {
     const m = mediaCompensado([
-      { id_usina: 374, c: "2026-06", kwh: 300000 },
-      { id_usina: 374, c: "2026-09", kwh: 260000 },
-      { id_usina: 374, c: "2026-07", kwh: 280000 },
-      { id_usina: 374, c: "2026-11", kwh: 1205 },
+      { id_usina: 74, c: "2026-06", kwh: 300000 },
+      { id_usina: 74, c: "2026-09", kwh: 260000 },
+      { id_usina: 74, c: "2026-07", kwh: 280000 },
+      { id_usina: 74, c: "2026-11", kwh: 1200 },
     ]);
-    expect(m.get(374)).toEqual({ kwh: 280000, periodo: "06/26–09/26" });
+    expect(m.get(74)).toEqual({ kwh: 280000, periodo: "06/26–09/26" });
   });
 });

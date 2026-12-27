@@ -353,7 +353,7 @@ export function FontesUsina({ usina, onChange, onTransformar }: { usina: Usina; 
           {!p ? (
             <div className="space-y-2">
               <p className="text-sm text-muted">Recorte do bloco &quot;Energia&quot; (imagem; dá para colar com Ctrl+V aqui) ou o texto copiado da tela.</p>
-              <textarea value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Texto da tela da base" placeholder={"Estimada 4.389.840\nInjetada 3.239.006\n…"} className="h-24 w-full rounded-lg border border-border bg-subtle/40 p-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none" />
+              <textarea value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Texto da tela da base" placeholder={"Estimada 4.000.000\nInjetada 3.000.000\n…"} className="h-24 w-full rounded-lg border border-border bg-subtle/40 p-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none" />
               <Button size="sm" variant="secondary" disabled={!texto.trim()} onClick={lerTexto}>
                 Ler texto
               </Button>

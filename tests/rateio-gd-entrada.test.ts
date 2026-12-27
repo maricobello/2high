@@ -119,17 +119,17 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
   it("usina sem o bloco Energia (locação) usa o Relatório Gerencial: contratada estimada e gerada compensada", () => {
     const { entrada, avisos } = montarEntrada(
       "2026-11",
-      [{ id_usina: 297, nome: "ALFA X ENEL SP UTE G", apelido: "ALF006_UTE - G", distribuidora: "ENEL SP" }],
+      [{ id_usina: 97, nome: "ALFA X ENEL SP UTE G", apelido: "ALF006_UTE - G", distribuidora: "ENEL SP" }],
       [],
-      [uc(297, "1", 60), uc(297, "2", 40)],
+      [uc(97, "1", 60), uc(97, "2", 40)],
       [
-        { id_usina: 297, competencia: "2026-11-01", estimada_kwh: 3060000, compensado_kwh: 897223.78 },
-        { id_usina: 297, competencia: "2025-12-01", estimada_kwh: 1, compensado_kwh: 1 }, // fora do ano
+        { id_usina: 97, competencia: "2026-11-01", estimada_kwh: 3000000, compensado_kwh: 900000.5 },
+        { id_usina: 97, competencia: "2025-12-01", estimada_kwh: 1, compensado_kwh: 1 }, // fora do ano
       ],
     );
     const u = entrada.usinas[0];
-    expect(u.contratadaKwhMes).toBe(3060000);
-    expect(u.geradaMediaKwh).toBe(897223.78);
+    expect(u.contratadaKwhMes).toBe(3000000);
+    expect(u.geradaMediaKwh).toBe(900000.5);
     expect(u.injetadaMediaKwh).toBe(0); // o motor usa o proxy 100% da gerada e sinaliza
     expect(u.periodoMedia).toBe("nov/26");
     expect(avisos.filter((a) => a.usina === "ALF006_UTE - G").map((a) => a.texto).join(" ")).toMatch(/Relatório Gerencial.*Relatório Gerencial/);
@@ -144,31 +144,31 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
   });
 
   it("injeção zerada o ano todo e sem Relatório Gerencial: gerada pelo compensado nas faturas das UCs", () => {
-    const zeros = ["01", "02", "03", "04", "05", "06", "07", "08", "09"].map((m) => ({ id_usina: 374, competencia: `2026-${m}-01`, injetada_kwh: 0, estimada_kwh: 288000 }));
+    const zeros = ["01", "02", "03", "04", "05", "06", "07", "08", "09"].map((m) => ({ id_usina: 74, competencia: `2026-${m}-01`, injetada_kwh: 0, estimada_kwh: 300000 }));
     const { entrada, avisos } = montarEntrada(
       "2026-09",
-      [{ id_usina: 374, nome: "ALFA X CELESC CGH C", apelido: "ALF061_CGH - C", distribuidora: "CELESC" }],
+      [{ id_usina: 74, nome: "ALFA X CELESC CGH C", apelido: "ALF061_CGH - C", distribuidora: "CELESC" }],
       zeros,
-      [uc(374, "1", 100)],
+      [uc(74, "1", 100)],
       [],
       new Map(),
       undefined,
       [],
-      new Map([[374, { kwh: 278000, periodo: "06/26–09/26" }]]),
+      new Map([[74, { kwh: 280000, periodo: "06/26–09/26" }]]),
     );
-    expect(entrada.usinas[0]).toMatchObject({ geradaMediaKwh: 278000, injetadaMediaKwh: 0, periodoMedia: "06/26–09/26" });
+    expect(entrada.usinas[0]).toMatchObject({ geradaMediaKwh: 280000, injetadaMediaKwh: 0, periodoMedia: "06/26–09/26" });
     expect(avisos.some((a) => /compensada nas faturas das UCs/.test(a.texto))).toBe(true);
   });
 
   it("consumo compensável médio implausível na base vale o do mês, com aviso; dado plausível fica igual", () => {
-    const ruim = { ...uc(5, "12340042", 50, 0, 1_774_571), consumo_compensavel_mes_kwh: 8847, energia_total_consumida_kwh: 8947, consumo_compensado_medio_kwh: 4076 };
-    expect(compensavelDaUc(ruim)).toEqual({ kwh: 8847, corrigido: true, motivo: "implausivel" });
+    const ruim = { ...uc(5, "12340042", 50, 0, 1_700_500), consumo_compensavel_mes_kwh: 8800, energia_total_consumida_kwh: 8900, consumo_compensado_medio_kwh: 4000 };
+    expect(compensavelDaUc(ruim)).toEqual({ kwh: 8800, corrigido: true, motivo: "implausivel" });
     // sazonal (média 3× o mês) e UC sem referência ficam como a base mandou
     expect(compensavelDaUc({ ...uc(5, "1", 50, 0, 30_000), consumo_compensavel_mes_kwh: 10_000 })).toEqual({ kwh: 30_000, corrigido: false });
     expect(compensavelDaUc(uc(5, "2", 50, 0, 500_000))).toEqual({ kwh: 500_000, corrigido: false });
     const { entrada, avisos } = montarEntrada("2026-11", [{ id_usina: 5, nome: "ALFA Y", apelido: null, distribuidora: "EDP SP" }], [], [ruim, uc(5, "3", 50)]);
-    expect(entrada.ucs.map((u) => u.compensavelKwhMes)).toEqual([8847, 100]);
-    expect(avisos.some((a) => a.usina === "ALFA Y" && /1 UC\(s\) com consumo compensável médio implausível na base \(1\.774,6 MWh\/mês/.test(a.texto))).toBe(true);
+    expect(entrada.ucs.map((u) => u.compensavelKwhMes)).toEqual([8800, 100]);
+    expect(avisos.some((a) => a.usina === "ALFA Y" && /1 UC\(s\) com consumo compensável médio implausível na base \(1\.700,5 MWh\/mês/.test(a.texto))).toBe(true);
   });
 
   it("faturas como validação: compensável muito acima do consumo das faturas do mês vira aviso", () => {
@@ -187,25 +187,25 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     const { entrada, avisos } = montarEntrada(
       "2026-11",
       [
-        { id_usina: 390, nome: "ALFA NORTE EQUATORIAL MA UFV PRAIA LONGA I", apelido: "PG1", distribuidora: "EQUATORIAL MA" },
+        { id_usina: 90, nome: "ALFA NORTE EQUATORIAL MA UFV PRAIA LONGA I", apelido: "PL1", distribuidora: "EQUATORIAL MA" },
         { id_usina: 7, nome: "ALFA Z", apelido: "Z", distribuidora: "CEMIG" },
         { id_usina: 8, nome: "ALFA W", apelido: "W", distribuidora: "CEMIG" },
       ],
       [
-        { id_usina: 390, competencia: "2026-11-01", injetada_kwh: 150000, estimada_kwh: 670430 },
+        { id_usina: 90, competencia: "2026-11-01", injetada_kwh: 150000, estimada_kwh: 660400 },
         { id_usina: 7, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1020 },
         { id_usina: 8, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 900 },
       ],
-      [uc(390, "1", 100), uc(7, "2", 100), uc(8, "3", 100)],
+      [uc(90, "1", 100), uc(7, "2", 100), uc(8, "3", 100)],
       [],
-      new Map([[390, 223870], [7, 1000]]),
+      new Map([[90, 220500], [7, 1000]]),
     );
     const por = (id: string) => entrada.usinas.find((u) => u.id === id)!;
-    expect(por("390").contratadaKwhMes).toBe(223870); // grupo de 3 usinas repetido na base: vale o contrato
+    expect(por("90").contratadaKwhMes).toBe(220500); // grupo de 3 usinas repetido na base: vale o contrato
     expect(por("7").contratadaKwhMes).toBe(1000); // diferença de 2%: sem aviso
     expect(por("8").contratadaKwhMes).toBe(900); // fora da tabela: segue a base
     const txt = avisos.map((a) => `${a.usina}: ${a.texto}`);
-    expect(txt.filter((t) => /tabela de contratos/.test(t))).toEqual([expect.stringMatching(/^PG1: .*223,9 MWh.*670,4 MWh.*conferir o cadastro na base/)]);
+    expect(txt.filter((t) => /tabela de contratos/.test(t))).toEqual([expect.stringMatching(/^PL1: .*220,5 MWh.*660,4 MWh.*conferir o cadastro na base/)]);
   });
 
   it("grafias da base de faturas viram o nome das usinas", () => {
@@ -219,7 +219,7 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
     expect(distribuidoraCanonica("CPFL-PAULISTA")).toBe("CPFL PAULISTA");
     expect(distribuidoraCanonica("CEB")).toBe("NEOENERGIA BRASILIA");
     expect(distribuidoraCanonica("COOPERZEM")).toBe("COOPERZEM");
-    expect(chaveUc("0001506491002-22")).toBe("150649100222");
+    expect(chaveUc("0001234567890-12")).toBe("123456789012");
   });
 
   it("UCs novas: candidatas da concessão entram sem usina; já no rateio ou fora da concessão ficam de fora", () => {
@@ -227,13 +227,13 @@ describe("entrada do motor de rateio a partir das tabelas da base", () => {
       "2026-11",
       [{ id_usina: 1, nome: "ALFA X ENEL RJ UFV A", apelido: "A", distribuidora: null }],
       [{ id_usina: 1, competencia: "2026-11-01", injetada_kwh: 1000, estimada_kwh: 1000 }],
-      [{ ...uc(1, "0001506491002-22", 100), instalacao_formatada: "0001506491002-22" }],
+      [{ ...uc(1, "0001234567890-12", 100), instalacao_formatada: "0001234567890-12" }],
       [],
       new Map(),
       {
         rotulo: "faturas 10/2026",
         linhas: [
-          { instalacao: "150649100222", apelido: null, distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 50, saldo_kwh: 0 }, // já no rateio
+          { instalacao: "123456789012", apelido: null, distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 50, saldo_kwh: 0 }, // já no rateio
           { instalacao: "777", apelido: "RJBBB_0001", distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 300, saldo_kwh: 0 },
           { instalacao: "0777", apelido: null, distribuidora: "ENEL-RIO", classe: "B3", compensavel_kwh_mes: 300, saldo_kwh: 0 }, // repetida
           { instalacao: "888", apelido: null, distribuidora: "COOPERZEM", classe: "B3", compensavel_kwh_mes: 10, saldo_kwh: 0 }, // sem usina

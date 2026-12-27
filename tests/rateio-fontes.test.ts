@@ -22,7 +22,7 @@ Consumo  1000  100  1100  110  1200  120  1300  130  1400  140  1500  150
 Energia Injetada  300000  0  310000  0  320000  0  330000  0  340000  0  350000  0
 Excedente de energia distribuído  298900  0  308790  0  318680  0  328570  0  338460  0  348350  0
 Saldo de créditos atualizado  0  0  0  0  0  0  0  0  0  0  0  0
-Conversão entre postos horários  902-  563  1010-  629  1140-  710  999-  622  906-  564  949-  591
+Conversão entre postos horários  900-  560  1000-  620  1100-  700  980-  610  910-  570  940-  590
 `.split("\n");
 
 describe("fatura da usina", () => {
@@ -133,26 +133,26 @@ describe("demanda da usina (fatura)", () => {
   it("lê contratada, registrada, ultrapassagem e a despesa", async () => {
     const { lerDemanda, demandaSugerida } = await import("@/modules/rateio/demanda");
     const linhas = [
-      "(4U) Demanda  KW  12,960  25,709100  333,19  276,56 4,12  0,89  13,85  333,19 17,00  56,64 20,270000",
-      "(5N) Diferença da Demanda Contratada  KW  987,040  21,339090  21.062,54  21.062,53 4,12  0,89  1.055,24  0,00  0,00  0,00 20,270000",
-      "(65) Ultrapassagem de Demanda Injetada  KW  2.219,840  9,053580  20.097,51  20.097,51 4,12  0,89  1.006,89  0,00  0,00  0,00 8,600000",
+      "(4U) Demanda  KW  10,000  25,000000  250,00  207,50 4,12  0,89  10,40  250,00 17,00  42,50 20,000000",
+      "(5N) Diferença da Demanda Contratada  KW  990,000  20,000000  19.800,00  19.799,99 4,12  0,89  991,98  0,00  0,00  0,00 19,000000",
+      "(65) Ultrapassagem de Demanda Injetada  KW  2.000,000  9,000000  18.000,00  18.000,00 4,12  0,89  901,80  0,00  0,00  0,00 8,500000",
       "Demandas  Ponta (PT) Fora Ponta (FP)",
       "Demanda  1000 KW",
-      "Número Medidor  99999999 Amarela R$ 0,01885  30  Medida  13KW  13KW",
-      "Constante de Faturamento  0,36  Demanda de Injeção  1000 KW  Medida G  0KW  3.220KW",
+      "Número Medidor  99999999 Amarela R$ 0,01900  30  Medida  10KW  10KW",
+      "Constante de Faturamento  0,40  Demanda de Injeção  1000 KW  Medida G  0KW  3.000KW",
       "Faturada  1.000KW",
       "Ultrapassagem",
-      "2.220KW",
+      "2.000KW",
     ];
     const d = lerDemanda(linhas)!;
     expect(d.contratadaKw).toBe(1000);
     expect(d.contratadaConsumoKw).toBe(1000);
-    expect(d.registradaKw).toBe(3220);
-    expect(d.registradaConsumoKw).toBe(13);
-    expect(d.ultrapassagemKw).toBe(2220);
-    expect(d.despesaUltrapassagem).toBe(20097.51);
+    expect(d.registradaKw).toBe(3000);
+    expect(d.registradaConsumoKw).toBe(10);
+    expect(d.ultrapassagemKw).toBe(2000);
+    expect(d.despesaUltrapassagem).toBe(18000);
     expect(d.itens.map((i) => i.codigo)).toEqual(["4U", "5N", "65"]);
-    expect(demandaSugerida(d)).toBe(3220);
+    expect(demandaSugerida(d)).toBe(3000);
     expect(lerDemanda(["Consumo 123 kWh"])).toBeNull();
   });
 
@@ -162,12 +162,12 @@ describe("demanda da usina (fatura)", () => {
     const { usinaVazia } = await import("@/modules/rateio/grid");
     const { analisarProjeto } = await import("@/modules/rateio/engine");
     const { PARAMETROS_PADRAO } = await import("@/modules/rateio/types");
-    const f = lerFaturaTexto(["(65) Ultrapassagem de Demanda Injetada KW 2.219,840 9,053580 20.097,51 20.097,51", "Demanda de Injeção 1000 KW Medida G 0KW 3.220KW"], "f.pdf");
+    const f = lerFaturaTexto(["(65) Ultrapassagem de Demanda Injetada KW 2.000,000 9,000000 18.000,00 18.000,00", "Demanda de Injeção 1000 KW Medida G 0KW 3.000KW"], "f.pdf");
     const u = autoAplicar({ ...usinaVazia("U"), meses: 1, energiaInjetadaPeriodo: 1000, ucs: [{ key: "1", usina: "", idUnidade: "", instalacao: "1", apelido: "", subgrupo: "B3", pctAtual: 100, saldoKwh: 0, compensavelKwh: 900, compensadoKwh: 0 }], fatura: f });
-    expect(u.demanda).toMatchObject({ contratadaKw: 1000, registradaKw: 3220, despesaUltrapassagem: 20097.51, fonte: "fatura" });
+    expect(u.demanda).toMatchObject({ contratadaKw: 1000, registradaKw: 3000, despesaUltrapassagem: 18000, fonte: "fatura" });
     // fatura salva sem a demanda lida (versão antiga) mas com o texto: relê
     const semDemanda = { ...f, demanda: undefined };
-    expect(autoAplicar({ ...u, demanda: null, fatura: semDemanda }).demanda?.registradaKw).toBe(3220);
+    expect(autoAplicar({ ...u, demanda: null, fatura: semDemanda }).demanda?.registradaKw).toBe(3000);
     // digitada não é sobrescrita
     expect(autoAplicar({ ...u, demanda: { ...u.demanda!, contratadaKw: 4000, fonte: "manual" } }).demanda?.contratadaKw).toBe(4000);
     const r = analisarProjeto([u], [], { ...PARAMETROS_PADRAO, metodo: "proporcional" }).usinas[0];
@@ -179,21 +179,21 @@ describe("fatura em outros formatos (RGE/CPFL)", () => {
   // trechos no formato da RGE Sul, sem dados de cliente
   const linhas = [
     "RGE SUL DISTRIBUIDORA DE ENERGIA S.A.",
-    "JUL/2026  13/08/2026  R$ 14.884,36",
-    "Consumo Ponta [KWh] - TUSD JUL/26  kWh  213,3000  1,83490000  2,31950305  494,75  494,75  17,00  84,11  3,41  15,85",
-    "Demanda [kW] - TUSD JUL/26  kW  24,9600  28,55000000  29,95512821  747,68  6,21  28,86 Demanda kW  30",
-    "Demanda [kW] - TUSD JUL/26  kW  5,0400  28,55000000  36,08928572  181,89  181,89  17,00  30,92  1,25  5,83 Geração kW  1.000",
+    "JUL/2026  13/08/2026  R$ 10.000,00",
+    "Consumo Ponta [KWh] - TUSD JUL/26  kWh  200,0000  1,80000000  2,25000000  450,00  450,00  17,00  76,50  3,41  14,50",
+    "Demanda [kW] - TUSD JUL/26  kW  25,0000  28,00000000  30,00000000  750,00  6,21  28,95 Demanda kW  30",
+    "Demanda [kW] - TUSD JUL/26  kW  5,0000  28,00000000  36,00000000  180,00  180,00  17,00  30,60  1,25  5,60 Geração kW  1.000",
     "11111111  Demanda Ativa - kW  Ponta  000008  000008  0,60000  5",
-    "11111111  Energia Injetada - kW  Ponta  007509  007510  6,00000  6",
-    "11111111  Energia Injetada - kW Fora Ponta  347032  367795  6,00000  124.578",
-    "Mínimo  21.483  kWh Injetado Ponta  7  www.exemplo.com.br",
-    "Máximo  24.255  kWh Injetado FPonta  124.580",
+    "11111111  Energia Injetada - kW  Ponta  000100  000101  6,00000  6",
+    "11111111  Energia Injetada - kW Fora Ponta  100000  120000  6,00000  120.000",
+    "Mínimo  20.000  kWh Injetado Ponta  7  www.exemplo.com.br",
+    "Máximo  25.000  kWh Injetado FPonta  120.002",
     "Consumo Ponta - [kWh]  N° DIAS FAT  Consumo Fora de Ponta - [kWh] N° DIAS FAT  Demanda - [kW]  Nº DIAS FAT",
-    "JUL 26 llllllllllll  213,00  31  JUL 26 lllllllllll  1117,00  31  JUL 26 llllllll  5,00  31",
-    "JUN 26 llllllllll  200,00  30  JUN 26 lllllllll  1065,00  30  JUN 26 llllllll  5,00  30",
-    "AGO 25 llllllllll  264,00  31  AGO 25 lllllllll  1608,00  31  AGO 25  0,00  31",
+    "JUL 26 llllllllllll  200,00  31  JUL 26 lllllllllll  1100,00  31  JUL 26 llllllll  5,00  31",
+    "JUN 26 llllllllll  210,00  30  JUN 26 lllllllll  1000,00  30  JUN 26 llllllll  5,00  30",
+    "AGO 25 llllllllll  250,00  31  AGO 25 lllllllll  1600,00  31  AGO 25  0,00  31",
     "Saldo em Energia da Instalação: Ponta 0,0000000000 kWh  Caso não ocorra o débito utilize esta conta para pagamento.",
-    "Fora Ponta 35.220,0000000000 kWh",
+    "Fora Ponta 30.000,0000000000 kWh",
   ];
 
   it("lê injetada do mês, confere com o medidor e monta o histórico do gráfico", async () => {
@@ -201,18 +201,18 @@ describe("fatura em outros formatos (RGE/CPFL)", () => {
     const f = lerFaturaTexto(linhas, "rge.pdf");
     expect(f.distribuidora).toBe("RGE");
     expect(f.mesReferencia).toBe("2026-07");
-    expect(f.injetada["2026-07"]).toBe(124587);
-    expect(f.injetadaMedidor).toBe(124584);
-    expect(f.saldoKwh).toBe(35220);
-    expect(f.consumo["2026-07"]).toBe(1330);
-    expect(f.consumo["2026-06"]).toBe(1265);
-    expect(f.consumo["2025-08"]).toBe(1872);
-    expect(aplicacaoDaFatura(f).injecaoMensal).toBe(124587 - 1330);
+    expect(f.injetada["2026-07"]).toBe(120009);
+    expect(f.injetadaMedidor).toBe(120006);
+    expect(f.saldoKwh).toBe(30000);
+    expect(f.consumo["2026-07"]).toBe(1300);
+    expect(f.consumo["2026-06"]).toBe(1210);
+    expect(f.consumo["2025-08"]).toBe(1850);
+    expect(aplicacaoDaFatura(f).injecaoMensal).toBe(120009 - 1300);
     const s = scoreFatura(f);
     expect(s.score).toBeGreaterThanOrEqual(70);
     expect(s.itens.some((i) => /medidor/.test(i.texto) && i.ok)).toBe(true);
     expect(f.demanda).toMatchObject({ contratadaKw: 1000, contratadaConsumoKw: 30, registradaConsumoKw: 5, despesaUltrapassagem: 0 });
-    expect(f.demanda!.itens.map((i) => i.valor)).toEqual([747.68, 181.89]);
+    expect(f.demanda!.itens.map((i) => i.valor)).toEqual([750, 180]);
   });
 
   it("fatura de 1 mês não substitui a média do período da tela da base", async () => {
@@ -221,7 +221,7 @@ describe("fatura em outros formatos (RGE/CPFL)", () => {
     const { usinaVazia } = await import("@/modules/rateio/grid");
     const f = lerFaturaTexto(linhas, "rge.pdf");
     const so = autoAplicar({ ...usinaVazia("U"), fatura: f });
-    expect(so.injecaoMensalProjetada).toBe(124587 - 1330);
+    expect(so.injecaoMensalProjetada).toBe(120009 - 1300);
     const comPainel = autoAplicar({ ...so, fontePeriodo: "painel", meses: 6, energiaInjetadaPeriodo: 700000, painel: { valores: { injetada: 700000 }, meses: 6, fonte: "texto", lidoEm: "" } as never });
     expect(comPainel.injecaoMensalProjetada).toBeNull();
     expect(comPainel.fonteInjecao).toBeNull();
@@ -276,12 +276,12 @@ describe("leitura adaptativa: IA + layout aprendido", () => {
   it("regras e IA concordando contam como conferência; divergindo, avisam", async () => {
     const { lerFaturaTexto, scoreFatura } = await import("@/modules/rateio/fatura");
     const { validarIa, mesclarIa } = await import("@/modules/rateio/fatura-ia");
-    const linhas = ["RGE SUL", "JUL/2026  13/08/2026  R$ 1,00", "Máximo  24.255  kWh Injetado FPonta  124.580", "Mínimo 21.483 kWh Injetado Ponta  7"];
+    const linhas = ["RGE SUL", "JUL/2026  13/08/2026  R$ 1,00", "Máximo  25.000  kWh Injetado FPonta  120.002", "Mínimo 20.000 kWh Injetado Ponta  7"];
     const f = lerFaturaTexto(linhas, "r.pdf");
-    const ok = mesclarIa(f, validarIa({ injetada: [124580, 7] }, linhas));
+    const ok = mesclarIa(f, validarIa({ injetada: [120002, 7] }, linhas));
     expect(ok.conferenciaIa).toBe("ok");
     expect(scoreFatura(ok).itens.some((i) => /Regras e IA leram a mesma/.test(i.texto) && i.ok)).toBe(true);
-    const div = mesclarIa(f, validarIa({ injetada: [24255] }, linhas));
+    const div = mesclarIa(f, validarIa({ injetada: [25000] }, linhas));
     expect(div.conferenciaIa).toBe("divergente");
     expect(div.avisos.some((a) => /confira/.test(a))).toBe(true);
   });
@@ -289,14 +289,14 @@ describe("leitura adaptativa: IA + layout aprendido", () => {
   it("anonimiza documento, instalação, chave e contato antes de mandar para a IA", async () => {
     const { anonimizarFatura } = await import("@/modules/rateio/fatura-ia");
     const out = anonimizarFatura([
-      "INSC.EST: 0912345678 / CNPJ: 12.345.678/0007-07",
-      "Número da UC 3.523.206.001-62",
-      "43260802016440000162660001645246671016561392",
-      "contato@exemplo.com.br (49) 3551-5052",
-      "kWh Injetado FPonta 124.580",
+      "INSC.EST: 0912345678 / CNPJ: 11.222.333/0001-81",
+      "Número da UC 1.234.567.890-12",
+      "35260811222333000181660001000000011000000017",
+      "contato@exemplo.com.br (11) 3333-4444",
+      "kWh Injetado FPonta 120.002",
     ]);
-    expect(out.join("\n")).not.toMatch(/02\.421\.421|3\.523\.206\.001-62|4326080201644|exemplo\.com|3551-5052/);
-    expect(out).toContain("kWh Injetado FPonta 124.580");
+    expect(out.join("\n")).not.toMatch(/11\.222\.333|1\.234\.567\.890-12|3526081122233|exemplo\.com|3333-4444/);
+    expect(out).toContain("kWh Injetado FPonta 120.002");
   });
 });
 
@@ -305,15 +305,15 @@ describe("recorte da base com fatura de 1 mês (RGE)", () => {
     const { autoAplicar } = await import("@/modules/rateio/automacao");
     const { scorePainel } = await import("@/modules/rateio/painel");
     const { usinaVazia } = await import("@/modules/rateio/grid");
-    const valores = { estimada: 4389840, injetada: 3239006, compensada: 2708182, saldoInicial: 477803, saldoUtilizado: 15161, saldoVencido: 0, saldoAdicionado: 28074, saldoAcumulado: 490716, geracaoRealizada: 3799256, consumoUsina: 24770, divergencia: -535480, balancoInjetada: 1499343 };
+    const valores = { estimada: 4000000, injetada: 3000000, compensada: 2500000, saldoInicial: 400000, saldoUtilizado: 10000, saldoVencido: 0, saldoAdicionado: 20000, saldoAcumulado: 410000, geracaoRealizada: 3500000, consumoUsina: 20000, divergencia: -480000, balancoInjetada: 1400000 };
     const painel = { valores, meses: null, fonte: "imagem" as const, lidoEm: "" };
-    const umMes = { "2026-07": 124587 };
+    const umMes = { "2026-07": 120009 };
     const s = scorePainel(painel, umMes);
     expect(s.score).toBeGreaterThanOrEqual(70);
     const u = autoAplicar({ ...usinaVazia("U"), painel, fatura: { injetada: umMes, excedente: {}, consumo: {} } as never });
-    expect(u.energiaContratadaPeriodo).toBe(4389840);
-    expect(u.energiaInjetadaPeriodo).toBe(3239006);
-    expect(u.energiaGeradaPeriodo).toBe(3799256);
+    expect(u.energiaContratadaPeriodo).toBe(4000000);
+    expect(u.energiaInjetadaPeriodo).toBe(3000000);
+    expect(u.energiaGeradaPeriodo).toBe(3500000);
     expect(u.fontePeriodo).toBe("painel");
   });
 });
@@ -323,9 +323,9 @@ describe("período da base × fatura de 1 mês", () => {
     const { autoAplicar } = await import("@/modules/rateio/automacao");
     const { injecaoMensal } = await import("@/modules/rateio/engine");
     const { usinaVazia } = await import("@/modules/rateio/grid");
-    const fatura = { injetada: { "2026-07": 124587 }, excedente: {}, consumo: { "2026-07": 1330 }, mesReferencia: "2026-07", distribuidora: "RGE", avisos: [], rateio: [], tabelas: [], saldoKwh: null, injetadaMedidor: 124584, arquivo: "", lidaEm: "" };
+    const fatura = { injetada: { "2026-07": 120009 }, excedente: {}, consumo: { "2026-07": 1300 }, mesReferencia: "2026-07", distribuidora: "RGE", avisos: [], rateio: [], tabelas: [], saldoKwh: null, injetadaMedidor: 120006, arquivo: "", lidaEm: "" };
     const so = autoAplicar({ ...usinaVazia("U"), fatura } as never);
-    expect(injecaoMensal(so)).toBe(124587 - 1330);
+    expect(injecaoMensal(so)).toBe(120009 - 1300);
     const comPeriodo = autoAplicar({ ...so, meses: 6, energiaInjetadaPeriodo: 720000, fontePeriodo: "manual" });
     expect(comPeriodo.injecaoMensalProjetada).toBeNull();
     expect(injecaoMensal(comPeriodo)).toBe(120000);
@@ -337,7 +337,7 @@ describe("origem da injeção do estudo", () => {
     const { origemInjecao } = await import("@/modules/rateio/origem");
     const { usinaVazia } = await import("@/modules/rateio/grid");
     const base = usinaVazia("U");
-    expect(origemInjecao({ ...base, meses: 7, energiaInjetadaPeriodo: 996163, fontePeriodo: "painel" })).toBe('996.163 kWh ("Injetada" do recorte da base) ÷ 7 meses = 142.309 kWh/mês.');
+    expect(origemInjecao({ ...base, meses: 7, energiaInjetadaPeriodo: 980000, fontePeriodo: "painel" })).toBe('980.000 kWh ("Injetada" do recorte da base) ÷ 7 meses = 140.000 kWh/mês.');
     expect(origemInjecao({ ...base, injecaoMensalProjetada: 150000, fonteInjecao: "manual" })).toMatch(/Digitada.*150\.000/);
     expect(origemInjecao(base)).toMatch(/Falta a injeção/);
   });
@@ -346,22 +346,22 @@ describe("origem da injeção do estudo", () => {
 describe("fatura no formato Equatorial", () => {
   const linhas = [
     "GRUPO DE TENSÃO: A SUBGRUPO: A4  TIPO DE FORNECIMENTO: TRIFÁSICO",
-    "09/2026  08/10/2026  R$ 42.286,09",
-    "1.000.000.008-41: Saldo do Mês Geral Ponta: 17.98 , Saldo Acumulado Geral Ponta: 1.741,57, Saldo atualizado a expirar de 1.630,02 na ref 03/31  Unidade Consumidora geradora",
-    "40072.23 , Saldo Acumulado Geral Fora Ponta: 642209,97, Saldo atualizado a expirar de 445967,34 na ref 03/31",
+    "09/2026  08/10/2026  R$ 40.000,00",
+    "1.000.000.008-41: Saldo do Mês Geral Ponta: 10.50 , Saldo Acumulado Geral Ponta: 1.500,50, Saldo atualizado a expirar de 1.400,00 na ref 03/31  Unidade Consumidora geradora",
+    "30000.25 , Saldo Acumulado Geral Fora Ponta: 600000,25, Saldo atualizado a expirar de 400000,50 na ref 03/31",
     "Demanda Contratada Única (kW): 30,00",
-    "Demanda de Geração (kW)  2.470  16,627478  12,670000  944,95  8.830,02  41.069,87",
-    "Dem. de Geração (kW): 2.500,00",
-    "11111111  Ener. Inje. F. Ponta  Consumo Ativo Gerado FP 74.645.183 76.023.831 0,4200 579.032,16 kWh",
-    "11111111  Ener. Inje. Ponta  Consumo Ativo Gerado NP  87.397  88.789  0,4200  584,64 kWh",
-    "11111111  Consumo Fora Ponta  Consumo Ativo FP Reg  384.710  388.573  0,4200 1.622,46 kWh",
-    "11111111  Consumo Ponta  Consumo Ativo NP Reg  74.693  75.468  0,4200  325,50 kWh",
-    "11111111  Dem. Geração Fora Pta  Demanda Geração FP Reg  0  1.476  1,6800  2.479,68 kW  Média dos 12 meses (kWh): 1.918,98",
+    "Demanda de Geração (kW)  2.800  15,000000  12,000000  900,00  8.000,00  42.000,00",
+    "Dem. de Geração (kW): 3.000,00",
+    "11111111  Ener. Inje. F. Ponta  Consumo Ativo Gerado FP 10.000.000 11.200.000 0,4200 504.000,00 kWh",
+    "11111111  Ener. Inje. Ponta  Consumo Ativo Gerado NP  50.000  51.500  0,4200  630,00 kWh",
+    "11111111  Consumo Fora Ponta  Consumo Ativo FP Reg  300.000  304.000  0,4200 1.680,00 kWh",
+    "11111111  Consumo Ponta  Consumo Ativo NP Reg  70.000  70.700  0,4200  294,00 kWh",
+    "11111111  Dem. Geração Fora Pta  Demanda Geração FP Reg  0  1.700  1,6800  2.856,00 kW  Média dos 12 meses (kWh): 1.900,00",
     "EQUATORIAL ALAGOAS DISTRIB. DE ENERGIA S.A.",
     "MÊS  PONTA  FORA PONTA  REATIVO EXCEDENTE  PONTA/TOT FORA PONTA  REATIVO EXCEDENTE CONSUMO  REATIVO EXCEDENTE  PONTA  FORA PONTA",
-    "SET  6,72  8,40  0,00  325,50  1.622,46  692,16  0,00  0,00  584,64  579.032,16",
-    "AGO  8,40  6,72  0,00  296,94  1.755,60  742,98  0,00  0,00  1.032,78  527.514,12",
-    "JUL  6,72  6,72  0,00  315,42  1.700,16  788,76  0,00  0,00  578,76  504.324,24",
+    "SET  6,72  8,40  0,00  294,00  1.680,00  650,00  0,00  0,00  630,00  504.000,00",
+    "AGO  8,40  6,72  0,00  300,00  1.700,00  700,00  0,00  0,00  1.000,00  520.000,00",
+    "JUL  6,72  6,72  0,00  310,00  1.650,00  720,00  0,00  0,00  600,00  510.000,00",
   ];
 
   it("acha as colunas do histórico pelo medidor, o saldo acumulado e a demanda de geração", async () => {
@@ -369,12 +369,12 @@ describe("fatura no formato Equatorial", () => {
     const f = lerFaturaTexto(linhas, "eq.pdf");
     expect(f.distribuidora).toBe("EQUATORIAL");
     expect(f.mesReferencia).toBe("2026-09");
-    expect(f.injetada["2026-09"]).toBeCloseTo(579616.8, 2);
-    expect(f.injetada["2026-08"]).toBeCloseTo(528546.9, 2);
-    expect(f.injetada["2026-07"]).toBeCloseTo(504903, 2);
-    expect(f.consumo["2026-09"]).toBeCloseTo(1947.96, 2);
-    expect(f.saldoKwh).toBeCloseTo(643951.54, 2);
-    expect(f.demanda).toMatchObject({ contratadaKw: 2500, contratadaConsumoKw: 30, registradaKw: 2479.68, despesaUltrapassagem: 0 });
+    expect(f.injetada["2026-09"]).toBeCloseTo(504630, 2);
+    expect(f.injetada["2026-08"]).toBeCloseTo(521000, 2);
+    expect(f.injetada["2026-07"]).toBeCloseTo(510600, 2);
+    expect(f.consumo["2026-09"]).toBeCloseTo(1974, 2);
+    expect(f.saldoKwh).toBeCloseTo(601500.75, 2);
+    expect(f.demanda).toMatchObject({ contratadaKw: 3000, contratadaConsumoKw: 30, registradaKw: 2856, despesaUltrapassagem: 0 });
     const s = scoreFatura(f);
     expect(s.itens.some((i) => /medidor/.test(i.texto) && i.ok)).toBe(true);
   });
@@ -387,18 +387,18 @@ describe("resposta da IA em formatos variados", () => {
       fatura: {
         distribuidora: "EQUATORIAL",
         mesReferencia: "09/2026",
-        injetada: { ponta: 584.64, foraPonta: "579.032,16" },
-        saldo: "642209,97",
-        demandaContratada: 2500,
+        injetada: { ponta: 630.5, foraPonta: "504.000,25" },
+        saldo: "600000,25",
+        demandaContratada: 3000,
         consumoUsina: null,
-        historico: [{ mes: "SET/26", injetada: [584.64, 579032.16] }, { mes: "AGO/2026", injetada: 528546.9 }],
+        historico: [{ mes: "SET/26", injetada: [630.5, 504000.25] }, { mes: "AGO/2026", injetada: 521000.5 }],
         extra: "ignorado",
       },
     });
     expect(r.mesReferencia).toBe("2026-09");
-    expect(r.injetada).toEqual([584.64, 579032.16]);
-    expect(r.saldo).toEqual([642209.97]);
-    expect(r.demandaContratada).toEqual([2500]);
+    expect(r.injetada).toEqual([630.5, 504000.25]);
+    expect(r.saldo).toEqual([600000.25]);
+    expect(r.demandaContratada).toEqual([3000]);
     expect(r.consumoUsina).toBeNull();
     expect(r.historico.map((h) => h.mes)).toEqual(["2026-09", "2026-08"]);
     // resposta vazia ou estranha não quebra
@@ -410,25 +410,25 @@ describe("fatura Neoenergia (Coelba/Celpe)", () => {
   it("lê o mês de referência e a injetada da frase da unidade geradora", () => {
     const celpe = lerFaturaTexto([
       "REF:MÊS/ANO TOTAL A PAGAR R$ VENCIMENTO",
-      "09/2026 23.666,60 23/11/2026",
-      "Unidade Microgeração. Energia injetada no mes FP 537 .434,10 NP 0,00 kWh.",
-      "Unidade Microgeração. Energia injetada no mes FP 537 .434,10 NP 0,00 kWh.",
+      "09/2026 20.000,50 23/11/2026",
+      "Unidade Microgeração. Energia injetada no mes FP 500 .100,10 NP 0,00 kWh.",
+      "Unidade Microgeração. Energia injetada no mes FP 500 .100,10 NP 0,00 kWh.",
     ]);
     expect(celpe.mesReferencia).toBe("2026-09");
-    expect(celpe.injetada["2026-09"]).toBeCloseTo(537434.1, 1);
+    expect(celpe.injetada["2026-09"]).toBeCloseTo(500100.1, 1);
     const coelba = lerFaturaTexto([
       "REF:MÊS/ANO TOTAL A PAGAR R$ VENCIMENTO",
-      "09/2026 134.516,28 10/11/2026",
-      "UNIDADE PRINCIPAL - MMGH: Energia injetada no mes 757514,8kWh. Saldo para o proximo ciclo 753745kWh.",
+      "09/2026 100.000,50 10/11/2026",
+      "UNIDADE PRINCIPAL - MMGH: Energia injetada no mes 700100,8kWh. Saldo para o proximo ciclo 700000kWh.",
     ]);
-    expect(coelba.injetada["2026-09"]).toBeCloseTo(757514.8, 1);
+    expect(coelba.injetada["2026-09"]).toBeCloseTo(700100.8, 1);
   });
 });
 
 import { chavesDeInstalacao } from "@/modules/rateio/grid";
 describe("lista de desligadas", () => {
   it("acha as instalações pela coluna ou, sem cabeçalho, pelos números longos", () => {
-    expect(chavesDeInstalacao([["Nome", "Instalação"], ["A", "4.111.222.333-02"], ["B", "7991337028"]])).toEqual(["411122233302", "7991337028"]);
+    expect(chavesDeInstalacao([["Nome", "Instalação"], ["A", "4.111.222.333-02"], ["B", "7000000028"]])).toEqual(["411122233302", "7000000028"]);
     expect(chavesDeInstalacao([["7.111.222.333-79"], ["texto"], ["12"]])).toEqual(["711122233379"]);
   });
 });
@@ -442,9 +442,9 @@ describe("base de UCs pelo export de faturas da base", () => {
         name: "Faturas",
         grid: [
           h,
-          ["1235379901807", "MGBBB_1095", "CEMIG", "09/2026", "Ativa", "Trifásico", "Cativo", "", "B - Baixa Tensão", "3000"],
-          ["1235379901807", "MGBBB_1095", "CEMIG", "10/2026", "Ativa", "Trifásico", "Cativo", "", "B - Baixa Tensão", "3400"],
-          ["668794601845", "MGAAA_0012", "CEMIG", "10/2026", "Ativa", "Bifásico", "Cativo", "CGH PEDRA LISA", "Geração Distribuida", "4423"],
+          ["1234567890123", "LOJA_0001", "CEMIG", "09/2026", "Ativa", "Trifásico", "Cativo", "", "B - Baixa Tensão", "3000"],
+          ["1234567890123", "LOJA_0001", "CEMIG", "10/2026", "Ativa", "Trifásico", "Cativo", "", "B - Baixa Tensão", "3400"],
+          ["223344556677", "LOJA_0002", "CEMIG", "10/2026", "Ativa", "Bifásico", "Cativo", "CGH PEDRA LISA", "Geração Distribuida", "4423"],
         ],
       },
     ]);
@@ -457,7 +457,7 @@ describe("base de UCs pelo export de faturas da base", () => {
   });
 
   it("desligadas também pelo Endereço ID (aba sem número de UC)", () => {
-    expect(chavesDeInstalacao([["id", "tx_Apelido", "Usina"], [98901, "RJAAA_0144", "UFV X"], [1, "NULL", ""]])).toEqual(["ap:RJAAA_0144"]);
-    expect(chavesDeInstalacao([["EndID", "UC"], ["SPAAA_0003", 4000592798]])).toEqual(["ap:SPAAA_0003", "4000592798"]);
+    expect(chavesDeInstalacao([["id", "tx_Apelido", "Usina"], [1001, "LOJA_0144", "UFV X"], [1, "NULL", ""]])).toEqual(["ap:LOJA_0144"]);
+    expect(chavesDeInstalacao([["EndID", "UC"], ["LOJA_0003", 4000000001]])).toEqual(["ap:LOJA_0003", "4000000001"]);
   });
 });

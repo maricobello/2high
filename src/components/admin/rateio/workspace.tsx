@@ -1466,7 +1466,7 @@ function EnergiaConsumida({ usina, onChange }: { usina: Usina; onChange: (p: Par
                     value={l.kwh}
                     onValor={(v) => definir(l.competencia, v)}
                     casas={2}
-                    placeholder={k === 0 ? "ex.: 619.886,12" : undefined}
+                    placeholder={k === 0 ? "ex.: 123.456,78" : undefined}
                     onPaste={(e) => colar(k, e)}
                     aria-label={`Energia consumida em ${rotuloCompetencia(l.competencia)}`}
                     className="h-10 w-full rounded-lg border border-border bg-card px-3 pr-10 font-mono text-sm text-foreground focus:border-primary focus:ring-2 focus:ring-primary/30 focus:outline-none"
@@ -1481,7 +1481,7 @@ function EnergiaConsumida({ usina, onChange }: { usina: Usina; onChange: (p: Par
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-analysis/40 bg-analysis/10 px-3 py-2 text-xs">
               <TriangleAlert className="size-4 shrink-0 text-analysis" />
               <span className="min-w-0 flex-1">
-                Os valores parecem estar em MWh ou com vírgula no lugar do ponto (ex.: 619,886 em vez de 619.886). A soma do compensável das UCs é {kwh(estimativa)} kWh/mês.
+                Os valores parecem estar em MWh ou com vírgula no lugar do ponto (ex.: 123,456 em vez de 123.456). A soma do compensável das UCs é {kwh(estimativa)} kWh/mês.
               </span>
               <button type="button" onClick={() => onChange({ consumoMensal: usina.consumoMensal.map((c) => ({ ...c, kwh: Math.round(c.kwh * 1000 * 100) / 100 })) })} className="font-semibold text-primary-text hover:underline">
                 Converter para kWh (×1.000)
@@ -1839,7 +1839,7 @@ const PASSOS: { titulo: string; texto: string }[] = [
   },
   {
     titulo: "Preencha a energia consumida",
-    texto: "Em Dados da usina: Relatório Gerencial GD → competência → última aba → total, mês a mês. Formato brasileiro: 619.886,12.",
+    texto: "Em Dados da usina: Relatório Gerencial GD → competência → última aba → total, mês a mês. Formato brasileiro: 123.456,78.",
   },
   {
     titulo: "Confira o status",

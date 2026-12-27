@@ -74,7 +74,7 @@ export function mesIso(token: string): string | null {
   return null;
 }
 
-// números BR ("7.970.400,00", "2,45", "376376") e negativos com sinal no fim ("902-")
+// números BR ("7.000.500,00", "2,45", "300500") e negativos com sinal no fim ("900-")
 const NUM_RE = /-?\d{1,3}(?:\.\d{3})+(?:,\d+)?-?|-?\d+,\d+-?|-?\d+-?/g;
 function numeros(txt: string): number[] {
   return (txt.match(NUM_RE) ?? []).map((s) => (s.endsWith("-") ? -toNumber(s.slice(0, -1)) : toNumber(s)));
@@ -171,7 +171,7 @@ function somaPostos(linhas: string[], rotulo: RegExp): number | null {
 
 /**
  * Valores do mês de referência em faturas sem tabela de injeção (RGE/CPFL e outras):
- * "kWh Injetado FPonta 124.580" + "Ponta 7", e a leitura do medidor de energia injetada
+ * "kWh Injetado FPonta 120.500" + "Ponta 7", e a leitura do medidor de energia injetada
  * (leitura atual − anterior × constante = registrado), para conferência.
  */
 export function lerMesSolto(linhas: string[]): { injetada: number | null; medidor: number | null; consumoMedidor: number | null } {
@@ -182,11 +182,11 @@ export function lerMesSolto(linhas: string[]): { injetada: number | null; medido
   let consumo = 0;
   let achouConsumo = false;
   // leitura do medidor no fim da linha: "anterior atual constante registrado [kWh]"
-  // (ex.: "Energia Injetada - kW Fora Ponta 347032 367795 6,00000 124.578",
-  //       "Ener. Inje. F. Ponta Consumo Ativo Gerado FP 74.645.183 76.023.831 0,4200 579.032,16 kWh")
+  // (ex.: "Energia Injetada - kW Fora Ponta 100000 120000 6,00000 120.000",
+  //       "Ener. Inje. F. Ponta Consumo Ativo Gerado FP 10.000.000 11.200.000 0,4200 504.000,00 kWh")
   const MEDIDOR = /(?:^|\s)([\d.]+)\s+([\d.]+)\s+(\d+,\d+|\d+)\s+([\d.]+(?:,\d+)?)\s*(?:kwh)?\s*$/;
-  // Neoenergia (Coelba, Celpe, Cosern, Elektro): "Energia injetada no mes FP 537 .434,10 NP 0,00 kWh."
-  // ou "Energia injetada no mes 757514,8kWh." — a mesma frase se repete nas vias: conta uma vez
+  // Neoenergia (Coelba, Celpe, Cosern, Elektro): "Energia injetada no mes FP 500 .100,10 NP 0,00 kWh."
+  // ou "Energia injetada no mes 700100,8kWh." — a mesma frase se repete nas vias: conta uma vez
   const neo = new Set<string>();
   for (const l of linhas) {
     const n = norm(l);
@@ -221,7 +221,7 @@ export function lerMesSolto(linhas: string[]): { injetada: number | null; medido
 const MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
 /**
- * Histórico com o mês sem ano ("SET 6,72 8,40 … 584,64 579.032,16", Equatorial e afins).
+ * Histórico com o mês sem ano ("SET 6,72 8,40 … 630,00 504.000,00", Equatorial e afins).
  * As colunas não têm nome confiável: a injetada e o consumo são achados comparando a linha
  * do mês de referência com o que o medidor registrou (par de colunas vizinhas que soma igual).
  */
@@ -314,7 +314,7 @@ export function lerFaturaTexto(linhasBrutas: string[], arquivo = "fatura.pdf", l
   // saldo de créditos da geradora (demonstrativo) no mês de referência
   const saldo = serie(tabelas, /saldo de creditos (atualizado|final|acumulado)/);
   if (Object.keys(saldo).length) f.saldoKwh = saldo[f.mesReferencia] ?? saldo[Object.keys(saldo).sort().at(-1)!];
-  // "Saldo Acumulado Geral Ponta: 1.741,57 … Saldo Acumulado Geral Fora Ponta: 642209,97" (Equatorial)
+  // "Saldo Acumulado Geral Ponta: 1.500,50 … Saldo Acumulado Geral Fora Ponta: 600000,25" (Equatorial)
   if (f.saldoKwh == null) {
     const txt = norm(linhas.join(" "));
     const acc = [...txt.matchAll(/saldo acumulado[^:]{0,40}:\s*(-?[\d.,]+)/g)].map((m) => toNumber(m[1].replace(/[.,]$/, "")));

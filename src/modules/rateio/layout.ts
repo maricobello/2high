@@ -31,7 +31,7 @@ export interface LayoutFatura {
   atualizadoEm: string;
 }
 
-// números BR ("124.580", "35.220,0000", "2,45") e negativos com sinal no fim
+// números BR ("120.500", "30.500,0000", "2,45") e negativos com sinal no fim
 const NUM_RE = /-?\d{1,3}(?:\.\d{3})+(?:,\d+)?-?|-?\d+,\d+-?|-?\d+-?/g;
 
 function numerosComPosicao(linha: string): { v: number; ini: number; fim: number }[] {

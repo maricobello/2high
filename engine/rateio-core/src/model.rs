@@ -152,8 +152,8 @@ pub struct Params {
     /// no ciclo de faturamento seguinte ao pedido). Nesses meses o cenário novo usa o rateio atual.
     pub meses_ate_vigencia: u32,
     /// UC listada com 0% e saldo de até N meses de consumo pode voltar para completar a carga
-    /// mínima (contratos pela energia consumida), depois das UCs sem saldo. 0 = desligado; padrão 3
-    /// (piloto nov/2026: só o Pedra Lisa muda, 84,7% → 87,9% de carga, 0 erros).
+    /// mínima (contratos pela energia consumida), depois das UCs sem saldo.
+    /// 0 = desligado; padrão 3.
     pub reincluir_saldo_meses: f64,
     /// Meses do horizonte de otimização do método Personalizado, a partir da vigência.
     /// 0 = o mesmo da projeção (`horizonte_meses`): o método otimiza o que a tela mostra. Na rolagem

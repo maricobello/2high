@@ -396,7 +396,7 @@ describe("auditor LGPD: JSON", () => {
 
 describe("auditor LGPD: nome do arquivo", () => {
   it.each([
-    ["Rateio TIM out-26.xlsx", "Rateio TIM out-26.xlsx"],
+    ["Rateio ABC out-26.xlsx", "Rateio ABC out-26.xlsx"],
     ["rateio_João_Pessoa_11_2026.xlsx", "rateio_João_Pessoa_11_2026.xlsx"],
     ["Maria Aparecida da Silva.xlsx", "planilha.xlsx"],
     ["rateio_jose_carlos_pereira.JSON", "planilha.JSON"],

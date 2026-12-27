@@ -48,7 +48,7 @@ export async function redigirParecerRateio(resumo: ResumoParecer): Promise<Parec
 }
 
 const SYSTEM_PAINEL = `Você lê recortes da tela de gestão de usinas do sistema base (bloco "Energia", em kWh).
-Devolva SOMENTE os números que aparecem na imagem, sem calcular nada, no formato brasileiro já convertido para número JSON (ex.: "3.239.006" -> 3239006; "-535.480,0" -> -535480).
+Devolva SOMENTE os números que aparecem na imagem, sem calcular nada, no formato brasileiro já convertido para número JSON (ex.: "3.000.500" -> 3000500; "-480.500,0" -> -480500).
 Campos (use null quando o rótulo não aparecer): estimada, injetada, compensada, saldoInicial, saldoUtilizado, saldoVencido, saldoAdicionado, saldoAcumulado, geracaoRealizada, consumoUsina, divergencia (Divergência de Faturamento), balancoInjetada (Balanço Energia Injetada).
 Responda só com o objeto JSON.`;
 
@@ -77,7 +77,7 @@ export async function lerPainelImagem(dataUrl: string): Promise<{ valores: Recor
 }
 
 const SYSTEM_FATURA = `Você lê o texto extraído (PDF) da fatura de energia de uma usina de geração distribuída (UC geradora) de qualquer distribuidora brasileira.
-Devolva SOMENTE números que aparecem no texto, sem calcular, sem somar e sem arredondar: quando um valor vem separado por posto (ponta e fora ponta), devolva cada parte numa lista. Converta o formato brasileiro para número JSON ("124.580" -> 124580; "35.220,0000" -> 35220; "2,45" -> 2.45).
+Devolva SOMENTE números que aparecem no texto, sem calcular, sem somar e sem arredondar: quando um valor vem separado por posto (ponta e fora ponta), devolva cada parte numa lista. Converta o formato brasileiro para número JSON ("120.500" -> 120500; "30.500,0000" -> 30500; "2,45" -> 2.45).
 Campos (null quando não houver; listas com as partes como aparecem):
 - distribuidora: nome curto (ex.: "RGE", "CELESC", "CEMIG").
 - mesReferencia: mês de referência da fatura, "AAAA-MM".

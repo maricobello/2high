@@ -57,8 +57,8 @@ export interface CadastroUsina {
 /** z de 80% bicaudal (quantis 10% e 90% da normal). */
 const Z80 = 1.2816;
 /**
- * Multiplicador da largura da faixa, calibrado no backtest com os dados REAIS da base (22/12/2026:
- * 68 usinas, nov/2025–nov/2026, esconde os últimos 3 e 6 meses): cobertura p10–p90 de 82% e 80%.
+ * Multiplicador da largura da faixa, calibrado em backtest que esconde os últimos 3 e 6 meses:
+ * cobertura p10–p90 de 82% e 80%.
  * Na frota sintética (mais comportada) o mesmo fator dá faixa mais larga que 80%.
  */
 export const CALIBRACAO_FAIXA = 2.0;

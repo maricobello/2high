@@ -51,7 +51,7 @@ const comps = z.unknown().optional().transform((v) => partes(v));
 const mesCampo = z.unknown().optional().transform((v) => mesIa(v));
 
 /**
- * Resposta da IA, tolerante à forma: número, texto "124.580", lista de partes, objeto por
+ * Resposta da IA, tolerante à forma: número, texto "120.500", lista de partes, objeto por
  * posto ({ponta, foraPonta}), resposta embrulhada ({"fatura": {...}}), mês em vários formatos.
  * A trava de verdade vem depois: só vale número que aparece na fatura.
  */

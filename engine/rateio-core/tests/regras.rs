@@ -422,17 +422,17 @@ fn uc_nova_vai_primeiro_para_a_usina_com_credito_sobrando() {
 
 #[test]
 fn carteira_repetida_enche_primeiro_ate_a_injetada_de_cada_usina() {
-    // números da CELPE (11/2026): 390 UCs iguais em 4 usinas, ~946 MWh/mês; injetadas 166, 240, 381 e 170 MWh
+    // 400 UCs iguais em 4 usinas, 960 MWh/mês; injetadas 170, 240, 380 e 170 MWh
     let usinas = vec![
-        usina("322", "CELPE", 157_000.0, 166_000.0),
-        usina("323", "CELPE", 470_120.0, 239_819.0),
-        usina("324", "CELPE", 356_240.0, 381_370.0),
-        usina("325", "CELPE", 415_400.0, 170_000.0),
+        usina("11", "X", 160_000.0, 170_000.0),
+        usina("12", "X", 470_000.0, 240_000.0),
+        usina("13", "X", 360_000.0, 380_000.0),
+        usina("14", "X", 410_000.0, 170_000.0),
     ];
     let mut ucs = vec![];
-    for k in 0..390 {
-        for u in ["322", "323", "324", "325"] {
-            ucs.push(uc(&format!("c{k}"), Some(u), 0.25, 0.0, 2_426.0, "CELPE"));
+    for k in 0..400 {
+        for u in ["11", "12", "13", "14"] {
+            ucs.push(uc(&format!("c{k}"), Some(u), 0.25, 0.0, 2_400.0, "X"));
         }
     }
     let r = calcular(&entrada(usinas, ucs));

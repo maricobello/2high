@@ -1,6 +1,6 @@
 /**
  * Bloco "Energia" da tela de gestão de usinas da base (totais do período selecionado).
- * Entrada: texto copiado da tela ("Injetada 3.239.006") ou leitura da imagem do recorte.
+ * Entrada: texto copiado da tela ("Injetada 3.000.500") ou leitura da imagem do recorte.
  */
 import { z } from "zod";
 import { norm, toNumber } from "./normalize";
@@ -61,7 +61,7 @@ export function lerPainelTexto(txt: string): ValoresPainel {
     let m = /(-?\d[\d.,]*)\s*(kwh)?\s*$/.exec(linhas[i]);
     if (!m && linhas[i + 1] && /^-?\d[\d.,]*$/.test(linhas[i + 1])) m = /(-?\d[\d.,]*)/.exec(linhas[i + 1]);
     if (!m) continue;
-    // "-535.480,0": vírgula decimal com uma casa
+    // "-480.500,0": vírgula decimal com uma casa
     out[campo] = toNumber(m[1]);
   }
   return out;

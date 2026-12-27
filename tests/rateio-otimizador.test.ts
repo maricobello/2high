@@ -79,9 +79,9 @@ describe("otimizador (HiGHS)", () => {
 });
 
 describe("usina grande e trava contra solução ruim", () => {
-  // 435 UCs, poucas com saldo, injeção menor que o consumo (como uma usina real grande)
+  // 435 UCs, poucas com saldo, injeção menor que o consumo (como uma usina grande)
   const ucsGrandes = Array.from({ length: 435 }, (_, i) => uc(i, 100 / 435, 100 + ((i * 37) % 9000), i % 15 === 0 ? 20000 : i % 7 === 0 ? 2000 : 0));
-  const grande = usina("G", ucsGrandes, 439000);
+  const grande = usina("G", ucsGrandes, 440000);
 
   it("resolve no ótimo em poucos segundos, sem retirar UCs à toa", () => {
     const t0 = performance.now();

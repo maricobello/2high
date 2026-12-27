@@ -81,11 +81,11 @@ describe("planilha modelo", () => {
     expect([ws2.getCell("S4").value, ws2.getCell("T4").value, ws2.getCell("S6").value, ws2.getCell("T6").value]).toEqual(["MAR/26", 300, "JAN/26", 100]);
     expect((ws2.getCell("C9").value as { formula: string }).formula).toBe("T13");
     // ultrapassagem de demanda (N4:N6)
-    const ud = { ...u, demanda: { contratadaKw: 1000, registradaKw: 3220, ultrapassagemKw: 2220, despesaUltrapassagem: 20097.51, fonte: "fatura" as const } };
+    const ud = { ...u, demanda: { contratadaKw: 1000, registradaKw: 3000, ultrapassagemKw: 2000, despesaUltrapassagem: 18000.5, fonte: "fatura" as const } };
     const wb3 = new ExcelJS.Workbook();
     await wb3.xlsx.load(await (await preencherModelo(ud, ru, r.candidatas, p)).arrayBuffer());
     const ws3 = wb3.getWorksheet("Análise do Rateio")!;
-    expect([ws3.getCell("N4").value, ws3.getCell("N5").value, ws3.getCell("N6").value]).toEqual([1000, 3220, 20097.51]);
+    expect([ws3.getCell("N4").value, ws3.getCell("N5").value, ws3.getCell("N6").value]).toEqual([1000, 3000, 18000.5]);
     // modelo em branco importado não vira usina
     const imp = importarSheets(await lerXlsx(await (await modeloEmBranco()).arrayBuffer()));
     expect(imp.usinas).toHaveLength(0);
@@ -122,14 +122,14 @@ import { usinaVazia } from "@/modules/rateio/grid";
 
 describe("cabeçalho do modelo sem a tela da base", () => {
   it("preenche período, injetada, gerada e consumo pela fatura e pelas UCs", () => {
-    const fatura = lerFaturaTexto(["REF:MÊS/ANO TOTAL A PAGAR R$ VENCIMENTO", "09/2026 23.666,60 23/11/2026", "Energia injetada no mes FP 537 .434,10 NP 0,00 kWh."]);
+    const fatura = lerFaturaTexto(["REF:MÊS/ANO TOTAL A PAGAR R$ VENCIMENTO", "09/2026 20.000,50 23/11/2026", "Energia injetada no mes FP 500 .100,10 NP 0,00 kWh."]);
     const u = { ...usinaVazia("UFV X"), fatura, ucs: [{ key: "1", compensavelKwh: 1000, consumoMinimoKwh: 100 }, { key: "2", compensavelKwh: 500 }] } as never;
     const c = cabecalhoModelo(u);
     expect(c.meses).toBe(1);
     expect(c.inicio).toBe("2026-09-01");
     expect(c.fim).toBe("2026-09-30");
-    expect(c.injetada).toBeCloseTo(537434.1, 0);
-    expect(c.gerada).toBeGreaterThanOrEqual(537434);
+    expect(c.injetada).toBeCloseTo(500100.1, 0);
+    expect(c.gerada).toBeGreaterThanOrEqual(500100);
     expect(c.contratada).toBeNull();
     expect(c.consumo).toEqual([{ competencia: "2026-09", kwh: 1600, estimado: true }]);
   });

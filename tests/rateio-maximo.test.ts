@@ -191,21 +191,21 @@ describe("refino exato do otimizado", () => {
 describe("campo numérico no formato brasileiro", () => {
   it("ponto é milhar e vírgula é decimal", async () => {
     const { lerNumeroBr, formatarBr } = await import("@/components/admin/rateio/numero");
-    expect(lerNumeroBr("619.886,12")).toBe(619886.12);
-    expect(lerNumeroBr("619.886")).toBe(619886);
+    expect(lerNumeroBr("123.456,78")).toBe(123456.78);
+    expect(lerNumeroBr("123.456")).toBe(123456);
     expect(lerNumeroBr("1.234.567")).toBe(1234567);
-    expect(lerNumeroBr("619886,12")).toBe(619886.12);
+    expect(lerNumeroBr("123456,78")).toBe(123456.78);
     expect(lerNumeroBr("0,85")).toBe(0.85);
-    expect(lerNumeroBr("447036")).toBe(447036);
+    expect(lerNumeroBr("345678")).toBe(345678);
     expect(lerNumeroBr("")).toBeNull();
-    expect(formatarBr(619886.12)).toBe("619.886,12");
+    expect(formatarBr(123456.78)).toBe("123.456,78");
   });
 });
 
 describe("máximo compensável sem extremos arbitrários", () => {
   it("curva plana: escolhe o valor coerente com a cobertura efetiva, não o primeiro da busca", () => {
     // 2 UCs, injeção quase igual ao compensável: qualquer cobertura rende o mesmo
-    const u = usina([uc(1, 60, 70000), uc(2, 40, 60000, 5000)], 123257);
+    const u = usina([uc(1, 60, 70000), uc(2, 40, 60000, 5000)], 123000);
     const s = sugerirCobertura([u], [], P)!;
     expect(s.cobertura).toBeGreaterThan(0.5);
     expect(Math.abs(s.cobertura - (s.melhor.efetiva ?? 0))).toBeLessThan(0.1);

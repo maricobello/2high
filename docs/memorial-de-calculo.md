@@ -46,7 +46,7 @@ Casos de qualidade de dados embutidos de propósito: usina sem injeção no ano,
 Regras de leitura:
 
 - **Base do rateio:** a foto mais recente até a competência pedida; competência já fechada antes da primeira foto usa o saldo das faturas.
-- **Números:** formato brasileiro ("1.234,56"; "3.239.006" sem vírgula vale milhar).
+- **Números:** formato brasileiro ("1.234,56"; "3.000.500" sem vírgula vale milhar).
 
 ## 3. Premissas
 
