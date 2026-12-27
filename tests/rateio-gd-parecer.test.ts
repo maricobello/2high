@@ -57,6 +57,8 @@ describe("parecer executivo", () => {
     const p: any = parecerExecutivo(comErro, curvaAgressoras(comErro, null));
     expect(p.recomendacoes[0].titulo).toBe("Corrigir 1 erro de validação");
     expect(p.kpis[3].valor).toBe("Não");
+    // enquanto houver erro, protocolar não é ação
+    expect(p.recomendacoes.map((x: any) => x.titulo)).not.toContain("Protocolar o novo rateio");
   });
 
   it("auditoria LGPD: texto apagado não impede protocolar; UC de pessoa física fora do cálculo, sim", () => {
@@ -75,6 +77,13 @@ describe("parecer executivo", () => {
     const rec = p.recomendacoes.find((x: any) => x.titulo.startsWith("Captar UCs"));
     expect(rec).toBeTruthy();
     expect(rec.impacto).toBe("40 MWh/mês");
+    // falta pequena não vira "0 MWh/mês"
+    const impacto = (cargaNova: number) => {
+      const r3 = { ...r, usinas: [{ ...u, cargaNova }] };
+      return (parecerExecutivo(r3, curvaAgressoras(r3, null)) as any).recomendacoes.find((x: any) => x.titulo.startsWith("Captar UCs")).impacto;
+    };
+    expect(impacto(0.898)).toBe("0,2 MWh/mês");
+    expect(impacto(0.8994)).toBe("0,1 MWh/mês");
   });
 });
 

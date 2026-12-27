@@ -11,6 +11,8 @@ const N1 = nf(1);
 const brl = (v) => `R$ ${N0.format(Math.round(v))}`;
 const pct = (x) => `${N1.format(x * 100 || 0)}%`;
 const mwh = (kwh) => N0.format(Math.round(kwh / 1000));
+/** Falta de energia: abaixo de 1 MWh, com uma casa (nunca "0"). */
+const faltaMwh = (kwh) => (kwh < 1000 ? N1.format(Math.max(0.1, kwh / 1000)) : mwh(kwh));
 
 /** Alertas que pesam no envio, do mais ao menos importante, com o nome do que há de errado: arquivo cortado, o que a distribuidora
  *  pode recusar e o que a leitura da planilha apontou (P…). */
@@ -97,7 +99,7 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
       impacto: 'bloqueia o envio',
       aba: 'validacao',
     });
-  if (t.recuperavelRs > 0)
+  else if (t.recuperavelRs > 0)
     recs.push({
       prioridade: 'alta',
       titulo: 'Protocolar o novo rateio',
@@ -136,7 +138,7 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
       titulo: `Captar UCs para ${plural(abaixoCarga.length, 'usina')} abaixo da carga`,
       detalhe: porDist,
       impactoRs: 0,
-      impacto: `${mwh(falta)} MWh/mês`,
+      impacto: `${faltaMwh(falta)} MWh/mês`,
       aba: 'concessoes',
     });
   }
