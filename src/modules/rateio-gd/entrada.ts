@@ -19,7 +19,7 @@
  *    com histórico fica (fatura atrasada?), com aviso;
  *    tarifa da economia = tarifa cativo da fatura (a da lista do rateio não é tarifa cativo).
  *  - Usina sem o bloco Energia na Gestão de Usinas (ex.: locação): a contratada vem da energia
- *    estimada do Relatório Gerencial do mesmo base (MWh → kWh) e a gerada da energia compensada
+ *    estimada do Relatório Gerencial da mesma base (MWh → kWh) e a gerada da energia compensada
  *    nele; a injetada fica 0 para o motor usar o proxy 100% da gerada e sinalizar (V12).
  */
 import { chaveUc } from "../../../public/rateio-gd/texto.js";
@@ -46,7 +46,7 @@ export interface LinhaGerencial {
   id_usina: number;
   /** AAAA-MM-01 */
   competencia: string;
-  /** NrGeracaoEstimada do relatório, em kWh (o base dá em MWh). */
+  /** NrGeracaoEstimada do relatório, em kWh (a base dá em MWh). */
   estimada_kwh: number | null;
   compensado_kwh: number | null;
   /** consumo das faturas das UCs da usina no mês (kWh): referência para conferir o compensável */

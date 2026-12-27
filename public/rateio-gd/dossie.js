@@ -169,7 +169,7 @@ export function dadosDoDossie({ res, alt = null, empresa = '', origem = '', impo
 
 // ------------------------------------------------------------------ desenho
 /** Troca os poucos símbolos que a fonte não tem. */
-export const limpa = (s) => String(s ?? '').replace(/Σ/g, 'soma do').replace(/[✓✔]/g, 'ok').replace(/[✕✗]/g, 'x').replace(/⚠/g, '!');
+export const limpa = (s) => String(s ?? '').replace(/Σ\s*/g, 'soma do ').replace(/[✓✔]/g, 'ok').replace(/[✕✗]/g, 'x').replace(/⚠/g, '!');
 function texto(doc, s, x, y, { t = 8, b = false, cor = C.tinta, align = 'left', maxW } = {}) {
   s = limpa(s);
   doc.setFont('Geist', b ? 'bold' : 'normal');
@@ -979,7 +979,7 @@ function folhaTermo(doc, d) {
   const notas = [
     d.importada ? 'Fontes: foto do rateio, saldos, consumo compensável, tarifa, contratada e injetada lidos da planilha importada, só na memória do computador (nada foi gravado nem enviado). Dado pessoal reconhecido foi descartado na leitura e titular pessoa física ficou fora do cálculo (LGPD).'
       : 'Fontes: foto do rateio, saldos, consumo compensável e tarifa por UC lidos da base em modo somente leitura (nenhum dado foi alterado na base); contratada pela tabela do contrato; injetada pela média mensal da base, com o período informado em cada usina.',
-    'Rateio novo: fórmula clássica da planilha empresa (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
+    'Rateio novo: fórmula clássica da planilha da empresa (L = 30% do saldo quando há sobra; M = demanda de crédito novo; N = M ÷ ΣM) e método otimizado (distribuição por necessidade, mesmas UCs, ações e regras). Rateio arredondado em 2 casas, soma 100%, mínimo 0,01% para quem fica.',
     `Regras do rateio aplicadas: carga mínima de 90% do contrato; performance abaixo de 80% limita a carga a 90%; saldo acima de 12 meses de consumo zera a UC; UC em duas usinas fica em uma só; saldo negativo da ${d.onde} é crédito e vale sem o sinal; UCs novas só da ${d.novasDe} e só sem saldo.`,
     'Projeção mês a mês por UC: crédito novo = rateio × injetada; se o consumo compensável passa do crédito, usa o saldo; senão a sobra vira saldo. Os créditos novos são os mesmos nos três cenários.',
     'Financeiro: consumo sem crédito × tarifa é o que a empresa paga à distribuidora; economia do novo rateio = consumo sem crédito a menos; perda evitável = parte paga enquanto sobrava crédito na mesma usina. Valores em R$ e projeções são estimativas, não garantia de resultado. Tarifa por UC fora da faixa plausível usa a mediana da distribuidora (só no cálculo).',

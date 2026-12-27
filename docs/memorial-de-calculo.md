@@ -195,7 +195,7 @@ A tabela "Mudanças por UC" mostra até 60 UCs: primeiro as que saem, depois as 
 
 - **Modelo ALFA** (regras 40 a 43 da base):
   `economia = consumo × tarifa cativo − fatura recebida − (fatura da usina/demanda + arrendamento + O&M + aluguel do terreno)`
-- **Outros modelos:** soma da coluna "Economia da UC" do próprio base.
+- **Outros modelos:** soma da coluna "Economia da UC" da própria base.
 
 A tela mostra o total de cada coluna do relatório, para conferir com a linha TOTAL da base. No protótipo, a economia sai das faturas simuladas (custo cativo − fatura recebida).
 

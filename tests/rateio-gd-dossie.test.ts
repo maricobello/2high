@@ -82,6 +82,7 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(nomeArquivoDossie("ALFA", "2026-11")).toBe("prontuario_rateio_alfa_2026-11.pdf");
     expect(nomeArquivoDossie("*", "2026-11")).toBe("prontuario_rateio_todas_2026-11.pdf");
     expect(limpa("Σ novo rateio ✓")).toBe("soma do novo rateio ok");
+    expect(limpa("N = M ÷ ΣM")).toBe("N = M ÷ soma do M");
   });
 
   it("gera o PDF com todas as seções, os três cenários e as folhas numeradas", async () => {
