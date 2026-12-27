@@ -225,6 +225,18 @@ describe("auditor LGPD: planilha", () => {
     expect(JSON.stringify(r)).not.toMatch(/Pereira|Francisco/);
   });
 
+  it("a UC tem um titular só: se uma linha mostra que é pessoa física, as outras linhas dela saem também", () => {
+    const linhas = [...ucs(), ["222222", 102, 5, 0, 300], ["33333-3", 101, 5, 0, 900]];
+    const r = ler(usinas(), com(linhas, "CPF/CNPJ", [CNPJ, "529.982.247-25", "", "", "", CNPJ]));
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["11.111-1", "33.333-3", "44.444-4", "33.333-3"]);
+    expect(item(r, "L01")?.detalhe).toBe("UCs: linhas 3, 6 (CPF, mesma UC)");
+  });
+
+  it("linha com CNPJ não sai por causa de outra com nome de pessoa", () => {
+    const r = ler(usinas(), com(com([...ucs(), ["222222", 102, 5, 0, 300]], "Titular", ["", "José Carlos Pereira", "", "", ""]), "CNPJ", ["", "", "", "", CNPJ]));
+    expect(r.ucs.map((u) => [u.instalacao, u.usinaId])).toEqual([["11.111-1", "101"], ["33.333-3", "102"], ["44.444-4", "102"], ["222222", "102"]]);
+  });
+
   it("cliente da UC é o titular dela", () => {
     const r = ler(usinas(), com(com(ucs(), "Cliente", ["ALFA S.A.", "José Carlos Pereira", "ALFA S.A.", ""]), "Documento do cliente", ["", "", CNPJ, "529.982.247-25"]));
     expect(r.ucs.map((u) => [u.instalacao, u.titularCnpjRaiz])).toEqual([["11.111-1", ""], ["33.333-3", "12345678"]]);

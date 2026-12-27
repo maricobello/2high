@@ -383,10 +383,13 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     if (vistas.has(chave(l))) { conf.anotar('P14', `${l.aba.rotulo}:`, l.n); return false; }
     return vistas.add(chave(l));
   });
+  // o titular é da UC, não da linha: se uma mostra que é pessoa física, as outras saem também, a não ser com CNPJ
+  const donos = new Map(linhasUc.map((l) => [l, titular(l)])), pessoas = new Set(linhasUc.filter((l) => donos.get(l).fisica).map(chave));
   const semDados = []; // UCs de usina que não está na tabela das usinas
   const lidas = semRepetir.map((l) => {
-    const ref = citada(l), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = titular(l), pctAtual = numero(l, 'pctAtual');
-    if (dono.fisica || usina === FISICA) { deFora(l, dono.fisica || 'usina de pessoa física'); return { fora: true, usinaId: usina, pctAtual }; }
+    const ref = citada(l), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = donos.get(l), pctAtual = numero(l, 'pctAtual');
+    const fisica = dono.fisica || (!dono.raiz && pessoas.has(chave(l)) ? 'mesma UC' : usina === FISICA ? 'usina de pessoa física' : '');
+    if (fisica) { deFora(l, fisica); return { fora: true, usinaId: usina, pctAtual }; }
     if (ref && !usina) { semDados.push(l); return { fora: true }; }
     const distribuidora = distribuidoraDaUc(l, usina), historico = doArquivo.historico(l);
     if (!usina && !distribuidora && concessoes.length) { conf.anotar('P15', `${l.aba.rotulo}:`, l.n); return { fora: true }; }
