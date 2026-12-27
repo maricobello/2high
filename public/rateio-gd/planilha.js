@@ -72,17 +72,22 @@ const TIPOS = {
 };
 const ESSENCIAIS = new Set(Object.values(TIPOS).flatMap((t) => t.essenciais.flat()));
 
-/** Planilha recusada: faltam colunas essenciais. `semUso` = colunas da planilha que o app não reconheceu. */
+/** Planilha recusada: faltam colunas essenciais. `faltas[].opcoes` = colunas livres que podem ser cada uma: a pessoa escolhe e
+ *  lerPlanilha recebe a escolha. `semUso` = as que o app não reconheceu. `falta` = a metade incompleta, quando a outra está
+ *  inteira, nos arquivos de índice `completos`. */
 export class ErroPlanilha extends Error {
   /**
-   * @param {{ aba: string, coluna: string, aceitos: string[] }[]} faltas
+   * @param {{ aba: string, tipo: string, campo: string, coluna: string, aceitos: string[], opcoes: { titulo: string, rotulo: string, exemplo: string }[] }[]} faltas
    * @param {{ aba: string, coluna: string }[]} semUso
+   * @param {string} [falta] @param {number[]} [completos]
    */
-  constructor(faltas, semUso) {
+  constructor(faltas, semUso, falta, completos = []) {
     super(`faltam colunas: ${faltas.map((f) => `${f.coluna} (aba ${f.aba})`).join(', ')}`);
     this.name = 'ErroPlanilha';
     this.faltas = faltas;
     this.semUso = semUso;
+    this.falta = falta;
+    this.completos = completos;
   }
 }
 /** Só vieram as UCs (o export da base não traz contrato nem geração): `usinas` = as que elas citam, para pedir os dados;
@@ -105,7 +110,7 @@ const letra = (i) => (i > 25 ? letra(Math.floor(i / 26) - 1) : '') + String.from
  *  o título que vem antes na lista de aceitos ("Apelido", e não "Nome"). Título com dado pessoal (arquivo sem linha de
  *  títulos) aparece como "coluna C". `alvo(título)` = { campo, ordem } ou nada. */
 function separarColunas(titulos, alvo, mes) {
-  const pos = {}, ordem = {}, meses = [], titulares = [], pessoais = [], semUso = [];
+  const pos = {}, ordem = {}, meses = [], titulares = [], pessoais = [], semUso = [], livres = [];
   for (const [i, t] of titulos) {
     const a = alvo(t);
     if (a && a.campo !== 'titularCnpjRaiz' && !(ordem[a.campo] <= a.ordem)) { pos[a.campo] = i; ordem[a.campo] = a.ordem; }
@@ -119,16 +124,35 @@ function separarColunas(titulos, alvo, mes) {
     const doTitular = !campo && DO_TITULAR.test(titulo) && !DE_OUTRO.test(titulo);
     if (doTitular) titulares.push(i);
     if (colunaPessoal(t)) pessoais.push(doTitular && titulo.includes('cnpj') ? `${coluna} (fica só a raiz do CNPJ)` : coluna);
-    else if (!doTitular) semUso.push(coluna);
+    else if (!doTitular) {
+      semUso.push(coluna);
+      if (mostravel(t)) livres.push(i);
+    }
   });
-  return { pos, meses: meses.sort((x, y) => x.t - y.t), titulares, pessoais, semUso };
+  return { pos, meses: meses.sort((x, y) => x.t - y.t), titulares, pessoais, semUso, livres };
+}
+/** Colunas livres da aba que podem ser o campo que falta: com número onde é número, com dígito onde é instalação, e sem kWh no
+ *  título onde não é energia. `titulo` identifica a coluna na escolha. O exemplo é só de número: texto pode ser nome de pessoa. */
+function opcoesDe(campo, { livres, titulo, linhas }) {
+  const ehNumero = (v) => texto(v) !== '' && lerNumero(v) !== null, energia = ENERGIA.has(campo), vistos = new Set();
+  const serve = energia || campo === 'pctAtual' ? ehNumero : (v) => (campo === 'instalacao' ? /\d/ : /./).test(texto(v));
+  return livres.flatMap((i) => {
+    const chave = semAcento(titulo(i)), valores = linhas.map((l) => l.cel[i]);
+    if (vistos.has(chave) || (unidade(titulo(i)) && !energia) || !valores.some(serve)) return [];
+    vistos.add(chave);
+    const exemplo = valores.find((v) => ehNumero(v) && mostravel(v));
+    return [{ titulo: chave, rotulo: titulo(i), exemplo: typeof exemplo === 'number' ? exemplo.toLocaleString('pt-BR') : texto(exemplo) }];
+  });
 }
 /** Aba aberta como tabela de usinas ou de UCs: acha a linha dos títulos (a que reconhece mais colunas entre as 30 primeiras:
- *  relatório costuma ter cabeçalho em cima) e o destino de cada coluna, com as colunas mês a mês "<prefixo> MM/AAAA". */
-function abrirAba(tipo, matriz) {
+ *  relatório costuma ter cabeçalho em cima) e o destino de cada coluna, com as colunas mês a mês "<prefixo> MM/AAAA".
+ *  `escolhas` = { campo: título } que a pessoa escolheu: valem mais que os títulos aceitos. */
+function abrirAba(tipo, matriz, escolhas = {}) {
   const { colunas, essenciais, mes } = TIPOS[tipo];
   const campoDe = new Map(Object.entries(colunas).flatMap(([campo, nomes]) => nomes.map((n, ordem) => [chaveTitulo(n), { campo, ordem }])));
+  const escolhida = new Map(Object.entries(escolhas).map(([campo, titulo]) => [titulo, { campo, ordem: -1 }]));
   const alvo = (t) => {
+    if (escolhida.has(semAcento(t))) return escolhida.get(semAcento(t));
     const a = campoDe.get(chaveTitulo(t)), u = unidade(t);
     return !u || ENERGIA.has(a?.campo) || (u === 'k' && a?.campo === 'tarifaRsKwh') ? a : undefined;
   };
@@ -140,17 +164,21 @@ function abrirAba(tipo, matriz) {
   const tabela = { tipo, ...separarColunas((matriz[l0] || []).map((t, i) => [i, t]), alvo, new RegExp(`^${mes} (\\d{1,2}) (\\d{4})$`)), titulo: (i) => texto(matriz[l0][i]), minimo: 2 };
   const { pos } = tabela;
   tabela.emMwh = Object.keys(pos).filter((campo) => unidade(tabela.titulo(pos[campo])) === 'm');
+  tabela.escolhidas = Object.keys(pos).filter((campo) => escolhida.get(semAcento(tabela.titulo(pos[campo])))?.campo === campo);
   tabela.linhas = matriz.slice(l0 + 1).map((cel, i) => ({ aba: tabela, n: l0 + i + 2, cel, v: (campo) => (campo in pos ? cel[pos[campo]] ?? '' : '') }));
-  tabela.faltas = essenciais.filter((g) => !g.some((c) => c in pos)).map(([c]) => ({ coluna: colunas[c][0], aceitos: colunas[c] }));
+  tabela.faltas = essenciais.filter((g) => !g.some((c) => c in pos)).map(([c]) => ({ tipo, campo: c, coluna: colunas[c][0], aceitos: colunas[c] }));
+  const achadas = essenciais.length - tabela.faltas.length;
   // o que identifica a linha e mais uma essencial: é tabela desse tipo, mesmo faltando coluna
-  tabela.parecida = !tabela.faltas.some((f) => f.coluna === colunas[essenciais[0][0]][0]) && tabela.faltas.length < essenciais.length - 1;
+  tabela.parecida = !tabela.faltas.some((f) => f.campo === essenciais[0][0]) && achadas > 1;
+  // sem o que identifica, só se tiver a maioria das essenciais
+  tabela.completavel = tabela.parecida || achadas > essenciais.length / 2;
   return tabela;
 }
 /** Lista do JSON com a mesma cara da aba aberta: cada chave é uma coluna e cada item é uma linha. */
 function abrirLista(tipo, itens, outras) {
   const chaves = [...new Set(itens.flatMap((x) => Object.keys(x ?? {})))].filter((k) => !outras.includes(k));
   const colunas = separarColunas(chaves.map((k) => [k, k]), (k) => (Object.hasOwn(TIPOS[tipo].colunas, k) ? { campo: k, ordem: 0 } : null), /^$/);
-  const tabela = { tipo, rotulo: tipo, ...colunas, emMwh: [], titulo: (k) => k, minimo: 1 };
+  const tabela = { tipo, rotulo: tipo, ...colunas, emMwh: [], escolhidas: [], titulo: (k) => k, minimo: 1 };
   tabela.linhas = itens.map((x, i) => ({ aba: tabela, n: i + 1, cel: x ?? {}, v: (campo) => x?.[campo] ?? '' }));
   return tabela;
 }
@@ -159,10 +187,15 @@ function abrirLista(tipo, itens, outras) {
  * chama "Usinas" ou "UCs" é que as parecidas do mesmo arquivo ficam de fora. Lança o que falta quando não há UCs, ou quando
  * a tabela que há está incompleta. Volta também o que não entrou: `fora` (faz falta) e `semUso` (não faz).
  */
-function separarAbas(arquivos) {
+function separarAbas(arquivos, escolhas) {
+  const tabelaDe = (chamada, matriz) => {
+    const ucs = abrirAba('UCs', matriz, escolhas.UCs);
+    if (chamada === 'UCs' || (!chamada && 'instalacao' in ucs.pos)) return ucs;
+    const usinas = abrirAba('Usinas', matriz, escolhas.Usinas);
+    return !chamada && ucs.completavel && !usinas.completavel ? ucs : usinas;
+  };
   const tabelas = arquivos.flatMap((arquivo) => arquivo.abas.filter(({ matriz }) => matriz.some((l) => l.some((c) => texto(c)))).map(({ nome, matriz }, i, cheias) => {
-    const chamada = { usinas: 'Usinas', ucs: 'UCs' }[semAcento(nome)], ucs = abrirAba('UCs', matriz);
-    const tabela = chamada === 'UCs' || (!chamada && 'instalacao' in ucs.pos) ? ucs : abrirAba('Usinas', matriz);
+    const chamada = { usinas: 'Usinas', ucs: 'UCs' }[semAcento(nome)], tabela = tabelaDe(chamada, matriz);
     const aba = nome && !mostravel(nome) ? `aba ${i + 1}` : nome, partes = arquivos.length > 1 ? [nomeSeguro(arquivo.nome), cheias.length > 1 && aba] : [aba || nomeSeguro(arquivo.nome)];
     return Object.assign(tabela, { arquivo, chamada: Boolean(chamada), onde: partes.filter(Boolean).join(', ') });
   }));
@@ -174,9 +207,12 @@ function separarAbas(arquivos) {
   for (const t of tabelas) t.rotulo = t.onde && (!t.chamada || doTipo(t.tipo).length > 1) ? `${t.tipo} (${t.onde})` : t.tipo;
 
   // sem nenhuma completa: o que falta na de nome certo ou na mais parecida
-  const quase = ['Usinas', 'UCs'].filter((tipo) => !doTipo(tipo).length).flatMap((tipo) => sobras.filter((t) => t.tipo === tipo && (t.chamada || t.parecida))
+  const quase = ['Usinas', 'UCs'].filter((tipo) => !doTipo(tipo).length).flatMap((tipo) => sobras.filter((t) => t.tipo === tipo && (t.chamada || t.completavel))
     .sort((x, y) => y.chamada - x.chamada || x.faltas.length - y.faltas.length).slice(0, 1));
-  if (quase.length) throw new ErroPlanilha(quase.flatMap((t) => t.faltas.map((f) => ({ aba: t.rotulo, ...f }))), quase.flatMap((t) => t.semUso.map((coluna) => ({ aba: t.rotulo, coluna }))));
+  if (quase.length) {
+    const inteiros = arquivos.flatMap((a, i) => (usadas.some((t) => t.arquivo === a) ? [i] : []));
+    throw new ErroPlanilha(quase.flatMap((t) => t.faltas.map((f) => ({ aba: t.rotulo, ...f, opcoes: opcoesDe(f.campo, t) }))), quase.flatMap((t) => t.semUso.map((coluna) => ({ aba: t.rotulo, coluna }))), inteiros.length ? quase[0].tipo : undefined, inteiros);
+  }
   if (!doTipo('UCs').length) {
     const precisa = 'a tabela precisa de instalação, usina, rateio, saldo e consumo compensável';
     throw doTipo('Usinas').length ? Object.assign(new Error(`faltam as UCs: ${precisa}`), { falta: 'UCs' }) : new Error(`não há UCs nem usinas no arquivo: ${precisa}`);
@@ -217,6 +253,7 @@ const RESSALVAS = {
   P16: ['alerta', 'Linhas não somam o total da planilha: confira se o arquivo está inteiro'],
   P17: ['info', 'Coluna em MWh: convertida para kWh'],
   P18: ['erro', 'Valores em escalas muito diferentes: confira se alguma coluna está em MWh'],
+  P19: ['info', 'Coluna escolhida na importação'],
 };
 /** Falam das usinas e UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12', 'P18'];
@@ -481,6 +518,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     aba.pessoais.forEach((coluna) => conf.anotar('L02', `${aba.rotulo}:`, null, coluna));
     aba.semUso.forEach((coluna) => conf.anotar('P07', `${aba.rotulo}:`, null, coluna));
     aba.emMwh.forEach((campo) => conf.anotar('P17', `${aba.rotulo}:`, null, aba.titulo(aba.pos[campo])));
+    aba.escolhidas.forEach((campo) => conf.anotar('P19', `${aba.rotulo}:`, null, `${aba.titulo(aba.pos[campo])} = ${TIPOS[aba.tipo].colunas[campo][0]}`));
   }
   const total = ucs.length, comCnpj = ucs.filter((u) => u.titularCnpjRaiz).length, contagem = `${plural(usinas.length, 'usina')} e ${plural(total, 'UC')}`;
   if (comCnpj < total) conf.anotar('L04', comCnpj ? `${total - comCnpj} de ${total} UCs sem CPF nem CNPJ` : 'a planilha não traz CPF nem CNPJ das UCs');
@@ -496,11 +534,13 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
  * Sem coluna essencial lança ErroPlanilha, e só com as UCs, ErroSemUsinas: melhor não importar do que calcular com zero.
  * @param {{ nome: string, abas: { nome: string, matriz: any[][] }[] }[]} arquivos
  * @param {string} competencia AAAA-MM
+ * @param {{ Usinas?: Record<string, string>, UCs?: Record<string, string> }} [escolhas] coluna que a pessoa escolheu para cada
+ *   campo que faltava: { UCs: { saldoKwh: título da opção } }
  * @returns {{ usinas: any[], ucs: any[], foto: any, conferencia: any[], auditoria: Record<string, number> }} `foto` = o
  *   rateio em vigor em números, com as linhas que ficam fora do cálculo
  */
-export function lerPlanilha(arquivos, competencia) {
-  const { usinas, ucs, fora, semUso } = separarAbas(solta(arquivos)), conf = novaConferencia(['linha', 'linhas']), mes0 = mesIdx(competencia);
+export function lerPlanilha(arquivos, competencia, escolhas = {}) {
+  const { usinas, ucs, fora, semUso } = separarAbas(solta(arquivos), escolhas), conf = novaConferencia(['linha', 'linhas']), mes0 = mesIdx(competencia);
   fora.forEach((x) => conf.anotar('P09', x));
   if (semUso.length) conf.anotar('P10', lista(semUso, 8));
   /** Coluna mês a mês: null = mês vazio (ou que não é número, apontado). */

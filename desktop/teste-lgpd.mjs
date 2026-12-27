@@ -128,6 +128,13 @@ const baixar = async (...botoes) => {
     return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   }), "hex");
 };
+// título desconhecido: o app oferece as colunas do arquivo, com um número de exemplo, e nem o CPF que está nelas nem o nome aparecem
+const [titulos, ...linhas] = ucs, codigo = (i) => (i ? 52998224725 : "Maria Canario da Silva");
+await p.setInputFiles("#fileInput", excel("carteira.xlsx", { Usinas: usinas, UCs: [["Matrícula", ...titulos.slice(1), "Código"], ...linhas.map((l, i) => [...l, codigo(i)])] }));
+await p.waitForSelector("#recusaModal select", { timeout: 30_000 });
+const opcoes = await p.$$eval("#recusaModal option", (o) => o.map((x) => x.textContent)), nasOpcoes = achar((await p.content()) + (await textosDaMemoria()), PESSOAL);
+conferir(opcoes.join() === "Escolha…,Matrícula,Código" && !nasOpcoes.length, "coluna a escolher: opções sem dado pessoal, nem na memória", [...opcoes, ...nasOpcoes].join(" · "));
+await p.click("#recusaFechar");
 await p.setInputFiles("#fileInput", exportBase);
 await p.waitForSelector("#recusaModal.open", { timeout: 30_000 });
 const aviso = await p.innerText("#recusaModal");

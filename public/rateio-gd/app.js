@@ -1126,11 +1126,15 @@ function dados(el) {
 }
 
 // ---------------------------------------------------------------- importação
-/** Metade já escolhida, à espera da outra: { files, falta: 'Usinas' | 'UCs' }. Só enquanto o aviso está aberto: fechou, esquece. */
+/** Metade já escolhida, à espera da outra: { files, falta: 'Usinas' | 'UCs', colunas }. Só enquanto o aviso está aberto: fechou, esquece. */
 let espera = null;
+/** Colunas que a pessoa escolheu, { Usinas | UCs: { campo: título } }. `lembradas` = as últimas, só na memória: se faltarem de
+ *  novo, já vêm marcadas. */
+let lembradas = {};
+const juntarColunas = (a, b) => ({ Usinas: { ...a?.Usinas, ...b?.Usinas }, UCs: { ...a?.UCs, ...b?.UCs } });
 /** Bytes ou texto do arquivo escolhido. */
 const conteudo = (f, tipo) => f[tipo]().catch(() => { throw new Error('não consegui ler o arquivo: ele mudou ou saiu do lugar, escolha de novo'); });
-async function lerArquivos(files, competencia) {
+async function lerArquivos(files, competencia, colunas) {
   if (files.some((f) => /\.json$/i.test(f.name))) {
     if (files.length > 1) throw new Error('o JSON já traz as usinas e as UCs: importe só ele');
     return lerJson(await conteudo(files[0], 'text'));
@@ -1142,19 +1146,20 @@ async function lerArquivos(files, competencia) {
       throw files.length > 1 ? new Error(`${e.message} (${nomeSeguro(f.name)})`) : e;
     }
   }
-  return lerPlanilha(abertos, competencia);
+  return lerPlanilha(abertos, competencia, colunas);
 }
 const nomesDe = (files) => (files.length > 2 ? `${nomeSeguro(files[0].name)} e mais ${files.length - 1}` : files.map((f) => nomeSeguro(f.name)).join(' + '));
-async function importar(novos) {
+async function importar(novos, colunas = {}) {
   if (!novos.length) return;
   const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise };
   let files = novos;
   try {
     const { competencia, params } = state.entrada;
-    const lida = await lerArquivos(files, competencia).catch((err) => {
+    const lida = await lerArquivos(files, competencia, colunas).catch((err) => {
       if (!err.falta || !espera || err.falta === espera.falta) throw err;
       files = [...espera.files, ...novos]; // veio a metade que faltava
-      return lerArquivos(files, competencia);
+      colunas = juntarColunas(espera.colunas, colunas);
+      return lerArquivos(files, competencia, colunas);
     });
     const arquivo = nomesDe(files), entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
     const avisos = (entrada.conferencia || []).filter((c) => c.severidade === 'erro' || c.severidade === 'alerta').length;
@@ -1166,8 +1171,13 @@ async function importar(novos) {
     location.hash = '#/rateio/visao';
   } catch (err) {
     if (state.entrada !== antes.entrada) { Object.assign(state, antes); recalcular(); }
-    if (err.falta) espera = { files, falta: err.falta };
-    abrirRecusa(nomesDe(files), err);
+    if (err.falta) espera = { files: err.completos ? files.filter((_, i) => err.completos.includes(i)) : files, falta: err.falta, colunas };
+    abrirRecusa(nomesDe(files), err, (escolha) => {
+      lembradas = juntarColunas(lembradas, escolha);
+      importar(files, juntarColunas(colunas, escolha));
+    });
+  } finally {
+    /^/.test(''); // o navegador guarda o último texto em que uma busca achou algo (RegExp.$_): não pode ser o de uma célula
   }
 }
 const escolherArquivo = () => $('#fileInput').click();
@@ -1190,6 +1200,33 @@ const semUcs = () => ({
   corpo: '<p>As usinas foram lidas. Inclua agora o arquivo das UCs, com instalação, usina, rateio, saldo e consumo compensável.</p>',
   acoes: [['Incluir as UCs', escolherArquivo], ['⇩ Modelo Excel', baixarModelo]],
 });
+/** Falta coluna, mas o arquivo tem outras que podem ser ela: a pessoa diz qual é cada uma. */
+const semColunas = ({ faltas }, escolher) => {
+  const opcao = (f, o) => `<option value="${esc(o.titulo)}"${lembradas[f.tipo]?.[f.campo] === o.titulo ? ' selected' : ''}>${esc(o.rotulo)}${o.exemplo ? ` (ex.: ${esc(o.exemplo)})` : ''}</option>`;
+  const campo = (f) => `<label><span><b>${esc(f.coluna)}</b> · ${esc(f.aba)}${ajuda(`Títulos lidos sem perguntar: ${f.aceitos.join(', ')}`)}</span>
+    <select data-tipo="${f.tipo}" data-campo="${f.campo}"><option value="">Escolha…</option>${f.opcoes.map((o) => opcao(f, o)).join('')}</select></label>`;
+  const importarAssim = () => {
+    const escolha = { Usinas: {}, UCs: {} };
+    for (const s of $$('#recusaModal select')) escolha[s.dataset.tipo][s.dataset.campo] = s.value;
+    escolher(escolha);
+  };
+  return {
+    titulo: 'Arquivo não importado',
+    corpo: `<p>${faltas.length === 1 ? 'Falta 1 coluna que o cálculo precisa. Diga qual é no arquivo.' : `Faltam ${faltas.length} colunas que o cálculo precisa. Diga quais são no arquivo.`} Os dados da tela continuam os mesmos.</p>
+    <div class="form colunas">${faltas.map(campo).join('')}</div>`,
+    acoes: [['Importar com estas colunas', importarAssim], ['Escolher outro arquivo', escolherArquivo]],
+  };
+};
+/** Só importa com todas escolhidas; na mesma tabela, uma coluna não serve para duas. */
+function conferirColunas(d) {
+  const campos = $$('.colunas select', d);
+  const conferir = () => {
+    for (const s of campos) for (const o of s.options) o.disabled = o.value !== '' && campos.some((x) => x !== s && x.dataset.tipo === s.dataset.tipo && x.value === o.value);
+    $('.recusa-acoes button', d).disabled = campos.some((s) => !s.value || s.selectedOptions[0].disabled);
+  };
+  for (const s of campos) s.onchange = conferir;
+  if (campos.length) conferir();
+}
 /** Arquivo que não serve: o que faltou e como resolver. */
 const recusado = ({ message, faltas = [], semUso = [] }) => ({
   titulo: 'Arquivo não importado',
@@ -1199,8 +1236,9 @@ const recusado = ({ message, faltas = [], semUso = [] }) => ({
   acoes: [['Escolher outro arquivo', escolherArquivo], ['⇩ Modelo Excel', baixarModelo]],
 });
 /** Aviso da importação que não foi até o fim. Fica na tela até fechar; os dados de antes continuam. */
-function abrirRecusa(nome, err) {
-  const { titulo, corpo, acoes } = (err.usinas?.length ? semUsinas : err.falta === 'UCs' ? semUcs : recusado)(err);
+function abrirRecusa(nome, err, escolher) {
+  const daFalta = err.usinas?.length ? semUsinas : err.falta === 'UCs' ? semUcs : recusado;
+  const { titulo, corpo, acoes } = (!err.faltas ? daFalta : err.faltas.every((f) => f.opcoes.length) ? semColunas : recusado)(err, escolher);
   $('#recusaModal')?.remove();
   const d = document.createElement('div');
   d.id = 'recusaModal'; d.className = 'modal-fundo open';
@@ -1208,6 +1246,7 @@ function abrirRecusa(nome, err) {
     <div class="modal-h"><h2 id="recusaTitulo">${titulo}</h2><span class="hint">${esc(nome)}</span><button class="btn sm" id="recusaFechar" aria-label="Fechar">✕</button></div>
     <div class="modal-b uma">${corpo}<div class="recusa-acoes">${acoes.map(([txt], i) => `<button class="btn${i ? '' : ' primary'}">${txt}</button>`).join('')}</div></div></div>`;
   $$('.recusa-acoes button', d).forEach((b, i) => { b.onclick = acoes[i][1]; });
+  conferirColunas(d);
   $('#recusaFechar', d).onclick = fecharRecusa;
   d.onclick = (e) => { if (e.target === d) fecharRecusa(); };
   document.body.append(d);
