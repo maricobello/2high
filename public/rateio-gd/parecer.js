@@ -72,7 +72,7 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
       valor: pct(k.cargaNova),
       unidade: '',
       apoio: abaixoCarga.length ? `${plural(abaixoCarga.length, 'usina')} < ${pct(minimo)}` : `mínimo ${pct(minimo)}`,
-      ajuda: `Carga dos contratos com o novo rateio: consumo compensável ÷ energia contratada. Mínimo ALFA ${pct(minimo)}.`,
+      ajuda: `Carga dos contratos com o novo rateio: consumo compensável ÷ energia contratada. Mínimo do contrato: ${pct(minimo)}.`,
       tom: abaixoCarga.length ? 'atencao' : 'bom',
     },
     {

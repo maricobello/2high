@@ -89,7 +89,7 @@ export function resumoRateio(r: Res, alt: Res | null, opcoes: { maxUsinas?: numb
   };
 }
 
-/** Curva ABC das usinas que mais custam à ALFA (crédito parado + consumo sem crédito) e ações pelas regras. */
+/** Curva ABC das usinas que mais custam à empresa (crédito parado + consumo sem crédito) e ações pelas regras. */
 export function resumoAgressoras(r: Res, alt: Res | null, top = 20) {
   const c = curvaAgressoras(r, alt);
   return {

@@ -617,7 +617,7 @@ export function prognostico(d) {
   if (kc && ko) {
     const dif = ko.eficienciaNova - kc.eficienciaNova;
     const rec = Math.abs(dif) < 1e-4
-      ? 'Os dois métodos aproveitam o crédito igualmente: a fórmula clássica, padrão da planilha ALFA, basta.'
+      ? 'Os dois métodos aproveitam o crédito igualmente: a fórmula clássica, a da planilha de rateio, basta.'
       : dif > 0
         ? `Recomendado: método otimizado, ${N1.format(dif * 100)} p.p. a mais de crédito aproveitado com as mesmas UCs, ações e regras do rateio${kc.descobertoNovoKwh - ko.descobertoNovoKwh >= 500 ? ` (${mwh(kc.descobertoNovoKwh - ko.descobertoNovoKwh)} MWh a menos de consumo sem crédito)` : ''}${kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh >= 500 ? `; ${mwh(kc.saldoFimUniversoNovoKwh - ko.saldoFimUniversoNovoKwh)} MWh a menos de saldo parado` : ''}.`
         : `Recomendado: fórmula clássica, ${N1.format(-dif * 100)} p.p. a mais de crédito aproveitado nestes dados.`;
@@ -1025,7 +1025,7 @@ export function montarDossie(lib, entrada) {
   doc.addFileToVFS('Geist-SemiBold.ttf', fontes.negrito);
   doc.addFont('Geist-SemiBold.ttf', 'Geist', 'bold');
   doc.setFont('Geist', 'normal');
-  doc.setProperties({ title: `Prontuário do rateio GD ${d.numero}`, subject: `Dossiê executivo do rateio · competência ${comp(d.res.competencia)}`, creator: 'Rateio Inteligente GD', keywords: 'rateio, GD, ALFA, prontuário' });
+  doc.setProperties({ title: `Prontuário do rateio GD ${d.numero}`, subject: `Dossiê executivo do rateio · competência ${comp(d.res.competencia)}`, creator: 'Rateio Inteligente GD', keywords: 'rateio, GD, prontuário' });
 
   folhaRosto(doc, d);
   doc.addPage();

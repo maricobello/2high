@@ -1089,7 +1089,7 @@ function dados(el) {
   <div class="card"><div class="card-h"><h2>Método</h2></div><div class="card-b metodo-box">
     <button class="metodo ${p.metodo === 'personalizado' ? 'sel' : ''}" data-m="personalizado" aria-pressed="${p.metodo === 'personalizado'}" title="Otimização por UC: escolhe o % de cada UC (em passos de 0,01%) que minimiza o consumo pago à distribuidora em R$ no horizonte, mês a mês, com o consumo sazonal da UC, a tarifa, o saldo dela e a injeção prevista da usina. Ótimo exato na grade de 0,01%."><b>Personalizado</b><span>ótimo por UC</span></button>
     <button class="metodo ${p.metodo === 'otimizado' ? 'sel' : ''}" data-m="otimizado" aria-pressed="${p.metodo === 'otimizado'}" title="Cobre a demanda M de cada UC. Se a usina injeta mais que a demanda, o excedente vai só para quem ainda tem consumo sem crédito (até H), em vez de virar saldo parado em UC já coberta."><b>Otimizado</b><span>water-filling</span></button>
-    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico" aria-pressed="${p.metodo === 'classico'}" title="N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio."><b>Fórmula clássica</b><span>planilha ALFA</span></button>
+    <button class="metodo ${p.metodo === 'classico' ? 'sel' : ''}" data-m="classico" aria-pressed="${p.metodo === 'classico'}" title="N = M ÷ ΣM, com L = 30% do saldo quando a carga passa da oferta e M = H − L (ou 10% de H se L > H). Igual à aba Análise do Rateio."><b>Fórmula clássica</b><span>a da planilha</span></button>
   </div></div>
   <div class="card"><div class="card-h"><h2>Parâmetros</h2><button class="btn primary sm right" id="btnRecalc">Recalcular</button></div><div class="card-b form">
     ${campo('cargaMinima', 'Carga mínima %', 1, 'Carga mínima (% do contrato). Contrato bilateral: 90%', 100)}
@@ -1892,7 +1892,7 @@ const STACK = [
   ['Regras e conformidade', [
     ['Regras do rateio em código', 'Carga mínima de 90%, performance < 80% limitada a 90%, critérios de zerar fechados, UCs novas só sem saldo, nenhuma UC em duas usinas, ações Incluir/Manter/Zerar.'],
     ['Regulação', 'Mesma área de concessão e mesmo titular no autoconsumo remoto (Lei 14.300/2022), créditos com validade de 60 meses (REN 1.000/2021).'],
-    ['18 validações automáticas', 'Soma de 100% por usina, duplicidade, UC nova com saldo, distribuidora, titular, GD III, saldo acima de 12 meses e outras, com bloqueio do envio quando há erro.'],
+    ['Validações automáticas', 'Soma de 100% por usina, duplicidade, UC nova com saldo, distribuidora, titular, GD III, saldo acima de 12 meses e outras, com bloqueio do envio quando há erro.'],
   ]],
   ['Dados e automação', [
     ['Carteira simulada', 'Usinas, UCs, faturas e geração fictícias, geradas com semente fixa (mesma data, mesmos números), com casos de qualidade de dados embutidos.'],

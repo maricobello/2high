@@ -50,6 +50,12 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(exames(d2).filter((l: any) => !l.grupo).find((l: any) => l.nome.startsWith("Eficiência")).v).toEqual(ef.v);
   });
 
+  it("métodos empatados: diz que a fórmula clássica basta, sem citar a empresa fictícia", () => {
+    const empate = { ...ot, kpis: { ...ot.kpis, eficienciaNova: cl.kpis.eficienciaNova } };
+    const frase = prognostico(dadosDoDossie({ res: cl, alt: empate, importada: true })).at(-1)!.s;
+    expect(frase).toMatch(/a fórmula clássica, a da planilha de rateio, basta\.$/);
+  });
+
   it("classificação de risco segue a curva e as regras do rateio", () => {
     const p = { cargaMinima: 0.9, performanceMinima: 0.8 };
     const base = { contratadaKwh: 1000, performance: 0.95, cargaNova: 0.95, saldoOciosoKwh: 0, acoes: [] as unknown[], classe: "C" };
@@ -106,6 +112,13 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(daPlanilha).toContain("Dado pessoal reconhecido foi descartado na leitura e titular pessoa física ficou fora do cálculo (LGPD).");
     expect(daPlanilha).toContain("dados da planilha importada");
     expect(daPlanilha).not.toMatch(/média da base|foto da base|lidos? da base|dados da base|histórico de injeção da base/);
+  });
+
+  it("as propriedades do arquivo não citam a empresa fictícia", async () => {
+    const doc = montarDossie({ jsPDF, autoTable, fontes: { regular: fonte("Geist-Regular.ttf"), negrito: fonte("Geist-SemiBold.ttf") } }, { res: cl, alt: ot, origem: "Importado: carteira.xlsx", importada: true });
+    const { info } = (await (await getDocumentProxy(new Uint8Array(doc.output("arraybuffer")))).getMetadata()) as { info: any };
+    expect(info.Keywords).toBe("rateio, GD, prontuário");
+    expect(JSON.stringify(info)).not.toMatch(/ALFA/);
   });
 
   it("sem o outro método e com previsão: não quebra e mostra a previsão", async () => {

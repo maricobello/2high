@@ -1,4 +1,4 @@
-// Usinas agressoras: quanto cada usina custa à ALFA na competência e o que fazer, pelas regras do rateio.
+// Usinas agressoras: quanto cada usina custa à empresa na competência e o que fazer, pelas regras do rateio.
 // Módulo puro (sem DOM), usado pela tela e pelos testes. Entrada: o resultado do motor (calcular).
 //
 // Da projeção mês a mês do motor (cenário atual e novo), por usina:

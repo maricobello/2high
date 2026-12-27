@@ -36,6 +36,12 @@ describe("parecer executivo", () => {
     expect(p.manchete).not.toMatch(/\(/);
   });
 
+  it("não cita a empresa fictícia: o texto vale para a planilha de qualquer empresa", () => {
+    const p: any = parecerExecutivo(r, curvaAgressoras(r, alt), { importada: true });
+    expect(p.kpis.map((k: any) => k.ajuda).join(" ")).not.toMatch(/ALFA|BETA/);
+    expect(p.kpis[2].ajuda).toMatch(/Mínimo do contrato: 90,0%\./);
+  });
+
   it("ordena as recomendações por prioridade e impacto, e aponta o método melhor", () => {
     const c = curvaAgressoras(r, alt);
     const p: any = parecerExecutivo(r, c);
