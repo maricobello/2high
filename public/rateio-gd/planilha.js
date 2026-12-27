@@ -4,6 +4,7 @@
 import { TARIFA_MAX, TARIFA_MIN, TARIFA_PADRAO } from './agressoras.js';
 import { distribuidoraCanonica, distribuidoraDoNome } from './distribuidora.js';
 import { colunaPessoal, dadosPessoais, documento, mostravel, nomeSeguro, titularPessoa, tituloSeparado } from './lgpd.js';
+import { fotoVigente } from './foto.js';
 import { chaveUc, semAcento } from './texto.js';
 
 /** Mês corrido de "AAAA-MM" e o "MM/AAAA" que fica k meses depois de `base`. */
@@ -250,17 +251,21 @@ const identificador = (v) => (/^(=|#(n\/[ad]|[\p{L}\d/_]+[!?]|erro|getting_data)
 const semNumero = (nome) => nome.replace(/^#\s*\d+\s*[-–—]\s*/, '');
 /** A usina que a linha de UC cita. Só traço ou ponto é campo vazio: a UC é nova. */
 const citada = (l) => { const t = texto(l.v('usinaId')); return /[\p{L}\d]/u.test(t) ? t : ''; };
-/** Usinas que as linhas de UC citam, com quantas UCs. Nome que parece de pessoa volta vazio. */
+/** Chave da usina citada que não está na tabela das usinas. O "?" não existe em id do app: as duas não se confundem. */
+const chaveCitada = (ref) => `?${semAcento(semNumero(ref))}`;
+/** Usinas que as linhas de UC citam, com quantas UCs (chave → usina). Nome que parece de pessoa volta vazio. */
 function citadas(linhas) {
   const r = new Map();
   for (const l of linhas) {
-    const nome = semNumero(citada(l)), chave = semAcento(nome);
+    const ref = citada(l), nome = semNumero(ref), chave = chaveCitada(ref);
     if (!nome) continue;
     if (!r.has(chave)) r.set(chave, { nome: dadosPessoais(nome, { nome: true }).length ? '' : nome, distribuidora: distribuidoraDoNome(nome), ucs: 0 });
     r.get(chave).ucs++;
   }
-  return [...r.values()];
+  return r;
 }
+/** Como aparece a usina que as UCs citam com nome que parece de pessoa. */
+const SEM_NOME = 'usina com nome de pessoa';
 /** Id da planilha que serve de id no app: código curto. Ele aparece no endereço da página, que fica no histórico do navegador; nome, não. */
 const CODIGO = /^(?=.*\d)[\w./-]{1,20}$/;
 /** No lugar do id de uma usina de pessoa física: as UCs que apontam para ela também saem. */
@@ -294,7 +299,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   const linhasUsina = identificadas(tabUsinas, (l) => identificador(l.v('id')) || identificador(l.v('nome')));
   const linhasUc = identificadas(tabUcs, (l) => { const v = identificador(l.v('instalacao')); return /\d/.test(v) ? v : ''; });
   if (!linhasUc.length) throw new Error(`nenhuma UC preenchida em ${tabUcs[0].rotulo}`);
-  if (!tabUsinas.length) throw new ErroSemUsinas(citadas(linhasUc));
+  if (!tabUsinas.length) throw new ErroSemUsinas([...citadas(linhasUc).values()]);
 
   // ---- auditor LGPD: titular pessoa física sai do cálculo e dado pessoal em texto é apagado
   let ocultos = 0, fisicas = 0;
@@ -389,10 +394,11 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   const lidas = semRepetir.map((l) => {
     const ref = citada(l), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = donos.get(l), pctAtual = numero(l, 'pctAtual');
     const fisica = dono.fisica || (!dono.raiz && pessoas.has(chave(l)) ? 'mesma UC' : usina === FISICA ? 'usina de pessoa física' : '');
-    if (fisica) { deFora(l, fisica); return { fora: true, usinaId: usina, pctAtual }; }
-    if (ref && !usina) { semDados.push(l); return { fora: true }; }
+    const fora = { fora: true, usinaId: usina ?? (ref ? chaveCitada(ref) : null), pctAtual };
+    if (fisica) { deFora(l, fisica); return { ...fora, soPercentual: true }; }
+    if (ref && !usina) { semDados.push(l); return { ...fora, instalacao: texto(l.v('instalacao')), saldoKwh: numero(l, 'saldoKwh'), compensavelKwhMes: numero(l, 'compensavelKwhMes') }; }
     const distribuidora = distribuidoraDaUc(l, usina), historico = doArquivo.historico(l);
-    if (!usina && !distribuidora && concessoes.length) { conf.anotar('P15', `${l.aba.rotulo}:`, l.n); return { fora: true }; }
+    if (!usina && !distribuidora && concessoes.length) { conf.anotar('P15', `${l.aba.rotulo}:`, l.n); return fora; }
     return {
       instalacao: umaGrafia(l), apelido: limpo(l, 'apelido'), usinaId: usina ?? null,
       pctAtual, saldoKwh: numero(l, 'saldoKwh'), compensavelKwhMes: numero(l, 'compensavelKwhMes'), distribuidora,
@@ -401,12 +407,11 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     };
   });
   // rateio em fração (0 a 1) → percentual, usina por usina, ainda com as UCs que ficam de fora
-  for (const { id } of doArquivo.fracao ? usinas : []) {
-    const g = lidas.filter((l) => l.usinaId === id);
-    const soma = g.reduce((a, l) => a + l.pctAtual, 0);
-    if (soma > 0 && soma <= 1.0001) g.forEach((l) => (l.pctAtual *= 100));
-  }
-  const ucs = lidas.filter((l) => !l.fora), orfas = citadas(semDados).map((u) => ({ ...u, nome: u.nome || 'usina com nome de pessoa' }));
+  const soma = new Map();
+  for (const l of lidas) soma.set(l.usinaId, (soma.get(l.usinaId) ?? 0) + l.pctAtual);
+  if (doArquivo.fracao) for (const l of lidas) if (l.usinaId != null && soma.get(l.usinaId) <= 1.0001) l.pctAtual *= 100;
+  const ucs = lidas.filter((l) => !l.fora), orfas = [...citadas(semDados)].map(([id, u]) => ({ ...u, id, nome: u.nome || SEM_NOME, semDados: true }));
+  const foto = fotoVigente([...usinas, ...orfas], lidas);
   if (orfas.length) conf.anotar('P11', lista(orfas.map((u) => `${u.nome}: ${u.ucs} UC${u.ucs > 1 ? 's' : ''}`), 12));
   const soFisicas = (uma, [aba]) => new Error(`nenhuma ${uma} de empresa em ${aba.rotulo}: titular pessoa física fica fora do cálculo (LGPD)`);
   if (fisicas && !usinas.length) throw soFisicas('usina', tabUsinas);
@@ -429,7 +434,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   const total = ucs.length, comCnpj = ucs.filter((u) => u.titularCnpjRaiz).length;
   if (comCnpj < total) conf.anotar('L04', comCnpj ? `${total - comCnpj} de ${total} UCs sem CPF nem CNPJ` : 'a planilha não traz CPF nem CNPJ das UCs');
   return solta({
-    usinas, ucs,
+    usinas, ucs, foto,
     conferencia: conf.itens({ L: comCnpj === total ? `CNPJ nas ${total} UCs` : `${usinas.length} usinas e ${total} UCs conferidas`, P: `${usinas.length} usinas e ${total} UCs` }),
     auditoria: { colunas: [...tabUsinas, ...tabUcs].reduce((n, aba) => n + aba.pessoais.length, 0), ocultos, fisicas, titularConferido: comCnpj, ucs: total },
   });
@@ -440,7 +445,8 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
  * Sem coluna essencial lança ErroPlanilha, e só com as UCs, ErroSemUsinas: melhor não importar do que calcular com zero.
  * @param {{ nome: string, abas: { nome: string, matriz: any[][] }[] }[]} arquivos
  * @param {string} competencia AAAA-MM
- * @returns {{ usinas: any[], ucs: any[], conferencia: any[], auditoria: Record<string, number> }}
+ * @returns {{ usinas: any[], ucs: any[], foto: any, conferencia: any[], auditoria: Record<string, number> }} `foto` = o
+ *   rateio em vigor em números, com as linhas que ficam fora do cálculo
  */
 export function lerPlanilha(arquivos, competencia) {
   const { usinas, ucs, fora, semUso } = separarAbas(solta(arquivos)), conf = novaConferencia(['linha', 'linhas']), mes0 = mesIdx(competencia);
@@ -501,9 +507,20 @@ export function abrirExcel(XLSX, bytes) {
   return wb.SheetNames.filter((_, i) => !wb.Workbook?.Sheets?.[i]?.Hidden).map((nome) => ({ nome: conteudo === null ? nome : '', matriz: matriz(wb.Sheets[nome]) }));
 }
 
+/** Foto do JSON exportado: conta também as linhas que ficaram fora do cálculo e não estão nele. Entram só os números; nome e
+ *  distribuidora são os da usina lida ou, na que não está no cálculo, passam pelo auditor. */
+function fotoGuardada(f, usinas) {
+  const numeros = (x, campos) => Object.fromEntries(campos.map((k) => [k, lerNumero(x?.[k]) ?? 0]));
+  const porUsina = f.porUsina.map((x) => {
+    const u = usinas.find((v) => v.id === x?.id), nome = u?.nome ?? (dadosPessoais(texto(x?.nome), { nome: true }).length ? SEM_NOME : texto(x?.nome));
+    return { id: u?.id ?? '', nome, distribuidora: u?.distribuidora ?? distribuidoraDoNome(nome), ...numeros(x, ['linhas', 'comRateio', 'somaPct', 'saldoKwh', 'saldoAbsKwh', 'compensavelKwhMes']) };
+  });
+  return { ...numeros(f, ['usinas', 'linhas', 'comRateio', 'ucsDistintas', 'emMaisDeUmaUsina', 'saldoKwh', 'saldoAbsKwh', 'compensavelKwhMes']), negativos: numeros(f.negativos, ['linhas', 'kwh']), porUsina };
+}
+
 /** JSON de entrada (usinas, ucs, params) ou o que o app exporta (resultado com a `entrada` dentro). Passa pela mesma
  *  auditoria da planilha: entram os campos do cálculo e o que a auditoria anterior já tinha apontado, mais nada.
- *  @returns {{ competencia?: string, usinas: any[], ucs: any[], params: Record<string, unknown>, conferencia: any[], auditoria: Record<string, number> }} */
+ *  @returns {{ competencia?: string, usinas: any[], ucs: any[], foto: any, params: Record<string, unknown>, conferencia: any[], auditoria: Record<string, number> }} */
 export function lerJson(conteudo) {
   let j;
   try { j = JSON.parse(conteudo); } catch { throw new Error('o arquivo não é um JSON válido'); }
@@ -524,7 +541,7 @@ export function lerJson(conteudo) {
   );
   for (const k of ['colunas', 'ocultos', 'fisicas']) lida.auditoria[k] += Math.max(0, Math.trunc(Number(e.auditoria?.[k])) || 0);
   return {
-    ...(/^\d{4}-(0[1-9]|1[0-2])$/.test(e.competencia) ? { competencia: e.competencia } : {}), ...lida,
+    ...(/^\d{4}-(0[1-9]|1[0-2])$/.test(e.competencia) ? { competencia: e.competencia } : {}), ...lida, ...(itens(e.foto?.porUsina).length ? { foto: fotoGuardada(e.foto, lida.usinas) } : {}),
     params: Object.fromEntries(Object.entries(e.params ?? {}).filter(([k, v]) => typeof v === 'number' || typeof v === 'boolean' || (k === 'metodo' && /^[a-z]+$/.test(v)))),
   };
 }

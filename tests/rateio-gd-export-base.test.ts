@@ -4,6 +4,7 @@ import { abrirExcel, ErroPlanilha, ErroSemUsinas, lerJson, lerPlanilha } from ".
 
 // Export da base (Unidade Rateio GD) lido direto, sem renomear aba nem coluna. Dados fictícios.
 type Celula = string | number | boolean;
+type Usina = { id: string; nome: string; distribuidora: string; linhas: number; comRateio: number; somaPct: number; saldoKwh: number; compensavelKwhMes: number };
 type Aba = Celula[][];
 type AbaAberta = { nome: string; matriz: Aba };
 const XLSX = createRequire(import.meta.url)("../public/rateio-gd/vendor/xlsx.full.min.js");
@@ -315,5 +316,90 @@ describe("export da base: arquivo de texto (.csv, ou tabela HTML com nome .xls)"
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(exportBase()), "Base antiga");
     wb.Workbook = { Sheets: [{ Hidden: 0 }, { Hidden: 1 }] };
     expect(abrirExcel(XLSX, XLSX.write(wb, { type: "array", bookType: "xlsx" })).map((a) => a.nome)).toEqual(["Base"]);
+  });
+});
+
+describe("foto vigente: o rateio em vigor, como está na planilha", () => {
+  const titular = (c: Aba, ...docs: string[]): Aba => c.map((l, i) => [...l, i === 2 ? "CNPJ" : (docs[i - 3] ?? "")]);
+  const ALFA = "12.345.678/0001-95";
+
+  it("usina por usina, com os números do relatório", () => {
+    expect(lerBase().foto).toEqual({
+      usinas: 2, linhas: 3, comRateio: 3, ucsDistintas: 3, emMaisDeUmaUsina: 0,
+      saldoKwh: 3000, saldoAbsKwh: 3000, negativos: { linhas: 0, kwh: 0 }, compensavelKwhMes: 3300.5,
+      porUsina: [
+        { id: "usina-1", nome: "ALFA SOLARIS CELESC UFV CEDRO", distribuidora: "CELESC", linhas: 2, comRateio: 2, somaPct: 100, saldoKwh: 3000, saldoAbsKwh: 3000, compensavelKwhMes: 2100.5 },
+        { id: "usina-2", nome: "ALFA SOLARIS LIGHT UFV OPALA", distribuidora: "LIGHT", linhas: 1, comRateio: 1, somaPct: 100, saldoKwh: 0, saldoAbsKwh: 0, compensavelKwhMes: 1200 },
+      ],
+    });
+  });
+
+  it("UC em duas usinas conta uma vez, e o saldo negativo aparece à parte", () => {
+    const c = exportBase();
+    c[5][2] = "1.234.567.890-12";
+    c[5][6] = -50;
+    const f = lerBase(c).foto;
+    expect([f.ucsDistintas, f.emMaisDeUmaUsina, f.saldoKwh, f.saldoAbsKwh, f.negativos]).toEqual([2, 1, 2950, 3050, { linhas: 1, kwh: -50 }]);
+  });
+
+  it("usina que as UCs citam e a planilha das usinas não tem aparece na foto, sem id: não há sugestão para abrir", () => {
+    const r = lerBase(exportBase(), usinas().slice(0, 2));
+    expect(r.ucs).toHaveLength(2);
+    expect([r.foto.usinas, r.foto.linhas, r.foto.ucsDistintas, r.foto.saldoKwh, r.foto.compensavelKwhMes]).toEqual([2, 3, 3, 3000, 3300.5]);
+    expect(r.foto.porUsina.map((u: Usina) => [u.id, u.nome, u.distribuidora, u.linhas, u.somaPct, u.compensavelKwhMes])).toEqual([
+      ["usina-1", "ALFA SOLARIS CELESC UFV CEDRO", "CELESC", 2, 100, 2100.5],
+      ["", "ALFA SOLARIS LIGHT UFV OPALA", "LIGHT", 1, 100, 1200],
+    ]);
+  });
+
+  it("UC de pessoa física: só o percentual conta, para a soma da usina; saldo e consumo dela, não", () => {
+    const f = lerBase(titular(exportBase(), ALFA, "529.982.247-25", ALFA)).foto;
+    expect(f.porUsina.map((u: Usina) => [u.nome, u.linhas, u.comRateio, u.somaPct, u.saldoKwh, u.compensavelKwhMes])).toEqual([
+      ["ALFA SOLARIS CELESC UFV CEDRO", 1, 1, 100, 3000, 1200.5],
+      ["ALFA SOLARIS LIGHT UFV OPALA", 1, 1, 100, 0, 1200],
+    ]);
+    expect([f.linhas, f.ucsDistintas, f.compensavelKwhMes]).toEqual([2, 2, 2400.5]);
+  });
+
+  it("usina com nome de pessoa entra sem o nome; a de pessoa física não entra", () => {
+    const c = exportBase().map((l) => (l[0] === OPALA ? ["#7 - Maria Aparecida da Silva", ...l.slice(1)] : l));
+    const semNome = lerBase(c, usinas().slice(0, 2));
+    expect(semNome.foto.porUsina.map((u: Usina) => u.nome)).toEqual(["ALFA SOLARIS CELESC UFV CEDRO", "usina com nome de pessoa"]);
+    const u = usinas().map((l, i) => [...l, ["CPF", "", "529.982.247-25"][i]]);
+    const fisica = lerBase(exportBase(), u);
+    expect(fisica.foto.porUsina.map((x: Usina) => x.nome)).toEqual(["ALFA SOLARIS CELESC UFV CEDRO"]);
+    expect(JSON.stringify([semNome, fisica])).not.toMatch(/maria|aparecida|52998224725|529\.982/i);
+  });
+
+  it("percentual em fração vira p.p., também na usina sem dados", () => {
+    const c = exportBase();
+    [c[3][5], c[4][5], c[5][5]] = [0.6, 0.4, 1];
+    expect(lerBase(c, usinas().slice(0, 2)).foto.porUsina.map((u: Usina) => u.somaPct)).toEqual([100, 100]);
+  });
+
+  it("UC nova, sem usina, ainda não está em vigor", () => {
+    const r = lerBase([...so(CEDRO), ["", 4, "44.444-4", "LOJA_0200", "B3", 0, 0, 500, "", ""]], usinas().slice(0, 2));
+    expect([r.ucs.length, r.foto.linhas, r.foto.compensavelKwhMes]).toEqual([3, 2, 2100.5]);
+  });
+
+  it("volta igual no JSON exportado, com as linhas que ficaram de fora", () => {
+    const r = lerBase(titular(exportBase(), ALFA, "529.982.247-25", ALFA), usinas().slice(0, 2));
+    expect(lerJson(JSON.stringify({ entrada: { competencia: COMP, ...r } })).foto).toEqual(r.foto);
+  });
+
+  it("JSON mexido à mão: nome de pessoa e texto solto não entram pela foto", () => {
+    const { usinas: u, ucs, foto } = lerBase();
+    const porUsina = [{ ...foto.porUsina[0], nome: "Maria Aparecida da Silva" }, { ...foto.porUsina[1], id: "", nome: "Maria Aparecida da Silva", distribuidora: "maria@casa.com", linhas: "2", cpf: "529.982.247-25" }];
+    const volta = lerJson(JSON.stringify({ entrada: { competencia: COMP, usinas: u, ucs, foto: { ...foto, dono: "Maria", porUsina } } })).foto;
+    expect(volta.porUsina.map((x: Usina) => [x.id, x.nome, x.distribuidora, x.linhas])).toEqual([
+      ["usina-1", "ALFA SOLARIS CELESC UFV CEDRO", "CELESC", 2],
+      ["", "usina com nome de pessoa", "", 2],
+    ]);
+    expect(JSON.stringify(volta)).not.toMatch(/maria|529\.982/i);
+  });
+
+  it("JSON sem foto, de antes dela: sai das UCs", () => {
+    const { usinas: u, ucs, foto } = lerBase();
+    expect(lerJson(JSON.stringify({ entrada: { competencia: COMP, usinas: u, ucs } })).foto).toEqual(foto);
   });
 });

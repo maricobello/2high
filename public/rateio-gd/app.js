@@ -5,6 +5,7 @@ import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rat
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { parecerExecutivo } from './parecer.js';
 import { buscar, indiceBusca } from './busca.js';
+import { ponteVigente } from './foto.js';
 import { nomeSeguro } from './lgpd.js';
 import { abrirExcel, lerJson, lerPlanilha, mesBR } from './planilha.js';
 import { semAcento } from './texto.js';
@@ -285,7 +286,7 @@ function render() {
     <div class="page-head">
       <h1>${MODULO_NOVO}</h1>
       <span class="sub">${esc(state.fonte === 'base' && state.banco?.empresa === '*' ? 'Todas as empresas' : state.entrada.usinas[0]?.cliente || '')} · ${compBR(r.competencia)} · ${r.usinas.length} usinas</span>
-      ${tab === 'vigente' ? `<span class="method-tag vigente" tabindex="0" title="${esc(`Rateio em vigor na base: foto ${state.banco?.competenciaDados ? compBR(state.banco.competenciaDados) : '—'}${state.banco?.atualizadoEm ? `, lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}. Mesmos números do relatório Unidade Rateio GD da base, sem ajuste. As outras abas mostram a sugestão, que só vale depois de protocolada e aprovada pela distribuidora.`)}">Em vigor na base</span>` : `<span class="method-tag sugestao" tabindex="0" title="${metodoTxt} · projeção de ${r.params.horizonteMeses} meses · vale após protocolo e aprovação da distribuidora">Sugestão</span>`}
+      ${tab === 'vigente' && fotoVigente() ? `<span class="method-tag vigente" tabindex="0" title="${esc(`${importada() ? `Rateio em vigor como está em ${state.arquivo}, sem ajuste.` : `Rateio em vigor na base: foto ${compBR(state.banco.competenciaDados)}${state.banco.atualizadoEm ? `, lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}. Mesmos números do relatório Unidade Rateio GD da base, sem ajuste.`} As outras abas mostram a sugestão, que só vale depois de protocolada e aprovada pela distribuidora.`)}">Em vigor na ${importada() ? 'planilha' : 'base'}</span>` : `<span class="method-tag sugestao" tabindex="0" title="${metodoTxt} · projeção de ${r.params.horizonteMeses} meses · vale após protocolo e aprovação da distribuidora">Sugestão</span>`}
       <div class="actions">
         <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
           <div class="dropdown-menu" id="ddExportMenu" role="menu">
@@ -604,50 +605,39 @@ function visao(el) {
   if (bt) bt.onclick = () => { state.entrada.params.metodo = bt.dataset.m; recalcular(nomeMetodo(bt.dataset.m)); };
   ligarEstavel(el);
 }
-// ---------------------------------------------------------------- foto vigente (o rateio em vigor, como a base mostra)
-/** Foto da base só vale com os dados da base na tela (importação de planilha não tem foto). */
-const fotoVigente = () => (state.fonte === 'base' ? state.banco?.foto : null);
-const chaveLinha = (usinaId, inst) => `${usinaId}|${String(inst).replace(/\D/g, '').replace(/^0+/, '')}`;
-/** Ponte da foto da base para a sugestão: linhas que ficam de fora (0%) e UCs novas. */
-function ponteVigente() {
-  const f = fotoVigente(), r = state.res;
-  if (!f || !r) return null;
-  const daBase = state.entrada.ucs.filter((u) => u.usinaId != null);
-  const naSugestao = new Set(r.linhas.map((l) => chaveLinha(l.usinaId, l.instalacao)));
-  const fora = daBase.filter((u) => !naSugestao.has(chaveLinha(u.usinaId, u.instalacao)));
-  // entram na sugestão: UCs novas e as transferidas de outra usina (linha nova na usina de destino)
-  const novas = r.linhas.filter((l) => l.motivo === 'novaSemSaldo' || l.motivo === 'realocada').length;
-  return { base: f.linhas, lidas: daBase.length, fora: fora.length, foraComSaldo: fora.filter((u) => Math.abs(u.saldoKwh) > 0).length, foraComRateio: fora.filter((u) => u.pctAtual > 0).length, novas, sugestao: r.linhas.length };
-}
+// ---------------------------------------------------------------- foto vigente (o rateio em vigor, como está na base ou na planilha)
+const fotoVigente = () => (state.fonte === 'base' ? state.banco?.foto : state.entrada.foto);
 const ok = (b) => (b ? '<span class="pill ok">✓</span>' : '<span class="pill erro">✕ não confere</span>');
+const alerta = (texto, porque) => `<span class="pill alerta" title="${esc(porque)}">⚠ ${texto}</span>`;
 function telaVigente(el) {
   const f = fotoVigente();
   if (!f) { el.innerHTML = `<div class="card vazio"><div class="card-b"><b>Sem foto da base</b>${ajuda('Use ⟳ Gerar rateio para montar a carteira simulada.')}</div></div>`; return; }
-  const b = state.banco, pt = ponteVigente();
-  const fechaPonte = pt.base - pt.fora + pt.novas === pt.sugestao;
+  const onde = importada() ? 'planilha' : 'base', semDados = 'A usina não está na planilha das usinas: as linhas dela ficam fora do cálculo';
+  const pt = ponteVigente(f, state.entrada.ucs, state.res.linhas), fora = pt.semDados + pt.repetidas + pt.fora, fisicas = importada() && state.entrada.auditoria?.fisicas;
   const somaOk = f.porUsina.filter((u) => Math.abs(u.somaPct - 100) <= 0.05).length;
   const conf = [
-    ['Lidas = usadas', 'Linhas lidas da base = linhas usadas no cálculo', `${nf0.format(pt.base)} = ${nf0.format(pt.lidas)}`, ok(pt.base === pt.lidas)],
+    ['Lidas = usadas', `Linhas lidas da ${onde} = linhas usadas no cálculo`, `${nf0.format(pt.lidas)} = ${nf0.format(pt.usadas)}${pt.semDados ? ` + ${nf0.format(pt.semDados)}` : ''}`,
+      pt.semDados && pt.lidas === pt.usadas + pt.semDados ? alerta(`${nf0.format(pt.semDados)} sem dados da usina`, semDados) : ok(pt.lidas === pt.usadas)],
+    ...(fisicas ? [['Pessoa física', 'Linhas de pessoa física não entram na foto nem no cálculo (LGPD)', nf0.format(fisicas), '<span class="pill info">fora</span>']] : []),
     ...(f.negativos?.linhas ? [['Saldo sem sinal', 'Saldo sem o sinal (export) = com o sinal + 2 × negativos', `${nf0.format(Math.round(f.saldoAbsKwh))} = ${nf0.format(Math.round(f.saldoKwh))} + ${nf0.format(Math.round(-2 * f.negativos.kwh))}`, ok(Math.abs(f.saldoAbsKwh - (f.saldoKwh - 2 * f.negativos.kwh)) < 1)]] : []),
-    ['Soma 100%', 'Usinas com rateio somando 100% na base', `${somaOk} de ${f.usinas}`, somaOk === f.usinas ? ok(true) : `<span class="pill alerta" title="Soma diferente de 100% está assim no próprio base">⚠ ${f.usinas - somaOk} fora</span>`],
-    ['Com rateio fora', 'Toda linha com rateio na base está na sugestão', nf0.format(pt.foraComRateio), ok(pt.foraComRateio === 0)],
-    ['Ponte fecha', 'Ponte Base → sugestão fecha (− fora + novas e transferidas)', `${nf0.format(pt.base)} − ${nf0.format(pt.fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(fechaPonte)],
+    ['Soma 100%', `Usinas com rateio somando 100% na ${onde}`, `${somaOk} de ${f.usinas}`, somaOk === f.usinas ? ok(true) : alerta(`${f.usinas - somaOk} fora`, `Soma diferente de 100% está assim na própria ${onde}`)],
+    ['Com rateio fora', `Toda linha com rateio na ${onde} está na sugestão`, nf0.format(pt.foraComRateio), ok(pt.foraComRateio === 0)],
+    ['Ponte fecha', `Linhas da ${onde} − fora (usina sem dados, repetida ou 0%) + novas, reincluídas e transferidas = sugestão`, `${nf0.format(pt.lidas)} − ${nf0.format(fora)} + ${nf0.format(pt.novas)} = ${nf0.format(pt.sugestao)}`, ok(pt.lidas - fora + pt.novas === pt.sugestao)],
   ];
+  const linha = (u) => `<tr ${u.id ? `class="clickable" data-usina="${esc(u.id)}"` : ''}><td><b>${esc(u.nome)}</b>${u.id ? '' : ` ${alerta('sem dados', semDados)}`}</td><td>${esc(u.distribuidora)}</td><td class="num">${comDe(u.comRateio, u.linhas)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? pp(u.somaPct) : `<span class="pill alerta" title="Soma diferente de 100% na ${onde}">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh(u.saldoAbsKwh)}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`;
   el.innerHTML = `
   <div class="kpis">
     ${kpi('Usinas', nf0.format(f.usinas), '')}
-    ${kpi('Linhas', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com rateio`, null, 'accent', 'Linhas do cadastro de rateio da base.')}
+    ${kpi('Linhas', nf0.format(f.linhas), `${nf0.format(f.comRateio)} com rateio`, null, 'accent', `Linhas do cadastro de rateio, como estão na ${onde}.`)}
     ${kpi('UCs distintas', nf0.format(f.ucsDistintas), f.emMaisDeUmaUsina ? `${nf0.format(f.emMaisDeUmaUsina)} em 2+ usinas` : '')}
-    ${kpi('Saldo', `${mwh(f.saldoAbsKwh ?? f.saldoKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} negativa${f.negativos.linhas === 1 ? '' : 's'}` : '', null, '', `Saldo de créditos: ${nf0.format(Math.round(f.saldoAbsKwh ?? f.saldoKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
+    ${kpi('Saldo', `${mwh(f.saldoAbsKwh)} <small>MWh</small>`, f.negativos?.linhas ? `${nf0.format(f.negativos.linhas)} negativa${f.negativos.linhas === 1 ? '' : 's'}` : '', null, '', `Saldo de créditos: ${nf0.format(Math.round(f.saldoAbsKwh))} kWh sem o sinal, igual ao saldo absoluto do export. Saldo negativo é crédito gravado com sinal e conta sem o sinal.`)}
     ${kpi('Compensável', `${mwh(f.compensavelKwhMes)} <small>MWh/mês</small>`, '')}
   </div>
     <div class="card"><div class="card-h"><h2>Conferência</h2>${conf.every((x) => !x[3].includes('erro') && !x[3].includes('alerta')) ? '<span class="pill ok">✓ tudo confere</span>' : ''}</div>
       <table class="grid conf"><tbody>${conf.map(([n, t, v, st]) => `<tr title="${esc(t)}"><td>${n}</td><td class="num">${v}</td><td>${st}</td></tr>`).join('')}</tbody></table>
     </div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Usinas · em vigor${ajuda('Clique na usina para ver a sugestão dela.')}</h2></div>
-  <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num" title="UCs com rateio > 0 de todas as linhas da usina na base">Com rateio</th><th class="num" title="Soma do rateio">Soma</th><th class="num" title="Saldo, MWh">Saldo</th><th class="num" title="Compensável, MWh/mês">Compensável</th></tr></thead><tbody>${f.porUsina
-    .map((u) => `<tr class="clickable" data-usina="${esc(u.id)}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.distribuidora)}</td><td class="num">${comDe(u.comRateio, u.linhas)}</td><td class="num">${Math.abs(u.somaPct - 100) <= 0.05 ? pp(u.somaPct) : `<span class="pill alerta" title="Soma diferente de 100% na base">${pp(u.somaPct)}</span>`}</td><td class="num">${mwh((u.saldoAbsKwh ?? u.saldoKwh))}</td><td class="num">${mwh(u.compensavelKwhMes)}</td></tr>`)
-    .join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${comDe(f.comRateio, f.linhas)}</b></td><td></td><td class="num"><b>${mwh((f.saldoAbsKwh ?? f.saldoKwh))}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
+  <div class="table-wrap"><table class="grid"><thead><tr><th>Usina</th><th>Distribuidora</th><th class="num" title="UCs com rateio > 0 de todas as linhas da usina na ${onde}">Com rateio</th><th class="num" title="Soma do rateio">Soma</th><th class="num" title="Saldo, MWh">Saldo</th><th class="num" title="Compensável, MWh/mês">Compensável</th></tr></thead><tbody>${f.porUsina.map(linha).join('')}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="num"><b>${comDe(f.comRateio, f.linhas)}</b></td><td></td><td class="num"><b>${mwh(f.saldoAbsKwh)}</b></td><td class="num"><b>${mwh(f.compensavelKwhMes)}</b></td></tr></tfoot></table></div></div>`;
   bindUsinaRows(el);
 }
 /** "34 de 36": UCs com rateio de todas as linhas (só "34" quando todas têm rateio). */
