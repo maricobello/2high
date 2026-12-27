@@ -710,7 +710,7 @@ function telaAgressoras(el) {
       <td class="num ${it.performance < r.params.performanceMinima ? 'down' : ''}">${pct(it.performance)}</td>
       <td>${cargaBar(it.cargaAtual, it.cargaNova, r.params.cargaMinima)}<span class="note">${pct(it.cargaAtual)} → <b>${pct(it.cargaNova)}</b></span></td>
       <td class="num">${mwhm(it.sobraAtualKwh)} → ${mwhm(it.sobraNovoKwh)}</td><td class="num">${mwhm(it.descobertoAtualKwh)} → ${mwhm(it.descobertoNovoKwh)}</td>
-      <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: mediana das demais">*</span>' : it.ucsTarifaCorrigida ? ` <span title="${it.ucsTarifaCorrigida} UC(s) com tarifa implausível na base (média da base ${nf2.format(it.tarifabase)}): usamos a mediana da distribuidora">†</span>` : ''}</td>
+      <td class="num">${nf2.format(it.tarifa)}${it.tarifaEstimada ? ' <span title="Sem tarifa nas UCs da usina: valor estimado">*</span>' : it.ucsTarifaCorrigida ? ` <span title="${it.ucsTarifaCorrigida} UC(s) com tarifa implausível na base (média da base ${nf2.format(it.tarifabase)}): usamos a mediana da distribuidora">†</span>` : ''}</td>
       <td class="num">${brl.format(it.perdaAtualRs)}</td><td class="num">${brl.format(it.perdaNovoRs)}</td><td class="num ${it.recuperavelRs > 0 ? 'up' : it.recuperavelRs < 0 ? 'down' : ''}">${brl.format(it.recuperavelRs)}</td><td class="agr-chips">${chipsAcoes(it.acoes)}</td></tr>`).join('')}</tbody></table></div></div>`;
   const tip = $('#tooltip');
   $$('#chAbc .hit', el).forEach((h) => {

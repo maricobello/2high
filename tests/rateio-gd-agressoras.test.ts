@@ -121,6 +121,14 @@ describe("conta conferível à mão", () => {
     expect(u1.tarifaEstimada).toBe(true);
   });
 
+  it("nenhuma UC com tarifa: vale a padrão do motor, não R$ 0", () => {
+    const c = curvaAgressoras({ ...base, linhas: base.linhas.map((l) => ({ ...l, tarifaRsKwh: 0 })) });
+    expect(c.itens.map((x: { tarifa: number; tarifaEstimada: boolean }) => [x.tarifa, x.tarifaEstimada])).toEqual([[0.85, true], [0.85, true]]);
+    expect(c.tarifaReferencia).toBe(0.85);
+    expect(c.total.semCreditoAtualRs).toBeGreaterThan(0);
+    expect(readFileSync(path.join(process.cwd(), "engine/rateio-core/src/projecao.rs"), "utf8")).toContain("TARIFA_PADRAO: f64 = 0.85;");
+  });
+
   it("acoesDaUsina não inventa ação para usina saudável", () => {
     const u = { contratadaKwhMes: 1000, performance: 0.95, cargaNova: 0.95, compensavelNovoKwh: 950, injetadaProxy: false };
     const it = { naoEntregueKwh: 0, saldoOciosoKwh: 0, injetadaKwh: 1000, sobraNovoKwh: 10, descobertoNovoKwh: 5, distribuidora: "CEMIG" };

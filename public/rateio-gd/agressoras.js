@@ -15,7 +15,7 @@
 // Tarifa: o R$/kWh da base vem da fatura (valor ÷ consumo) e às vezes sai absurdo (R$ 16/kWh,
 // R$ 0,002/kWh) em fatura parcial, acumulada ou com ajuste. Só no nosso cálculo, a UC com tarifa
 // fora da faixa plausível usa a mediana da distribuidora; nada muda na base e a usina recebe
-// um aviso para conferir o cadastro.
+// um aviso para conferir o cadastro. Sem tarifa em nenhuma UC, vale a padrão do motor.
 
 const LIMITE_A = 0.8;
 const LIMITE_B = 0.95;
@@ -33,6 +33,8 @@ function mediana(v) {
 export const TARIFA_MIN = 0.1;
 export const TARIFA_MAX = 2.5;
 export const TARIFA_FATOR = 3;
+/** R$/kWh quando nenhuma UC tem tarifa (estimativa B3 com tributos): a mesma do motor (projecao.rs). */
+export const TARIFA_PADRAO = 0.85;
 const AMOSTRA_MIN = 5;
 
 const dentroDaFaixa = (t) => t >= TARIFA_MIN && t <= TARIFA_MAX;
@@ -77,7 +79,7 @@ function tarifaDaUsina(linhas, referencia) {
     tarifabase: peso > 0 ? soma(usadas, (x) => x.l.tarifaRsKwh * x.l.compensavelKwhMes) / peso : 0,
   };
   if (peso > 0) return { valor: soma(usadas, (x) => x.t.valor * x.l.compensavelKwhMes) / peso, estimada: false, ...base };
-  return { valor: referencia, estimada: true, ...base };
+  return { valor: referencia || TARIFA_PADRAO, estimada: true, ...base };
 }
 
 /** Média mensal de sobra e descoberto (kWh) da projeção da usina, nos dois cenários. */
@@ -155,7 +157,7 @@ export function curvaAgressoras(r, alt = null) {
     porUsina.get(l.usinaId).push(l);
   }
   const refs = referenciasDeTarifa(linhas, new Map((r?.usinas || []).map((u) => [u.id, u.distribuidora])));
-  const tarifaReferencia = refs.geral;
+  const tarifaReferencia = refs.geral || TARIFA_PADRAO;
   // por usina (id) e por concessão (nome padronizado, como o motor agrupa)
   const porEscopo = (lista) => new Map(lista.flatMap((x) => [[x.escopo, x], [chaveDist(x.escopo), x]]));
   const proj = porEscopo(r?.projecoes || []);
