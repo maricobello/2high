@@ -969,12 +969,15 @@ function concessoes(el) {
   el.querySelectorAll('[data-email]').forEach((b) => (b.onclick = () => copiarHtml(emailConcessao(r.concessoes.find((c) => c.distribuidora === b.dataset.email)))));
 }
 
+/** A base de faturas pode ter milhares de UCs fora do rateio: a tela mostra as maiores. */
+const MAX_FORA = 200;
 /** UCs fora do rateio; com todas as empresas as novas não entram (mesmo titular), então explica em vez da lista vazia. */
 function foraDoRateio(r) {
   if (state.fonte === 'base' && state.empresa === '*' && !r.novasNaoAlocadas.length) return '<p class="note" style="padding:12px 16px">Com todas as empresas, as UCs novas ficam de fora: cada uma só vai para usina do mesmo titular. Escolha uma empresa para vê-las.</p>';
-  return `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num" title="Compensável, kWh/mês">Compensável</th><th class="num" title="Saldo, kWh">Saldo</th><th>Situação</th></tr></thead><tbody>${r.novasNaoAlocadas
+  const todas = r.novasNaoAlocadas, longa = todas.length > MAX_FORA, ls = longa ? [...todas].sort((a, b) => b.compensavelKwhMes - a.compensavelKwhMes).slice(0, MAX_FORA) : todas;
+  return `<div class="table-wrap" style="max-height:420px"><table class="grid"><thead><tr><th>Instalação</th><th>Apelido</th><th>Distribuidora</th><th class="num" title="Compensável, kWh/mês">Compensável</th><th class="num" title="Saldo, kWh">Saldo</th><th>Situação</th></tr></thead><tbody>${ls
     .map((l) => `<tr><td class="mono">${esc(l.instalacao)}</td><td>${esc(l.apelido)}</td><td>${esc(l.distribuidora)}</td><td class="num">${kwh(l.compensavelKwhMes)}</td><td class="num">${kwh(l.saldoKwh)}</td><td title="${esc(l.motivoTexto)}">${situacaoCurta(l.motivoTexto)}</td></tr>`)
-    .join('')}</tbody></table></div>`;
+    .join('')}</tbody></table></div>${longa ? `<p class="note" style="padding:8px 16px">As ${MAX_FORA} maiores de ${nf0.format(todas.length)}.</p>` : ''}`;
 }
 /** Situação da UC fora do rateio numa palavra (a frase do motor fica no título). */
 function situacaoCurta(t = '') {
@@ -1106,7 +1109,7 @@ function dados(el) {
     ${campo('mesesAteVigencia', 'Meses até valer', 1, 'Meses até o novo rateio valer. REN 1.000: ciclo seguinte ao pedido')}
     ${campo('reincluirSaldoMeses', 'Reincluir 0% até meses', 1, 'Reincluir UC 0% com saldo até N meses de energia consumida; 0 = desligado')}
   </div></div>
-  <div class="card"><div class="card-h"><h2>Importar${ajuda('Export Unidade Rateio GD da base, como sai de lá, e a planilha das usinas, que o app monta para você preencher. Também lê o modelo Excel e o JSON exportado. O auditor LGPD tira dado pessoal antes do cálculo. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
+  <div class="card"><div class="card-h"><h2>Importar${ajuda('Export Unidade Rateio GD da base, como sai de lá, a planilha das usinas, que o app monta para você preencher, e, para as UCs novas, a base de faturas do mês. Também lê o modelo Excel e o JSON exportado. O auditor LGPD tira dado pessoal antes do cálculo. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
     <div class="drop" id="drop"><b>Arraste os arquivos</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel, CSV ou JSON</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="btnModelo" title="${esc(MODELO)}">⇩ Modelo Excel</button><button class="btn" id="btnDemo" title="Recarregar dados fictícios">↻ Fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
   </div></div></div>`;
@@ -1126,12 +1129,12 @@ function dados(el) {
 }
 
 // ---------------------------------------------------------------- importação
-/** Metade já escolhida, à espera da outra: { files, falta: 'Usinas' | 'UCs', colunas }. Só enquanto o aviso está aberto: fechou, esquece. */
+/** O que já foi escolhido, à espera do resto: { files, falta: 'Usinas' | 'UCs' | 'Faturas' | 'UCs e usinas', colunas }. Só enquanto o aviso está aberto: fechou, esquece. */
 let espera = null;
-/** Colunas que a pessoa escolheu, { Usinas | UCs: { campo: título } }. `lembradas` = as últimas, só na memória: se faltarem de
+/** Colunas que a pessoa escolheu, { Usinas | UCs | Faturas: { campo: título } }. `lembradas` = as últimas, só na memória: se faltarem de
  *  novo, já vêm marcadas. */
 let lembradas = {};
-const juntarColunas = (a, b) => ({ Usinas: { ...a?.Usinas, ...b?.Usinas }, UCs: { ...a?.UCs, ...b?.UCs } });
+const juntarColunas = (a, b) => Object.fromEntries(['Usinas', 'UCs', 'Faturas'].map((tipo) => [tipo, { ...a?.[tipo], ...b?.[tipo] }]));
 /** Bytes ou texto do arquivo escolhido. */
 const conteudo = (f, tipo) => f[tipo]().catch(() => { throw new Error('não consegui ler o arquivo: ele mudou ou saiu do lugar, escolha de novo'); });
 async function lerArquivos(files, competencia, colunas) {
@@ -1153,12 +1156,13 @@ async function importar(novos, colunas = {}) {
   if (!novos.length) return;
   const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise };
   let files = novos;
+  const juntar = () => { files = [...espera.files, ...novos]; colunas = juntarColunas(espera.colunas, colunas); };
   try {
     const { competencia, params } = state.entrada;
+    if (espera?.falta === 'UCs e usinas') juntar(); // a base de faturas não pode ficar para trás: sem ela também dá para calcular
     const lida = await lerArquivos(files, competencia, colunas).catch((err) => {
-      if (!err.falta || !espera || err.falta === espera.falta) throw err;
-      files = [...espera.files, ...novos]; // veio a metade que faltava
-      colunas = juntarColunas(espera.colunas, colunas);
+      if (!err.falta || !espera || err.falta === espera.falta || files !== novos) throw err;
+      juntar(); // veio a metade que faltava
       return lerArquivos(files, competencia, colunas);
     });
     const arquivo = nomesDe(files), entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
@@ -1195,10 +1199,14 @@ const semUsinas = ({ usinas, semNome }) => ({
     <p class="note">${semNome ? `${semNome === 1 ? '1 usina fica' : `${semNome} usinas ficam`} de fora: o nome parece de pessoa (LGPD). ` : ''}Guarde a planilha: na próxima vez, importe os dois arquivos juntos.</p>`,
   acoes: [['⇩ Planilha das usinas', () => baixarPlanilhaUsinas(usinas)], ['Incluir a preenchida', escolherArquivo]],
 });
-const semUcs = () => ({
+const semUcs = ({ falta }) => (falta === 'UCs' ? {
   titulo: 'Faltam as UCs',
   corpo: '<p>As usinas foram lidas. Inclua agora o arquivo das UCs, com instalação, usina, rateio, saldo e consumo compensável.</p>',
   acoes: [['Incluir as UCs', escolherArquivo], ['⇩ Modelo Excel', baixarModelo]],
+} : {
+  titulo: 'Faltam as UCs e as usinas',
+  corpo: '<p>A base de faturas foi lida. Inclua agora o export das UCs e os dados das usinas.</p>',
+  acoes: [['Incluir os arquivos', escolherArquivo], ['⇩ Modelo Excel', baixarModelo]],
 });
 /** Falta coluna, mas o arquivo tem outras que podem ser ela: a pessoa diz qual é cada uma. */
 const semColunas = ({ faltas }, escolher) => {
@@ -1206,7 +1214,7 @@ const semColunas = ({ faltas }, escolher) => {
   const campo = (f) => `<label><span><b>${esc(f.coluna)}</b> · ${esc(f.aba)}${ajuda(`Títulos lidos sem perguntar: ${f.aceitos.join(', ')}`)}</span>
     <select data-tipo="${f.tipo}" data-campo="${f.campo}"><option value="">Escolha…</option>${f.opcoes.map((o) => opcao(f, o)).join('')}</select></label>`;
   const importarAssim = () => {
-    const escolha = { Usinas: {}, UCs: {} };
+    const escolha = juntarColunas();
     for (const s of $$('#recusaModal select')) escolha[s.dataset.tipo][s.dataset.campo] = s.value;
     escolher(escolha);
   };
@@ -1237,7 +1245,7 @@ const recusado = ({ message, faltas = [], semUso = [] }) => ({
 });
 /** Aviso da importação que não foi até o fim. Fica na tela até fechar; os dados de antes continuam. */
 function abrirRecusa(nome, err, escolher) {
-  const daFalta = err.usinas?.length ? semUsinas : err.falta === 'UCs' ? semUcs : recusado;
+  const daFalta = err.usinas?.length ? semUsinas : err.falta?.startsWith('UCs') ? semUcs : recusado;
   const { titulo, corpo, acoes } = (!err.faltas ? daFalta : err.faltas.every((f) => f.opcoes.length) ? semColunas : recusado)(err, escolher);
   $('#recusaModal')?.remove();
   const d = document.createElement('div');

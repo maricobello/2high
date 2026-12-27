@@ -47,6 +47,12 @@ const excel = (name, abas) => {
   return { name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(XLSX.write(wb, { type: "array", bookType: "xlsx" })) };
 };
 const arquivo = excel("Carteira Maria Canario da Silva.xlsx", { Usinas: usinas, UCs: ucs });
+/** Base de faturas do mês, de onde saem as UCs novas: uma de empresa, duas com dado pessoal no apelido e uma de pessoa física. */
+const faturas = excel("Faturas Joao Canario Pereira.xlsx", { Planilha1: [
+  ["UC", "Endereço ID", "Concessionária", "Mês de Referência", "Classe Tarifária", "kWh Total", "Razão Social", "CPF/CNPJ", "E-mail", "Endereço", "Telefone"],
+  ...[["LOJA CANARINHO NOVA"], ["Maria Canario da Silva"], ["LOJA 21 98765 4321"], ["CASA", "Joao Canario Pereira", "111.444.777-35"]].map(([apelido, titular = "ALFA S.A.", doc = "12.345.678/0001-95"], k) =>
+    [`77700019${k}`, apelido, "ENEL RJ", "11/2026", "Trifásico", 1100, titular, doc, "canario@exemplo.com.br", "Travessa do Canario 9", "(21) 98765-4321"]),
+] });
 /** Export da base como sai de lá: só as UCs, em texto do Windows, com cabeçalho em cima. */
 const exportBase = {
   name: "Export Maria Canario da Silva.csv", mimeType: "text/csv", buffer: Buffer.from([
@@ -153,10 +159,10 @@ await ir("vigente");
 const foto = await p.innerText("#content"), naFoto = achar((await p.content()) + (await baixar("#btnExportar", '[data-exp="json"]')).toString("utf8"), PESSOAL);
 conferir(/usina com nome de pessoa/.test(foto) && /CANARINHO UM/.test(foto) && !naFoto.length, "foto vigente e JSON: a usina com nome de pessoa aparece sem o nome", naFoto.join(" · "));
 
-await p.setInputFiles("#fileInput", arquivo);
+await p.setInputFiles("#fileInput", [arquivo, faturas]);
 await p.waitForTimeout(2500);
 const toast = (await p.textContent("#toast")).trim();
-conferir((await p.textContent("#dataBadge")).trim() === "Importado" && /2 usinas, 19 linhas/.test(toast), "planilha importada", toast);
+conferir((await p.textContent("#dataBadge")).trim() === "Importado" && /2 usinas, 22 linhas/.test(toast), "planilha importada, com 3 UCs novas da base de faturas", toast);
 
 // 1) tela: nenhum dado pessoal, em nenhuma aba
 const naTela = new Set();
@@ -196,6 +202,7 @@ const validacao = await p.innerText("#content");
 conferir(/LGPD/.test(validacao), "auditoria LGPD aparece na Validação");
 conferir(/pessoa física/i.test(validacao) && /linha 8/.test(validacao), "UC de pessoa física apontada (linha 8) e fora do cálculo");
 conferir(["CPF/CNPJ", "E-mail", "Endereço", "Responsável"].every((t) => validacao.includes(t)), "colunas com dado pessoal listadas como descartadas");
+conferir(/3 de 4 UCs podem entrar; fora, 1 de pessoa física/.test(validacao), "base de faturas: a UC de pessoa física não entra, só é contada");
 
 // 3) exportações: a pessoa guarda o que quiser, sem dado pessoal
 const nosArquivos = new Set();

@@ -19,7 +19,11 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
    usinas do export; falta preencher contratada, gerada média e, se tiver, a tarifa. Nas seguintes, importe os dois juntos.
    Coluna com MWh no título é convertida para kWh (P17). Valor em MWh sem dizer no título é apontado como erro (P18).
    Título que o app não conhece: ele mostra as colunas do arquivo, a pessoa diz qual é, e fica anotado (P19).
-3. Confira a leitura na aba *Foto vigente*: linhas, saldo e consumo de cada usina como estão na planilha, antes de
+3. A base de faturas do mês, se quiser que as UCs novas entrem sozinhas para completar a carga: pode ir junto, com uma
+   linha por fatura (UC, distribuidora e consumo; ligação, mês, mercado e situação, se tiver). Do consumo sai o mínimo da
+   ligação (30, 50 ou 100 kWh; média tensão, zero). A Validação conta quantas podem entrar e por que as outras ficam
+   fora: já em usina, de outra concessão ou titular, do mercado livre, desativada, sem consumo ou de pessoa física (P20).
+4. Confira a leitura na aba *Foto vigente*: linhas, saldo e consumo de cada usina como estão na planilha, antes de
    qualquer cálculo. Arquivo cortado é apontado sozinho: as linhas têm que somar o *Totais* do export (P16).
 
 Também servem o modelo Excel (Parâmetros) e o JSON que o app exporta. O que a planilha não traz:

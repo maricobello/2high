@@ -3,6 +3,7 @@
 // Entra só o que o cálculo usa, e sem dado pessoal: cada titular e cada texto passa pelo auditor LGPD (lgpd.js).
 import { TARIFA_MAX, TARIFA_MIN, TARIFA_PADRAO } from './agressoras.js';
 import { distribuidoraCanonica, distribuidoraDoNome } from './distribuidora.js';
+import { compensavelMedio, faturasPorUc } from './faturas.js';
 import { colunaPessoal, dadosPessoais, documento, mostravel, nomeSeguro, titularPessoa, tituloSeparado } from './lgpd.js';
 import { fotoVigente } from './foto.js';
 import { chaveUc, plural, semAcento } from './texto.js';
@@ -40,7 +41,7 @@ const lerPercentual = (v) => (/^\d{1,3}\.\d{3}\s*%?$/.test(texto(v)) ? parseFloa
 const UNIDADE = /(?<!\br) ([km])wh( mes)?$/;
 const unidade = (t) => semAcento(t).match(UNIDADE)?.[1];
 /** Campos em kWh. Só eles aceitam a unidade no título ("Rateio (kWh)" não é o percentual); em MWh, são convertidos. */
-const ENERGIA = new Set(['contratadaKwhMes', 'geradaMediaKwh', 'injetadaMediaKwh', 'faturaPeriodo', 'saldoKwh', 'compensavelKwhMes']);
+const ENERGIA = new Set(['contratadaKwhMes', 'geradaMediaKwh', 'injetadaMediaKwh', 'faturaPeriodo', 'saldoKwh', 'compensavelKwhMes', 'consumoKwh', 'minimoKwh']);
 /** Título para comparar: sem acento, maiúscula, símbolo, "de/da/do" nem a unidade no fim ("% do Rateio" → "rateio",
  *  "Saldo (kWh)" → "saldo"). */
 const chaveTitulo = (t) => semAcento(t).replace(/\bd[aeo]s? /g, '').replace(UNIDADE, '');
@@ -61,14 +62,24 @@ const COLUNAS_UC = {
   ativa: ['ativa', 'status'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: TARIFA,
   fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['CNPJ raiz', 'CNPJ', 'CNPJ da UC'],
 };
+/** Base de faturas: uma linha por fatura. É de onde saem as UCs novas. */
+const COLUNAS_FATURA = {
+  consumoKwh: ['kWh total', 'kWh', 'consumo total', 'consumo', 'consumo faturado', 'consumo medido', 'consumo do mês', 'energia consumida', 'média', 'consumo médio', 'média de consumo'],
+  instalacao: COLUNAS_UC.instalacao, apelido: ['endereço ID', ...COLUNAS_UC.apelido], usinaId: COLUNAS_UC.usinaId, distribuidora: COLUNAS_UC.distribuidora,
+  mes: ['mês de referência', 'mês referência', 'referência', 'mês', 'competência'], ativa: ['status', 'situação', 'ativa'], mercado: ['mercado'],
+  ligacao: ['classe tarifária', 'tipo de ligação', 'ligação', 'fases'], tensao: ['tipo de tensão', 'tipo tensão', 'tensão', 'subgrupo', 'grupo'],
+  minimoKwh: ['consumo mínimo', 'cons. mín.', 'custo de disponibilidade'], compensavelKwhMes: COLUNAS_UC.compensavelKwhMes, saldoKwh: COLUNAS_UC.saldoKwh,
+  tarifaRsKwh: TARIFA, titularCnpjRaiz: COLUNAS_UC.titularCnpjRaiz,
+};
 /** Colunas que dizem de quem é a UC ou a usina. Só servem para conferir se é empresa: da célula fica, no máximo, a raiz do CNPJ. */
 const DO_TITULAR = /\b(cpf|cnpj)\b|^(nome d[eo] |nome |documento d[eo] )?(titular|consumidor|cliente)$|^razao social$/;
 const DE_OUTRO = /\b(responsavel|contato|locador|locadora|locatari[oa]|proprietari[oa]|representante|gestor|usuario|cadastro|socio|procurador|sindic[oa]|fiador|inquilin[oa]|morador|distribuidora|concessionaria|fornecedor|usina|geradora?|consorcio)\b/;
-/** Os dois tipos de tabela. `essenciais`: sem elas o rateio sai errado sem ninguém notar (saldo que falta viraria "UC sem
+/** Os tipos de tabela. `essenciais`: sem elas o rateio sai errado sem ninguém notar (saldo que falta viraria "UC sem
  *  saldo"); lista = basta uma. `mes`: começo do título das colunas mês a mês. */
 const TIPOS = {
   Usinas: { colunas: COLUNAS_USINA, essenciais: [['nome', 'id'], ['contratadaKwhMes'], ['geradaMediaKwh']], mes: 'injetada prevista' },
   UCs: { colunas: COLUNAS_UC, essenciais: [['instalacao'], ['usinaId'], ['pctAtual'], ['saldoKwh'], ['compensavelKwhMes']], mes: 'consumo' },
+  Faturas: { colunas: COLUNAS_FATURA, essenciais: [['instalacao'], ['consumoKwh', 'compensavelKwhMes']], mes: 'consumo' },
 };
 const ESSENCIAIS = new Set(Object.values(TIPOS).flatMap((t) => t.essenciais.flat()));
 
@@ -189,16 +200,24 @@ function abrirLista(tipo, itens, outras) {
  */
 function separarAbas(arquivos, escolhas) {
   const tabelaDe = (chamada, matriz) => {
-    const ucs = abrirAba('UCs', matriz, escolhas.UCs);
-    if (chamada === 'UCs' || (!chamada && 'instalacao' in ucs.pos)) return ucs;
-    const usinas = abrirAba('Usinas', matriz, escolhas.Usinas);
-    return !chamada && ucs.completavel && !usinas.completavel ? ucs : usinas;
+    const abrir = (tipo) => abrirAba(tipo, matriz, escolhas[tipo]), ucs = abrir('UCs'), tem = (campo) => campo in ucs.pos;
+    if (chamada === 'UCs' || (!chamada && tem('instalacao') && tem('pctAtual'))) return ucs;
+    if (chamada || !tem('instalacao')) {
+      const usinas = abrir('Usinas');
+      return !chamada && ucs.completavel && !usinas.completavel ? ucs : usinas;
+    }
+    // UCs sem o rateio: é a base de faturas, com certeza se também não tem saldo nem compensável
+    const faturas = abrir('Faturas'), deFatura = ['consumoKwh', 'mes', 'mercado', 'ligacao'].some((c) => c in faturas.pos);
+    return deFatura && !tem('saldoKwh') && !tem('compensavelKwhMes') ? faturas : Object.assign(ucs, { comoFaturas: faturas });
   };
-  const tabelas = arquivos.flatMap((arquivo) => arquivo.abas.filter(({ matriz }) => matriz.some((l) => l.some((c) => texto(c)))).map(({ nome, matriz }, i, cheias) => {
+  const abertas = arquivos.flatMap((arquivo) => arquivo.abas.filter(({ matriz }) => matriz.some((l) => l.some((c) => texto(c)))).map(({ nome, matriz }, i, cheias) => {
     const chamada = { usinas: 'Usinas', ucs: 'UCs' }[semAcento(nome)], tabela = tabelaDe(chamada, matriz);
     const aba = nome && !mostravel(nome) ? `aba ${i + 1}` : nome, partes = arquivos.length > 1 ? [nomeSeguro(arquivo.nome), cheias.length > 1 && aba] : [aba || nomeSeguro(arquivo.nome)];
     return Object.assign(tabela, { arquivo, chamada: Boolean(chamada), onde: partes.filter(Boolean).join(', ') });
   }));
+  // na dúvida, só é base de faturas se houver outra tabela com o rateio
+  const temRateio = abertas.some((t) => t.tipo === 'UCs' && !t.faltas.length);
+  const tabelas = abertas.map((t) => (temRateio && t.comoFaturas && !t.comoFaturas.faltas.length ? Object.assign(t.comoFaturas, { arquivo: t.arquivo, chamada: false, onde: t.onde }) : t));
   const certa = (t) => t.chamada && !t.faltas.length;
   const trocada = (t) => !certa(t) && tabelas.some((x) => certa(x) && x.tipo === t.tipo && x.arquivo === t.arquivo);
   const usadas = tabelas.filter((t) => !t.faltas.length && !trocada(t)), sobras = tabelas.filter((t) => !usadas.includes(t));
@@ -207,7 +226,7 @@ function separarAbas(arquivos, escolhas) {
   for (const t of tabelas) t.rotulo = t.onde && (!t.chamada || doTipo(t.tipo).length > 1) ? `${t.tipo} (${t.onde})` : t.tipo;
 
   // sem nenhuma completa: o que falta na de nome certo ou na mais parecida
-  const quase = ['Usinas', 'UCs'].filter((tipo) => !doTipo(tipo).length).flatMap((tipo) => sobras.filter((t) => t.tipo === tipo && (t.chamada || t.completavel))
+  const quase = Object.keys(TIPOS).filter((tipo) => !doTipo(tipo).length).flatMap((tipo) => sobras.filter((t) => t.tipo === tipo && (t.chamada || t.completavel || tipo === 'Faturas'))
     .sort((x, y) => y.chamada - x.chamada || x.faltas.length - y.faltas.length).slice(0, 1));
   if (quase.length) {
     const inteiros = arquivos.flatMap((a, i) => (usadas.some((t) => t.arquivo === a) ? [i] : []));
@@ -215,12 +234,13 @@ function separarAbas(arquivos, escolhas) {
   }
   if (!doTipo('UCs').length) {
     const precisa = 'a tabela precisa de instalação, usina, rateio, saldo e consumo compensável';
+    if (doTipo('Faturas').length && !doTipo('Usinas').length) throw Object.assign(new Error('a base de faturas só traz as UCs novas: importe junto o export das UCs e os dados das usinas'), { falta: 'UCs e usinas' });
     throw doTipo('Usinas').length ? Object.assign(new Error(`faltam as UCs: ${precisa}`), { falta: 'UCs' }) : new Error(`não há UCs nem usinas no arquivo: ${precisa}`);
   }
 
   const parecidas = sobras.filter((t) => t.parecida && !trocada(t)), perdidos = arquivos.filter((a) => ![...usadas, ...parecidas].some((t) => t.arquivo === a));
   return {
-    usinas: doTipo('Usinas'), ucs: doTipo('UCs'),
+    usinas: doTipo('Usinas'), ucs: doTipo('UCs'), faturas: doTipo('Faturas'),
     fora: [...parecidas.map((t) => `${t.onde}: falta ${t.faltas.map((f) => f.coluna).join(', ')}`), ...perdidos.map((a) => `${nomeSeguro(a.nome)}: sem UCs nem usinas`)],
     semUso: sobras.filter((t) => !parecidas.includes(t) && !perdidos.includes(t.arquivo)).map((t) => t.onde),
   };
@@ -254,6 +274,7 @@ const RESSALVAS = {
   P17: ['info', 'Coluna em MWh: convertida para kWh'],
   P18: ['erro', 'Valores em escalas muito diferentes: confira se alguma coluna está em MWh'],
   P19: ['info', 'Coluna escolhida na importação'],
+  P20: ['info', 'UCs novas tiradas da base de faturas'],
 };
 /** Falam das usinas e UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12', 'P18'];
@@ -301,6 +322,17 @@ const identificador = (v) => (/^(=|#(n\/[ad]|[\p{L}\d/_]+[!?]|erro|getting_data)
 const semNumero = (nome) => nome.replace(/^#\s*\d+\s*[-–—]\s*/, '');
 /** A usina que a linha de UC cita. Só traço ou ponto é campo vazio: a UC é nova. */
 const citada = (l) => { const t = texto(l.v('usinaId')); return /[\p{L}\d]/u.test(t) ? t : ''; };
+/** Por que uma UC da base de faturas não pode entrar como nova, na ordem em que a contagem aparece. */
+const NAO_ENTRA = {
+  emUsina: 'já em usina', naLista: 'já na lista de UCs novas', concessao: 'de outra concessão', semDistribuidora: 'sem distribuidora', titular: 'de outro titular', livre: 'do mercado livre',
+  desativada: ['desativada', 'desativadas'], semConsumo: 'sem consumo acima do mínimo', pessoa: 'de pessoa física',
+};
+/** O que a própria fatura diz: já recebe crédito, compra no mercado livre (não pode ter GD) ou está desligada. */
+function foraPelaFatura(l) {
+  const [mercado, tensao, situacao] = ['mercado', 'tensao', 'ativa'].map((campo) => semAcento(l.v(campo)));
+  if (citada(l) || /\bgeracao distribuida\b/.test(tensao)) return 'emUsina';
+  return /\blivre\b/.test(`${mercado} ${tensao}`) ? 'livre' : NAO.test(situacao) ? 'desativada' : '';
+}
 /** Chave da usina citada que não está na tabela das usinas. O "?" não existe em id do app: as duas não se confundem. */
 const chaveCitada = (ref) => `?${semAcento(semNumero(ref))}`;
 /** Usinas que as linhas de UC citam, com quantas UCs (chave → usina). Nome que parece de pessoa volta vazio. */
@@ -360,11 +392,11 @@ function escalasTrocadas(usinas, ucs) {
  * `conferencia`, com a coluna e a linha; `auditoria` é a parte LGPD em números.
  * `doArquivo` = o que muda entre planilha e JSON: séries mês a mês, faturas da usina e rateio em fração.
  */
-function montar(tabUsinas, tabUcs, conf, doArquivo) {
+function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
   const lugar = ({ aba }, campo) => `${aba.rotulo}, ${aba.titulo(aba.pos[campo])}:`;
   const numero = (l, campo) => {
     const v = l.v(campo), x = campo === 'pctAtual' ? lerPercentual(v) : lerNumero(v);
-    if (x === null) conf.anotar(ESSENCIAIS.has(campo) ? 'P01' : 'P04', lugar(l, campo), l.n, texto(v));
+    if (x === null) conf.anotar(ESSENCIAIS.has(campo) && l.aba.tipo !== 'Faturas' ? 'P01' : 'P04', lugar(l, campo), l.n, texto(v));
     return l.aba.emMwh.includes(campo) ? +((x ?? 0) * 1000).toFixed(3) : x ?? 0;
   };
   const simNao = (l, campo, padrao) => {
@@ -382,7 +414,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   })));
   for (const x of tabUcs.flatMap(totalQueNaoBate)) conf.anotar('P16', lugar(x.linha, x.campo), 0, `soma ${inteiro(x.soma)}, total ${inteiro(x.total)}`);
   const linhasUsina = identificadas(tabUsinas, (l) => identificador(l.v('id')) || identificador(l.v('nome')));
-  const linhasUc = identificadas(tabUcs, instalacaoDaLinha);
+  const linhasUc = identificadas(tabUcs, instalacaoDaLinha), linhasFatura = identificadas(tabFaturas, instalacaoDaLinha);
   if (!linhasUc.length) throw new Error(`nenhuma UC preenchida em ${tabUcs[0].rotulo}`);
   if (!tabUsinas.length) throw new ErroSemUsinas([...citadas(linhasUc).values()]);
 
@@ -398,7 +430,8 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   const apontar = (l, campo, achados) => { if (achados.length) ocultos++; achados.forEach((tipo) => conf.anotar('L03', lugar(l, campo), l.n, tipo)); return achados.length > 0; };
   /** Colunas em que muita célula parece nome de pessoa: saem inteiras, porque os nomes que o auditor não conhece passariam. */
   const inteiras = new Map();
-  for (const aba of [...tabUsinas, ...tabUcs]) for (const campo of aba.tipo === 'Usinas' ? ['nome', 'cliente'] : ['apelido']) {
+  const abas = [...tabUsinas, ...tabUcs, ...tabFaturas];
+  for (const aba of abas) for (const campo of aba.tipo === 'Usinas' ? ['nome', 'cliente'] : ['apelido']) {
     const cheias = aba.linhas.map((l) => texto(l.v(campo))).filter(Boolean), nomes = cheias.filter((t) => dadosPessoais(t, { nome: true }).includes('nome')).length;
     if (nomes < 3 || nomes < cheias.length * 0.2) continue;
     inteiras.set(aba, [...(inteiras.get(aba) ?? []), campo]);
@@ -468,14 +501,14 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   };
   // UC nova (sem usina) entra uma vez, e só se não estiver em nenhuma usina, com ou sem os dados dela
   const chave = (l) => chaveUc(texto(l.v('instalacao'))), nova = (l) => !citada(l);
-  const vistas = new Set(linhasUc.filter((l) => !nova(l)).map(chave));
+  const emUsina = new Set(linhasUc.filter((l) => !nova(l)).map(chave)), vistas = new Set(emUsina);
   const semRepetir = linhasUc.filter((l) => {
     if (!nova(l)) return true;
     if (vistas.has(chave(l))) { conf.anotar('P14', `${l.aba.rotulo}:`, l.n); return false; }
     return vistas.add(chave(l));
   });
   // o titular é da UC, não da linha: se uma mostra que é pessoa física, as outras saem também, a não ser com CNPJ
-  const donos = new Map(linhasUc.map((l) => [l, titular(l)])), pessoas = new Set(linhasUc.filter((l) => donos.get(l).fisica).map(chave));
+  const todas = [...linhasUc, ...linhasFatura], donos = new Map(todas.map((l) => [l, titular(l)])), pessoas = new Set(todas.filter((l) => donos.get(l).fisica).map(chave));
   const semDados = []; // UCs de usina que não está na tabela das usinas
   const lidas = semRepetir.map((l) => {
     const ref = citada(l), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = donos.get(l), pctAtual = numero(l, 'pctAtual');
@@ -505,6 +538,29 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   if (orfas.length && !ucs.length) throw new Error(`nenhuma usina das UCs está na planilha das usinas, que precisa do mesmo nome: nas UCs é "${orfas[0].nome}" e nela é "${usinas[0].nome}"`);
   if (!ucs.length) throw fisicas ? soFisicas('UC', tabUcs) : new Error(`em ${tabUcs[0].rotulo}, as linhas estão sem usina e sem distribuidora: preencha uma das duas`);
 
+  // base de faturas: entram as UCs que podem receber crédito das usinas e ainda não recebem; o motor escolhe entre elas
+  const ficaram = new Map(), daBase = faturasPorUc(linhasFatura, chave);
+  /** Alguma usina da concessão pode atender: mesmo CNPJ, ou um dos dois sem CNPJ na planilha (a regra do motor). */
+  const atende = (distribuidora, raiz) => usinas.some((u) => u.distribuidora === distribuidora && (!raiz || !u.titularCnpjRaiz || u.titularCnpjRaiz === raiz));
+  const novas = daBase.flatMap(({ linha: l, faturas }) => {
+    const k = chave(l), { raiz } = donos.get(l), escrita = distribuidoraCanonica(texto(l.v('distribuidora')));
+    const cadastro = !raiz && pessoas.has(k) ? 'pessoa' : emUsina.has(k) ? 'emUsina' : vistas.has(k) ? 'naLista' : escrita && !concessoes.includes(escrita) ? 'concessao' : foraPelaFatura(l);
+    const distribuidora = cadastro ? '' : escrita || distribuidoraDaUc(l);
+    const impedida = cadastro || (!distribuidora ? 'semDistribuidora' : atende(distribuidora, raiz) ? '' : 'titular');
+    const compensavelKwhMes = impedida ? 0 : compensavelMedio(faturas, numero), porque = impedida || (compensavelKwhMes > 0 ? '' : 'semConsumo');
+    if (porque) { ficaram.set(porque, (ficaram.get(porque) ?? 0) + 1); return []; }
+    return [{
+      instalacao: umaGrafia(l), apelido: limpo(l, 'apelido'), usinaId: null, pctAtual: 0, saldoKwh: numero(l, 'saldoKwh'), compensavelKwhMes, distribuidora,
+      ativa: true, temFatura: true, subgrupo: '', tarifaRsKwh: numero(l, 'tarifaRsKwh'), fixaZero: false, titularCnpjRaiz: raiz,
+    }];
+  });
+  if (daBase.length) {
+    const fora = Object.entries(NAO_ENTRA).filter(([k]) => ficaram.has(k)).sort(([a], [b]) => ficaram.get(b) - ficaram.get(a))
+      .map(([k, nome]) => `${inteiro(ficaram.get(k))} ${Array.isArray(nome) ? nome[+(ficaram.get(k) > 1)] : nome}`);
+    conf.anotar('P20', `${lista(tabFaturas.map((aba) => aba.rotulo), 3)}: ${novas.length ? inteiro(novas.length) : 'nenhuma'} de ${plural(daBase.length, 'UC')} ${novas.length > 1 ? 'podem' : 'pode'} entrar${fora.length ? `; fora, ${fora.join(', ')}` : ''}`);
+    ucs.push(...novas);
+  }
+
   escalasTrocadas(usinas, ucs).forEach((x) => conf.anotar('P18', x));
   // sem nenhuma tarifa possível, melhor a padrão do motor do que uma em outra unidade (centavos, R$/MWh)
   if (!ucs.some((u) => u.tarifaRsKwh >= TARIFA_MIN && u.tarifaRsKwh <= TARIFA_MAX)) {
@@ -512,7 +568,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     conf.anotar('P12', `${reais(TARIFA_PADRAO)}/kWh em todas as UCs${outra}`);
     ucs.forEach((u) => (u.tarifaRsKwh = 0));
   }
-  for (const aba of [...tabUsinas, ...tabUcs]) {
+  for (const aba of abas) {
     // grupo com alternativa (nome ou id) fica de fora: basta um dos dois preenchido
     for (const [campo, alternativa] of TIPOS[aba.tipo].essenciais) if (!alternativa && campo in aba.pos && aba.linhas.every((l) => texto(l.v(campo)) === '')) conf.anotar('P06', lugar({ aba }, campo));
     aba.pessoais.forEach((coluna) => conf.anotar('L02', `${aba.rotulo}:`, null, coluna));
@@ -525,7 +581,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   return solta({
     usinas, ucs, foto,
     conferencia: conf.itens({ L: comCnpj === total ? `titular com CNPJ: ${plural(total, 'UC')}` : `conferidas: ${contagem}`, P: contagem }),
-    auditoria: { colunas: [...tabUsinas, ...tabUcs].reduce((n, aba) => n + aba.pessoais.length, 0), ocultos, fisicas, titularConferido: comCnpj, ucs: total },
+    auditoria: { colunas: abas.reduce((n, aba) => n + aba.pessoais.length, 0), ocultos, fisicas, titularConferido: comCnpj, ucs: total },
   });
 }
 
@@ -534,13 +590,13 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
  * Sem coluna essencial lança ErroPlanilha, e só com as UCs, ErroSemUsinas: melhor não importar do que calcular com zero.
  * @param {{ nome: string, abas: { nome: string, matriz: any[][] }[] }[]} arquivos
  * @param {string} competencia AAAA-MM
- * @param {{ Usinas?: Record<string, string>, UCs?: Record<string, string> }} [escolhas] coluna que a pessoa escolheu para cada
+ * @param {{ Usinas?: Record<string, string>, UCs?: Record<string, string>, Faturas?: Record<string, string> }} [escolhas] coluna que a pessoa escolheu para cada
  *   campo que faltava: { UCs: { saldoKwh: título da opção } }
  * @returns {{ usinas: any[], ucs: any[], foto: any, conferencia: any[], auditoria: Record<string, number> }} `foto` = o
  *   rateio em vigor em números, com as linhas que ficam fora do cálculo
  */
 export function lerPlanilha(arquivos, competencia, escolhas = {}) {
-  const { usinas, ucs, fora, semUso } = separarAbas(solta(arquivos), escolhas), conf = novaConferencia(['linha', 'linhas']), mes0 = mesIdx(competencia);
+  const { usinas, ucs, faturas, fora, semUso } = separarAbas(solta(arquivos), escolhas), conf = novaConferencia(['linha', 'linhas']), mes0 = mesIdx(competencia);
   fora.forEach((x) => conf.anotar('P09', x));
   if (semUso.length) conf.anotar('P10', lista(semUso, 8));
   /** Coluna mês a mês: null = mês vazio (ou que não é número, apontado). */
@@ -566,7 +622,7 @@ export function lerPlanilha(arquivos, competencia, escolhas = {}) {
     },
     fatura: (l, numero) => (texto(l.v('faturaMeses')) === '' ? null : { meses: numero(l, 'faturaMeses'), periodo: numero(l, 'faturaPeriodo' in l.aba.pos ? 'faturaPeriodo' : 'faturaMeses') }),
     fracao: true,
-  });
+  }, faturas);
 }
 
 /** Conteúdo de arquivo de texto (.csv, ou a tabela HTML que muito sistema exporta como .xls), na codificação em que veio;
