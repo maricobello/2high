@@ -161,6 +161,47 @@ describe("importação: a mesma UC em mais de uma linha", () => {
   });
 });
 
+describe("importação: UC nova (sem usina) e distribuidora", () => {
+  const item = (r: ReturnType<typeof ler>, codigo: string) => r.conferencia.find((c) => c.codigo === codigo);
+
+  it.each(["-", " – ", "."])("%j na coluna da usina é sem usina, não uma usina desconhecida", (traco) => {
+    const r = ler(usinas(), [...ucs(), ["44.444-4", traco, 0, 0, 500, "LIGHT"]]);
+    expect(r.ucs[3]).toMatchObject({ instalacao: "44.444-4", usinaId: null, distribuidora: "LIGHT" });
+    expect(item(r, "P11")).toBeUndefined();
+  });
+
+  it("sem distribuidora e com usinas de várias, fica de fora, com a linha: não dá para saber a concessão", () => {
+    const r = ler(usinas(), [...ucs(), ["44.444-4", "", 0, 0, 500, ""], ["55.555-5", "", 0, 0, 500, "LIGHT"]]);
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["11.111-1", "22.222-2", "33.333-3", "55.555-5"]);
+    expect(item(r, "P15")).toMatchObject({ severidade: "alerta", detalhe: "UCs: linha 5" });
+  });
+
+  it("sem distribuidora e com usinas de uma só, é a dela, e a conferência diz", () => {
+    const [titulos, , dois] = usinas(), [cabecalho, , , tres] = ucs();
+    const r = ler([titulos, dois], [cabecalho, tres, ["44.444-4", "", 0, 0, 500, ""]]);
+    expect(r.ucs.map((u) => [u.instalacao, u.distribuidora])).toEqual([["33.333-3", "LIGHT"], ["44.444-4", "LIGHT"]]);
+    expect(item(r, "P08")).toMatchObject({ severidade: "info", detalhe: "UCs novas, a única das usinas: linha 3 (LIGHT)" });
+    expect(item(r, "P15")).toBeUndefined();
+  });
+
+  it("nenhuma usina com distribuidora: a UC nova entra sem ela", () => {
+    const r = ler(usinas().map((l) => l.filter((_, i) => i !== 2)), ucs().map((l, i) => (i === 3 ? ["33.333-3", "", 0, 0, 900] : l.slice(0, 5))));
+    expect(r.ucs.map((u) => [u.instalacao, u.usinaId, u.distribuidora])).toEqual([["11.111-1", "101", ""], ["22.222-2", "101", ""], ["33.333-3", null, ""]]);
+  });
+
+  it("só UC nova sem distribuidora: recusa dizendo o que preencher", () => {
+    expect(() => ler(usinas(), [ucs()[0], ["44.444-4", "", 0, 0, 500, ""]])).toThrow("em UCs, as linhas estão sem usina e sem distribuidora: preencha uma das duas");
+  });
+
+  it("UC de usina com a distribuidora em branco: vale a da usina, como quando falta a coluna", () => {
+    const c = ucs();
+    c[1][5] = "";
+    const r = ler(usinas(), c);
+    expect(r.ucs.map((u) => u.distribuidora)).toEqual(["ENEL RJ", "ENEL RJ", "LIGHT"]);
+    expect(item(r, "P08")?.detalhe).toBe("UCs: a da própria usina");
+  });
+});
+
 describe("importação: conferência dos valores", () => {
   it("erro do Excel, texto e MWh em coluna essencial contam zero e viram erro, com coluna e linha", () => {
     const c = ucs();
@@ -179,7 +220,7 @@ describe("importação: conferência dos valores", () => {
     c[1][3] = "";
     c[2][3] = " - ";
     c[3][3] = "–";
-    const r = ler(usinas(), [...c, ["44.444-4", 102, "", 120, 80]]);
+    const r = ler(usinas(), [...c, ["44.444-4", 102, "", 120, 80, "LIGHT"]]);
     expect(r.ucs.map((u) => u.saldoKwh)).toEqual([0, 0, 0, 120]);
     expect(ressalvas(r)).toEqual([]);
   });
@@ -205,10 +246,10 @@ describe("importação: conferência dos valores", () => {
     expect(ressalvas(r)).toEqual([expect.objectContaining({ severidade: "alerta", detalhe: expect.stringMatching(/saldo/) })]);
   });
 
-  it("coluna opcional ou alternativa em branco não é alerta: id vazio com o nome preenchido, distribuidora da UC", () => {
+  it("coluna opcional ou alternativa em branco não é alerta: id vazio com o nome preenchido; na distribuidora da UC, só diz qual valeu", () => {
     const u = usinas().map((l, i) => (i ? ["", ...l.slice(1)] : l));
     const c = ucs().map((l, i) => (i ? [l[0], l[1] === 101 ? "Usina Um" : "Usina Dois", ...l.slice(2, 5), ""] : l));
-    expect(ressalvas(ler(u, c))).toEqual([]);
+    expect(ressalvas(ler(u, c)).map((x) => [x.codigo, x.severidade])).toEqual([["P08", "info"]]);
   });
 
   it("entende as palavras comuns de situação e avisa das que não conhece", () => {

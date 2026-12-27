@@ -21,6 +21,8 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
 Também servem o modelo Excel (Parâmetros) e o JSON que o app exporta. O que a planilha não traz:
 
 - Distribuidora: a da usina sai do nome dela e a da UC é a da usina (P08).
+- UC nova, para completar a carga: é a linha sem usina, com a distribuidora dela (se as usinas são de uma só, pode ficar
+  em branco). Repetida, ou já em alguma usina, conta uma vez (P14); sem dar para saber a distribuidora, fica de fora (P15).
 - Tarifa: a da usina vale para as UCs dela; sem nenhuma, R$ 0,85/kWh, com alerta (P12).
 - Usina citada pelas UCs e sem dados: as UCs ficam fora do cálculo, com erro e a contagem (P11).
 

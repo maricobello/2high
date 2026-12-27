@@ -203,6 +203,7 @@ const RESSALVAS = {
   P12: ['alerta', 'Planilha sem tarifa: valor em R$ é estimado'],
   P13: ['info', 'Instalação escrita de jeitos diferentes: é uma UC só'],
   P14: ['alerta', 'UC nova repetida, ou que já está em uma usina: contada uma vez'],
+  P15: ['alerta', 'UC nova sem distribuidora: ficou de fora, não dá para saber a concessão'],
 };
 /** Falam das UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12'];
@@ -247,11 +248,13 @@ const NAO = /^(n|nao|false|falso|0|inativ[ao]|desativad[ao]|cancelad[ao]|encerra
 const identificador = (v) => (/^(=|#(n\/[ad]|[\p{L}\d/_]+[!?]|erro|getting_data)$)/iu.test(texto(v)) ? '' : texto(v));
 /** Nome de usina sem o número que a base põe na frente ("#12 - ALFA … UFV CEDRO"). */
 const semNumero = (nome) => nome.replace(/^#\s*\d+\s*[-–—]\s*/, '');
+/** A usina que a linha de UC cita. Só traço ou ponto é campo vazio: a UC é nova. */
+const citada = (l) => { const t = texto(l.v('usinaId')); return /[\p{L}\d]/u.test(t) ? t : ''; };
 /** Usinas que as linhas de UC citam, com quantas UCs. Nome que parece de pessoa volta vazio. */
 function citadas(linhas) {
   const r = new Map();
   for (const l of linhas) {
-    const nome = semNumero(texto(l.v('usinaId'))), chave = semAcento(nome);
+    const nome = semNumero(citada(l)), chave = semAcento(nome);
     if (!nome) continue;
     if (!r.has(chave)) r.set(chave, { nome: dadosPessoais(nome, { nome: true }).length ? '' : nome, distribuidora: distribuidoraDoNome(nome), ucs: 0 });
     r.get(chave).ucs++;
@@ -353,11 +356,16 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     });
   }
 
-  /** Distribuidora da UC. Sem a coluna na planilha, é a da usina: a UC só recebe crédito na mesma concessão. */
+  /** Distribuidora da UC. Em branco na planilha, é a da usina, porque a UC só recebe crédito na mesma concessão; na UC nova, é a
+   *  das usinas, se for uma só. */
+  const concessoes = [...new Set(concessao.values())].filter(Boolean);
   const distribuidoraDaUc = (l, usina) => {
-    if ('distribuidora' in l.aba.pos) return distribuidoraCanonica(limpo(l, 'distribuidora'));
-    if (concessao.get(usina)) conf.anotar('P08', 'UCs: a da própria usina');
-    return concessao.get(usina) ?? '';
+    const escrita = distribuidoraCanonica(limpo(l, 'distribuidora'));
+    if (escrita) return escrita;
+    if (usina) { if (concessao.get(usina)) conf.anotar('P08', 'UCs: a da própria usina'); return concessao.get(usina) ?? ''; }
+    if (concessoes.length !== 1) return '';
+    conf.anotar('P08', 'UCs novas, a única das usinas:', l.n, concessoes[0]);
+    return concessoes[0];
   };
   /** A mesma UC em mais de uma linha: uma grafia só, a primeira, para o motor não dar rateio a ela em duas usinas. */
   const grafias = new Map();
@@ -368,7 +376,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     return grafias.get(k);
   };
   // UC nova (sem usina) entra uma vez, e só se não estiver em nenhuma usina, com ou sem os dados dela
-  const chave = (l) => chaveUc(texto(l.v('instalacao'))), nova = (l) => texto(l.v('usinaId')) === '';
+  const chave = (l) => chaveUc(texto(l.v('instalacao'))), nova = (l) => !citada(l);
   const vistas = new Set(linhasUc.filter((l) => !nova(l)).map(chave));
   const semRepetir = linhasUc.filter((l) => {
     if (!nova(l)) return true;
@@ -377,13 +385,14 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   });
   const semDados = []; // UCs de usina que não está na tabela das usinas
   const lidas = semRepetir.map((l) => {
-    const ref = texto(l.v('usinaId')), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = titular(l), pctAtual = numero(l, 'pctAtual');
+    const ref = citada(l), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = titular(l), pctAtual = numero(l, 'pctAtual');
     if (dono.fisica || usina === FISICA) { deFora(l, dono.fisica || 'usina de pessoa física'); return { fora: true, usinaId: usina, pctAtual }; }
     if (ref && !usina) { semDados.push(l); return { fora: true }; }
-    const historico = doArquivo.historico(l);
+    const distribuidora = distribuidoraDaUc(l, usina), historico = doArquivo.historico(l);
+    if (!usina && !distribuidora && concessoes.length) { conf.anotar('P15', `${l.aba.rotulo}:`, l.n); return { fora: true }; }
     return {
       instalacao: umaGrafia(l), apelido: limpo(l, 'apelido'), usinaId: usina ?? null,
-      pctAtual, saldoKwh: numero(l, 'saldoKwh'), compensavelKwhMes: numero(l, 'compensavelKwhMes'), distribuidora: distribuidoraDaUc(l, usina),
+      pctAtual, saldoKwh: numero(l, 'saldoKwh'), compensavelKwhMes: numero(l, 'compensavelKwhMes'), distribuidora,
       ativa: simNao(l, 'ativa', true), temFatura: simNao(l, 'temFatura', true), subgrupo: limpo(l, 'subgrupo'), tarifaRsKwh: numero(l, 'tarifaRsKwh') || tarifas.get(usina) || 0,
       fixaZero: simNao(l, 'fixaZero', false), titularCnpjRaiz: dono.raiz, ...(historico ? { historicoCompensavelKwh: historico } : {}),
     };
@@ -400,7 +409,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   if (fisicas && !usinas.length) throw soFisicas('usina', tabUsinas);
   if (!usinas.some((u) => u.contratadaKwhMes > 0 || u.geradaMediaKwh > 0)) throw new Error(`nenhuma usina com energia contratada ou gerada média em ${tabUsinas[0].rotulo}`);
   if (orfas.length && !ucs.length) throw new Error(`nenhuma usina das UCs está na planilha das usinas, que precisa do mesmo nome: nas UCs é "${orfas[0].nome}" e nela é "${usinas[0].nome}"`);
-  if (!ucs.length) throw soFisicas('UC', tabUcs);
+  if (!ucs.length) throw fisicas ? soFisicas('UC', tabUcs) : new Error(`em ${tabUcs[0].rotulo}, as linhas estão sem usina e sem distribuidora: preencha uma das duas`);
 
   // sem nenhuma tarifa possível, melhor a padrão do motor do que uma em outra unidade (centavos, R$/MWh)
   if (!ucs.some((u) => u.tarifaRsKwh >= TARIFA_MIN && u.tarifaRsKwh <= TARIFA_MAX)) {
