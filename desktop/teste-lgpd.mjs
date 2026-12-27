@@ -1,15 +1,17 @@
 /**
  * Prova de que a planilha importada não deixa rastro. Usa o app inteiro com dado pessoal FALSO (CPF, e-mail,
- * telefone, nomes) e depois vasculha a tela, os arquivos exportados, a memória da página, a rede, o endereço, o
- * armazenamento e os arquivos do perfil do navegador no disco. Roda a cada versão, no Windows, com o RateioGD.exe aberto.
+ * telefone, nomes), numa janela InPrivate como a que o RateioGD.exe abre, e depois vasculha a tela, os arquivos exportados,
+ * a memória da página, a rede, o endereço, o armazenamento e os arquivos do perfil do navegador no disco. Uma janela comum,
+ * no fim, serve de controle. Roda a cada versão, no Windows, com o RateioGD.exe aberto.
  *
  *   node desktop/teste-lgpd.mjs [http://127.0.0.1:47391]
- *   CANAL=msedge usa o Edge instalado; PLAYWRIGHT=caminho escolhe o pacote do Playwright.
+ *   CANAL=msedge usa o Edge instalado, NAVEGADOR=caminho usa outro executável; PLAYWRIGHT=caminho escolhe o pacote do Playwright.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { achar, rastro } from "./rastro.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT || "playwright-core");
 const XLSX = createRequire(import.meta.url)("../public/rateio-gd/vendor/xlsx.full.min.js");
@@ -40,7 +42,6 @@ XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(usinas), "Usinas");
 XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ucs), "UCs");
 const arquivo = { name: "Carteira Maria Canario da Silva.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(XLSX.write(wb, { type: "array", bookType: "xlsx" })) };
 
-const achar = (texto, termos) => termos.filter((t) => texto.toLowerCase().includes(t.toLowerCase()));
 /** Todos os textos de um .xlsx (o arquivo é compactado: não dá para procurar nos bytes). */
 const textoXlsx = (bytes) => {
   const w = XLSX.read(bytes);
@@ -58,8 +59,28 @@ const textosDaMemoria = async () => {
 };
 
 // ---------------------------------------------------------------- uso do app
+/** Tudo o que o navegador inteiro acessa, inclusive o que ele chama por conta própria. */
+const registro = (pasta) => `${pasta}.rede.json`;
+const abrir = (pasta, ...args) => {
+  const navegador = process.env.NAVEGADOR ? { executablePath: process.env.NAVEGADOR } : { channel: process.env.CANAL || "chromium" };
+  return chromium.launchPersistentContext(pasta, { headless: true, ...navegador, viewport: { width: 1440, height: 900 }, args: [`--log-net-log=${registro(pasta)}`, ...args] });
+};
+/** Procura nos arquivos do perfil do navegador, já fechado, e apaga o perfil. */
+const noDisco = (pasta, termos) => {
+  const r = rastro(pasta, termos);
+  rmSync(pasta, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  return r;
+};
+/** Corretor e tradutor on-line do navegador mandam para a nuvem o texto da tela e o que se digita: não podem ser chamados. */
+const conferirNuvem = (pasta, janela) => {
+  const enderecos = [...new Set([...readFileSync(registro(pasta), "utf8").matchAll(/"url":"(https?:[^"]+)"/g)].map((m) => m[1]))];
+  rmSync(registro(pasta), { force: true });
+  conferir(enderecos.some((u) => u.startsWith(base)), `controle: o registro de rede enxerga os pedidos da página (${janela})`);
+  const paraNuvem = enderecos.filter((u) => /editor\.svc|writingassistance|translat|spell/i.test(u) || achar(decodeURIComponent(u), [...PESSOAL, ...CARTEIRA]).length);
+  conferir(!paraNuvem.length, `corretor e tradutor on-line do navegador não são chamados (${janela})`, paraNuvem.map((u) => u.slice(0, 80)).slice(0, 3).join(" · "));
+};
 const perfil = mkdtempSync(join(tmpdir(), "rgd-lgpd-"));
-const ctx = await chromium.launchPersistentContext(perfil, { headless: true, channel: process.env.CANAL || undefined, viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+const ctx = await abrir(perfil, "--inprivate", "--incognito");
 const pedidos = [];
 ctx.on("request", (r) => pedidos.push({ url: r.url(), corpo: r.postData() || "" }));
 const p = ctx.pages()[0] || (await ctx.newPage());
@@ -94,7 +115,20 @@ await p.fill("#buscaQ", "7770001");
 await p.waitForTimeout(400);
 achar(await p.content(), PESSOAL).forEach((t) => naTela.add(`${t} na busca`));
 await ir("analise");
-await p.fill("#fQ", "CANARINHO 03").catch(() => {});
+await p.fill("#fQ", "CANARINHO 03");
+await p.press("#fQ", "Tab"); // sai do campo antes de o filtro rodar: não pode perder o que foi digitado
+await p.waitForTimeout(500);
+conferir((await p.locator("#gridWrap tbody tr").count()) === 1, "busca por UC filtra a tabela", await p.innerText("#pager"));
+await p.selectOption("#fUsina", { label: "UFV CANARINHO UM" });
+await p.click("#fQ");
+await p.keyboard.type(" 7770001", { delay: 20 });
+await p.press("#fQ", "Enter");
+await p.waitForTimeout(500);
+await p.evaluate(() => (location.hash = "#/home"));
+await p.waitForSelector("#buscaModulo");
+await p.click("#buscaModulo");
+await p.keyboard.type("CANARINHO", { delay: 20 });
+await p.press("#buscaModulo", "Enter");
 await p.waitForTimeout(500);
 conferir(!naTela.size, "tela sem dado pessoal (11 abas, usina e busca)", [...naTela].slice(0, 4).join(" · "));
 
@@ -107,10 +141,20 @@ conferir(["CPF/CNPJ", "E-mail", "Endereço", "Responsável"].every((t) => valida
 
 // 3) exportações: a pessoa guarda o que quiser, sem dado pessoal
 const nosArquivos = new Set();
+// o Playwright não acompanha download em janela InPrivate: pega o arquivo no momento em que a página o entrega
+await p.evaluate(() => {
+  const criar = URL.createObjectURL;
+  URL.createObjectURL = (b) => ((window.exportado = b), criar.call(URL, b));
+});
 for (const tipo of ["planilha", "distribuidora", "json"]) {
   await p.click("#btnExportar");
-  const [d] = await Promise.all([p.waitForEvent("download", { timeout: 30_000 }), p.click(`[data-exp="${tipo}"]`)]);
-  const bytes = readFileSync(await d.path());
+  await p.click(`[data-exp="${tipo}"]`);
+  await p.waitForFunction(() => window.exportado, null, { timeout: 30_000 });
+  const bytes = Buffer.from(await p.evaluate(async () => {
+    const b = new Uint8Array(await window.exportado.arrayBuffer());
+    window.exportado = null;
+    return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  }), "hex");
   const texto = tipo === "json" ? bytes.toString("utf8") : textoXlsx(bytes);
   achar(texto, PESSOAL).forEach((t) => nosArquivos.add(`${t} em ${tipo}`));
   if (!achar(texto, ["7770001"]).length) nosArquivos.add(`${tipo} saiu sem as UCs`);
@@ -151,7 +195,6 @@ const noEndereco = [...enderecos].filter((u) => achar(decodeURIComponent(u), [..
 conferir(!noEndereco.length, "endereço da página sem dado da planilha", noEndereco.slice(0, 2).join(" · "));
 
 // 7) memória: nada pessoal com a planilha aberta; nada da planilha depois de "Apagar agora"
-await p.evaluate(() => localStorage.setItem("controle-do-teste", "MARCADOR-QUE-DEVE-APARECER-NO-DISCO"));
 const aberta = await textosDaMemoria();
 conferir(achar(aberta, CARTEIRA).length === CARTEIRA.length, "controle: a busca na memória enxerga a planilha aberta");
 conferir(!achar(aberta, PESSOAL).length, "memória da página sem dado pessoal, com a planilha aberta", achar(aberta, PESSOAL).join(" · "));
@@ -165,27 +208,35 @@ conferir(!erros.length, "nenhum erro de script", erros.slice(0, 2).join(" · "))
 await p.waitForTimeout(6000); // o navegador grava o armazenamento e o histórico em intervalos
 await ctx.close();
 
-// 8) disco: procura nos arquivos do perfil do navegador, já fechado
-const noDisco = new Map();
-let arquivos = 0;
-let controle = false;
-(function varrer(pasta) {
-  for (const nome of readdirSync(pasta)) {
-    const c = join(pasta, nome);
-    let s;
-    try { s = statSync(c); } catch { continue; }
-    if (s.isDirectory()) { varrer(c); continue; }
-    let bytes;
-    try { bytes = readFileSync(c); } catch { continue; }
-    arquivos++;
-    const textos = [bytes.toString("latin1"), bytes.toString("utf16le"), bytes.subarray(1).toString("utf16le")];
-    if (textos.some((t) => t.includes("MARCADOR-QUE-DEVE-APARECER-NO-DISCO"))) controle = true;
-    for (const t of textos) achar(t, [...PESSOAL, ...CARTEIRA]).forEach((x) => noDisco.set(`${x} em ${c.slice(perfil.length + 1)}`, 1));
-  }
-})(perfil);
-conferir(controle, "controle: a busca no disco enxerga o que o navegador grava");
-conferir(!noDisco.size, `nada nos ${arquivos} arquivos do perfil do navegador`, [...noDisco.keys()].slice(0, 6).join(" · "));
-rmSync(perfil, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+// 8) disco: na janela InPrivate não fica nada, nem o endereço do aplicativo
+const endereco = new URL(base).host;
+const inprivate = noDisco(perfil, [...PESSOAL, ...CARTEIRA, endereco]);
+conferir(!inprivate.achados.length, `nada nos ${inprivate.arquivos} arquivos do perfil do navegador, nem o endereço do aplicativo`, inprivate.achados.slice(0, 6).join(" · "));
+
+conferirNuvem(perfil, "InPrivate");
+
+// 9) janela comum (o site, ou empresa que bloqueia o InPrivate): serve de controle, porque nela o navegador grava e o corretor on-line atua
+const marcador = "MARCADOR-QUE-DEVE-APARECER-NO-DISCO";
+const frase = "CANARINHO nao exite aqui"; // com erro: o corretor não liga para uma palavra só
+const comum = mkdtempSync(join(tmpdir(), "rgd-comum-"));
+const ctx2 = await abrir(comum);
+const q = ctx2.pages()[0] || (await ctx2.newPage());
+await q.goto(`${base}/#/rateio/analise`, { waitUntil: "domcontentloaded" });
+await q.waitForSelector("#fQ", { timeout: 60_000 });
+await q.evaluate((m) => localStorage.setItem("controle-do-teste", m), marcador);
+await q.waitForTimeout(3000);
+await q.click("#fQ");
+await q.keyboard.type(frase, { delay: 20 });
+await q.press("#fQ", "Tab");
+const semCursor = await q.inputValue("#fQ");
+await q.click("#fQ");
+conferir(semCursor === "" && (await q.inputValue("#fQ")) === frase, "a busca esvazia o campo quando o cursor sai (o Edge o guardaria no disco) e devolve o texto quando volta");
+await q.keyboard.type(" mesmo", { delay: 20 });
+await q.waitForTimeout(6000);
+await ctx2.close();
+const gravado = noDisco(comum, [endereco, marcador]).achados.join(" · ");
+conferir(gravado.includes(endereco) && gravado.includes(marcador), "controle: a busca no disco enxerga o que a janela comum grava");
+conferirNuvem(comum, "janela comum");
 
 console.log(falhas ? `\n${falhas} falha(s)` : "\nLGPD: tudo certo");
 process.exit(falhas ? 1 : 0);

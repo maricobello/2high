@@ -82,11 +82,12 @@ jobs:
           $servidor | ForEach-Object { $log.Add($_); Write-Host $_ }
           if ($saida -ne 0) { Falha 'o servidor local deixou pedido sem resposta' }
 
-          # 2) telas no Edge (headless): a visão geral precisa calcular o rateio
-          $dom = & $edge --headless=new --disable-gpu --no-first-run --virtual-time-budget=40000 --dump-dom "$base/#/rateio/visao" 2>$null | Out-String
+          # 2) telas no Edge (headless, em perfil à parte): a visão geral precisa calcular o rateio
+          $aparte = "--user-data-dir=$env:RUNNER_TEMP\perfil-telas"
+          $dom = & $edge --headless=new $aparte --disable-gpu --no-first-run --virtual-time-budget=40000 --dump-dom "$base/#/rateio/visao" 2>$null | Out-String
           if ($dom -notmatch 'economiza') { $dom | Set-Content dom.html; Falha 'visão geral não calculou o rateio no Edge' }
           Ok 'Edge abriu a visão geral e o motor calculou o rateio'
-          & $edge --headless=new --disable-gpu --no-first-run --virtual-time-budget=40000 --window-size=1440,900 --screenshot="$PWD\tela-windows.png" "$base/#/rateio/visao" 2>$null | Out-Null
+          & $edge --headless=new $aparte --disable-gpu --no-first-run --virtual-time-budget=40000 --window-size=1440,900 --screenshot="$PWD\tela-windows.png" "$base/#/rateio/visao" 2>$null | Out-Null
           if (-not (Test-Path tela-windows.png)) { Falha 'print não gerado' }
           Ok 'print da tela gerado'
 
@@ -101,17 +102,26 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Start-Sleep 1
 
-          # 4) uso normal: dois cliques abrem a janela do Edge em modo aplicativo
+          # 4) uso normal: dois cliques abrem a janela InPrivate do Edge em modo aplicativo
           Remove-Item Env:RATEIO_GD_SEM_JANELA
           $p = Start-Process -FilePath $exe -PassThru
           $janela = $null
           for ($i = 0; $i -lt 20 -and -not $janela; $i++) {
             Start-Sleep 1
-            $janela = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*--app=$base*" } | Select-Object -First 1
+            $janela = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*--app=$base*--inprivate*" } | Select-Object -First 1
           }
-          if (-not $janela) { Falha 'a janela do Edge (modo aplicativo) não abriu' }
-          Ok 'dois cliques abriram a janela do Edge em modo aplicativo'
+          if (-not $janela) { Falha 'a janela InPrivate do Edge (modo aplicativo) não abriu' }
+          Ok 'dois cliques abriram a janela InPrivate do Edge em modo aplicativo'
           Start-Sleep 25
+          $titulos = (Get-Process msedge | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle) -join ' | '
+          $log.Add("      título da janela: $titulos")
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $foto = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            [System.Drawing.Graphics]::FromImage($foto).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $foto.Save("$PWD\janela-windows.png")
+          } catch { $log.Add("      sem foto da janela: $($_.Exception.Message)") }
           if ($p.HasExited) { Falha 'o app fechou com a janela aberta' }
           Invoke-WebRequest "$base/__vivo" -UseBasicParsing -TimeoutSec 5 | Out-Null
           Ok 'app segue aberto com a janela (25 s depois)'
@@ -124,6 +134,13 @@ jobs:
 
           Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep 3
+
+          # 6) depois de fechar, o perfil do Edge que o app usou não guarda nem o endereço dele
+          $rastro = & node desktop/rastro.mjs "$env:LOCALAPPDATA\Microsoft\Edge\User Data" '127.0.0.1:47391'
+          $saida = $LASTEXITCODE
+          $rastro | ForEach-Object { $log.Add($_); Write-Host $_ }
+          if ($saida -ne 0) { Falha 'a janela do aplicativo deixou rastro no perfil do Edge' }
           $log.Insert(0, "Teste do RateioGD.exe em $((Get-CimInstance Win32_OperatingSystem).Caption) · $(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC · commit $env:GITHUB_SHA")
           $log | Set-Content teste-windows.txt
       - uses: actions/upload-artifact@v4
@@ -133,11 +150,13 @@ jobs:
           path: |
             teste-windows.txt
             tela-windows.png
+            janela-windows.png
             dom.html
           if-no-files-found: ignore
 
   publicar:
     needs: teste-windows
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -155,4 +174,4 @@ jobs:
           gh release view rateio-gd-app >/dev/null 2>&1 \
             || gh release create rateio-gd-app --prerelease --title "Rateio GD · app Windows" --notes "$notas" --target "$GITHUB_SHA"
           gh release edit rateio-gd-app --notes "$notas"
-          gh release upload rateio-gd-app saida/RateioGD.exe saida/teste-windows.txt saida/tela-windows.png --clobber
+          gh release upload rateio-gd-app saida/RateioGD.exe saida/teste-windows.txt saida/*.png --clobber

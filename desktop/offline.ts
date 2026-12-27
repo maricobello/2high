@@ -1,7 +1,7 @@
 /**
  * Aplicativo offline do Rateio GD: responde no navegador às mesmas rotas /api/... que o site usa,
  * com a carteira simulada montada aqui mesmo (sem servidor, sem internet, sem banco).
- * Os rateios salvos da carteira simulada ficam neste computador (localStorage); planilha importada nunca é gravada.
+ * Os rateios salvos da carteira simulada ficam no localStorage, que some ao fechar a janela InPrivate; planilha importada nunca é gravada.
  * O MCP precisa do servidor e fica de fora.
  */
 /** Mesma fonte da rotina do site (cicloDaEmpresa lê a empresa dela). */

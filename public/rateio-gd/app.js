@@ -209,13 +209,14 @@ function home(c, grupo) {
   c.innerHTML = `<div class="oh-home">
     ${g ? '' : `<h5 class="oh-h">FAVORITOS</h5><hr class="oh-hr"><div class="cm-grid">${FAVORITOS.map((m) => cardModulo(m, true)).join('')}</div><hr class="oh-hr sep">`}
     ${g ? `<h5 class="oh-h">${esc(g.toUpperCase())}</h5><hr class="oh-hr">` : ''}
-    <div class="oh-busca"><input id="buscaModulo" autocomplete="off" placeholder="Busque por módulo ou agrupador..." aria-label="Busque por módulo ou agrupador"><button aria-label="Buscar">${ICO.lupa}</button></div>
+    <form class="oh-busca" autocomplete="off"><input id="buscaModulo" autocomplete="off" placeholder="Busque por módulo ou agrupador..." aria-label="Busque por módulo ou agrupador"><button type="button" aria-label="Buscar">${ICO.lupa}</button></form>
     <div class="cm-grid" id="cmTodos"></div></div>`;
   const lista = () => {
     const q = semAcento($('#buscaModulo').value || '');
     const itens = TODOS.filter((t) => (!g || t.g === g) && (!q || semAcento(t.m).includes(q) || semAcento(t.g).includes(q)));
     $('#cmTodos').innerHTML = itens.map((t) => cardModulo(t.m, FAVORITOS.includes(t.m))).join('') || '<p class="note">Nenhum módulo encontrado.</p>';
   };
+  semRastro($('#buscaModulo'));
   $('#buscaModulo').oninput = lista;
   lista();
 }
@@ -883,7 +884,7 @@ function analise(el) {
       <label>Usina<select id="fUsina" autocomplete="off"><option value="">Todas</option>${r.usinas.map((u) => `<option value="${esc(u.id)}" ${f.usina === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
       <label>Ação<select id="fAcao"><option value="">Todas</option>${['Incluir', 'Manter', 'Zerar'].map((a) => `<option ${f.acao === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
       <label>Motivo<select id="fMotivo"><option value="">Todos</option>${motivos.map((m) => `<option value="${m}" ${f.motivo === m ? 'selected' : ''}>${esc(MOTIVO[m] ?? m)}</option>`).join('')}</select></label>
-      <label>UC<input id="fQ" type="search" autocomplete="off" value="${esc(f.q)}" placeholder="Instalação ou apelido" aria-label="Instalação ou apelido"></label>
+      <form autocomplete="off"><label>UC<input id="fQ" type="search" autocomplete="off" value="${esc(f.q)}" placeholder="Instalação ou apelido" aria-label="Instalação ou apelido"></label></form>
       <button class="btn sm" id="fLimpar">Limpar</button>
       <span class="legenda-cols">Colunas${ajuda('G = saldo · H = consumo compensável · L = uso mensal do próprio saldo · M = demanda de crédito novo · N = novo rateio')}</span>
     </div>
@@ -891,7 +892,9 @@ function analise(el) {
     <div class="pager" id="pager"></div>
   </div>`;
   const set = (k) => (e) => { f[k] = e.target.value; f.page = 0; desenharGrid(); };
-  $('#fUsina').onchange = set('usina'); $('#fAcao').onchange = set('acao'); $('#fMotivo').onchange = set('motivo'); let tBusca; $('#fQ').oninput = (e) => { clearTimeout(tBusca); tBusca = setTimeout(() => set('q')(e), 180); };
+  $('#fUsina').onchange = set('usina'); $('#fAcao').onchange = set('acao'); $('#fMotivo').onchange = set('motivo'); let tBusca;
+  semRastro($('#fQ'));
+  $('#fQ').oninput = (e) => { const q = e.target.value; clearTimeout(tBusca); tBusca = setTimeout(() => set('q')({ target: { value: q } }), 180); };
   $('#fLimpar').onclick = () => { Object.assign(f, { usina: '', acao: '', motivo: '', q: '', page: 0 }); analise(el); };
   desenharGrid();
 }
@@ -1385,6 +1388,21 @@ async function baixarModelo() {
 }
 
 // ---------------------------------------------------------------- utilidades
+/** Campo de busca sem rastro, para quando a janela é comum (a InPrivate do executável já não grava nada). O Edge guarda no
+ *  perfil, mesmo com autocomplete="off", o texto do campo que sai da tela, do que está solto na página quando outro é
+ *  redesenhado e do que é enviado com Enter. Por isso cada busca tem o próprio formulário, que nunca é enviado, e sem o cursor
+ *  o campo fica vazio: o texto aparece no lugar da dica. Medido: sem isto fica sempre; com isto, quase nunca (não é garantia). */
+function semRastro(campo) {
+  const dica = campo.placeholder;
+  let texto = '';
+  const guardar = () => { texto = campo.value; campo.value = ''; campo.placeholder = texto || dica; campo.classList.toggle('com-texto', texto !== ''); };
+  // na captura: antes de quem lê o campo ao receber o cursor
+  campo.addEventListener('focus', () => { campo.value = texto; campo.placeholder = dica; campo.classList.remove('com-texto'); }, true);
+  campo.addEventListener('blur', guardar, true);
+  campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  campo.form.addEventListener('submit', (e) => e.preventDefault());
+  guardar();
+}
 let toastT;
 function toast(msg, ms = 3200) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
@@ -1481,7 +1499,7 @@ function cardAferi() {
     ${(b.disponiveis || []).length ? `<p class="comps"><small>Competências</small> ${b.disponiveis.map((c) => `<a href="#" data-comp="${esc(c)}">${esc(compBR(c))}</a>`).join(' ')}</p>` : ''}
     ${av.length ? `<details><summary>${nf0.format((b.avisos || []).length)} aviso(s)</summary><ul class="note">${av.map((a) => `<li>${a.usina ? `<b>${esc(a.usina)}</b>: ` : ''}${esc(a.texto)}</li>`).join('')}</ul></details>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnRecarregarBase" title="Recarregar a carteira simulada">↻ Recarregar</button><button class="btn" id="btnColetar2" title="Calcular e salvar o rateio automático">⟳ Gerar rateio</button><button class="btn primary" id="btnSalvar2" title="Salvar este rateio, por competência">Salvar rateio</button></div>
-    <h3 class="sub-tit">Rateios salvos</h3>
+    <h3 class="sub-tit">Rateios salvos${window.RGD_OFFLINE ? ajuda('Ficam até você fechar o aplicativo. Para guardar, use Exportar.') : ''}</h3>
     ${state.ciclos?.erro ? `<p class="note">${esc(state.ciclos.erro)}</p>` : ciclos.length
       ? `<div class="grid-wrap"><table class="grid"><thead><tr><th>Comp.</th><th>Salvo em</th><th>Método</th><th class="num">Usinas</th><th class="num">UCs</th><th class="num" title="Carga nova">Carga</th><th class="num">Eficiência</th><th>Fonte</th></tr></thead><tbody>${ciclos.map(linhaCiclo).join('')}</tbody></table></div>`
       : '<p class="muted">Nenhum</p>'}
@@ -1612,7 +1630,7 @@ async function salvarRateio() {
   try {
     const fonte = state.fonte === 'base' ? `base · ${state.banco.empresa === '*' ? 'todas as empresas' : state.banco.empresa || state.empresa} · foto ${compBR(state.banco.competenciaDados)}` : 'Dados fictícios';
     const j = await api('/api/admin/rateio-gd/ciclos', { method: 'POST', body: JSON.stringify({ competencia: r.competencia, fonte, resultado: r }) });
-    toast(`Rateio ${compBR(r.competencia)} salvo (nº ${j.id}).`);
+    toast(`Rateio ${compBR(r.competencia)} salvo (nº ${j.id})${window.RGD_OFFLINE ? ', até você fechar o aplicativo' : ''}.`);
     await carregarCiclos();
     if (location.hash.includes('/dados')) render();
   } catch (e) {
@@ -1741,6 +1759,7 @@ function fecharBusca(limpar) {
   $('#buscaRes').hidden = true;
   inp.setAttribute('aria-expanded', 'false');
 }
+semRastro($('#buscaQ'));
 $('#buscaQ').oninput = () => { selBusca = 0; desenharBusca(); };
 $('#buscaQ').onfocus = () => desenharBusca();
 $('#buscaQ').onblur = () => setTimeout(() => fecharBusca(false), 120);
@@ -1793,7 +1812,7 @@ const STACK = [
     ]),
     ['Dossiê em PDF (prontuário)', 'jsPDF + jsPDF-AutoTable no navegador, com a fonte Geist embutida: texto e gráficos vetoriais (selecionáveis), atual × fórmula clássica × otimizado, classificação de risco, exames com valor de referência, previsões e conduta.'],
     ...(window.RGD_OFFLINE
-      ? [['Aplicativo offline', 'Executável único (Rust) que serve as telas só neste computador (127.0.0.1) e abre a janela no Edge. Carteira simulada, previsão e motor rodam aqui mesmo; rateios salvos ficam neste computador. Sem internet, sem login e sem o conector do Claude.']]
+      ? [['Aplicativo offline', 'Executável único (Rust) que serve as telas só neste computador (127.0.0.1) e abre uma janela InPrivate do Edge: ao fechar, nada fica gravado, nem os rateios salvos. Carteira simulada, previsão e motor rodam aqui mesmo. Sem internet, sem login e sem o conector do Claude.']]
       : [
           ['Banco e segurança', 'Supabase Postgres com RLS, acesso só pelo papel do app, sessão de admin assinada (HMAC) e validação de entrada (zod).'],
           ['Aplicação', 'Next.js 16 (route handlers, after()), SheetJS para Excel e TypeScript estrito.'],

@@ -32,8 +32,13 @@ describe("página do Rateio GD", () => {
       expect(politica).not.toMatch(/https?:|\*|'unsafe-eval'/);
       expect(h.indexOf("Content-Security-Policy")).toBeLessThan(h.indexOf("<link"));
       expect(h).toMatch(/<html[^>]* translate="no"/);
-      expect(h).toMatch(/<body[^>]* spellcheck="false"/);
+      expect(h).toContain('<meta name="google" content="notranslate">'); // só o translate="no" não impede o Edge de oferecer a tradução
+      expect(h).toMatch(/<body[^>]* spellcheck="false" writingsuggestions="false"/);
     }
+  });
+
+  it("busca em formulário próprio: o Edge guarda no disco o texto de campo solto na página", () => {
+    for (const offline of [false, true]) expect(paginaRateioGd({ v: "1", offline })).toMatch(/<form class="busca" role="search" autocomplete="off">\s*<input id="buscaQ"/);
   });
 
   it("sem textos da fase com sistema de origem e coleta", () => {

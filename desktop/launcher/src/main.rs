@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static RECURSOS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../resources");
-/// Porta fixa: o navegador guarda os rateios salvos por endereço, então ela não pode mudar.
+/// Porta fixa: abrir de novo com o aplicativo aberto cai na mesma porta e só abre outra janela.
 const PORTA: u16 = 47391;
 /// Segundos sem sinal da janela até fechar (abas em segundo plano avisam só 1 vez por minuto).
 const ESPERA_SEM_JANELA: u64 = 180;
@@ -74,6 +74,7 @@ fn abrir_janela(url: &str) {
             if std::path::Path::new(e).exists()
                 && Command::new(e)
                     .arg(format!("--app={url}"))
+                    .arg("--inprivate") // o Edge não grava nada do que passa pela janela, e as extensões ficam desligadas
                     .arg("--window-size=1400,900")
                     .creation_flags(SEM_CONSOLE)
                     .spawn()

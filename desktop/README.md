@@ -1,8 +1,7 @@
 # Rateio GD: aplicativo offline (Windows)
 
 Um único `RateioGD.exe` (~3 MB) com as telas, o motor (Rust/wasm) e a carteira simulada dentro.
-Não usa internet, banco nem login: os dados são fictícios e os rateios salvos (só da carteira simulada)
-ficam no próprio computador.
+Não usa internet, banco nem login: os dados são fictícios e, ao fechar, nada fica gravado no computador.
 
 ## Baixar
 
@@ -23,8 +22,9 @@ Sai em `desktop/dist/RateioGD.exe`. Precisa do Rust com o alvo `x86_64-pc-window
 
 - `offline.ts` responde no navegador às rotas `/api/admin/rateio-gd/...` que o site usa
   (carteira simulada, previsão, gerar rateio, rateios salvos em `localStorage`, duplicados).
-- `launcher/` é um servidor HTTP só em `127.0.0.1:47391` que entrega os arquivos embutidos e abre a
-  janela no Edge em modo aplicativo. Fecha sozinho 3 minutos depois que a janela é fechada.
+- `launcher/` é um servidor HTTP só em `127.0.0.1:47391` que entrega os arquivos embutidos e abre uma
+  janela **InPrivate** do Edge em modo aplicativo: ao fechar, o Edge apaga tudo o que passou por ela, inclusive
+  os rateios salvos (para guardar, Exportar). Fecha sozinho 3 minutos depois que a janela é fechada.
 - Cada conexão tem o próprio atendente: o navegador abre várias juntas, e uma sem resposta deixaria a tela
   parada em "Carregando…" (`teste-servidor.mjs` confere).
 - A página é a mesma do site (`src/modules/rateio-gd/pagina.ts`, com `offline: true`).
@@ -32,7 +32,8 @@ Sai em `desktop/dist/RateioGD.exe`. Precisa do Rust com o alvo `x86_64-pc-window
   memória**: nunca é gravada (nem no navegador, nem em banco) nem enviada, e some ao fechar. Para
   continuar depois, Exportar › JSON guarda o arquivo onde a pessoa escolher, e ele importa de volta.
 - A página tem uma política de segurança (CSP em `pagina.ts`) que faz o próprio navegador barrar
-  qualquer envio para fora do endereço que a entregou.
+  qualquer envio para fora do endereço que a entregou. O corretor, a sugestão de texto e o tradutor on-line do
+  Edge mandariam o texto da tela para a Microsoft: a página os desliga.
 
 ## LGPD
 
@@ -55,10 +56,14 @@ O que o auditor **não** garante, e por isso a palavra final é do encarregado d
 - Nome de pessoa é reconhecido por lista: os comuns são pegos, um nome raro pode passar.
 - CNPJ de MEI ou de empresário individual é de uma pessoa, e o número não mostra isso.
 - Dado de empresa fica fora da LGPD, mas pode ser sigiloso por contrato.
+- Se a empresa bloqueia o InPrivate, e também no site, a janela é comum: a planilha continua só na memória, mas o
+  Edge pode guardar no perfil dele o que se digita na busca. A página evita quase sempre, sem garantia.
+- As primeiras versões do exe guardavam a planilha importada no Edge. Quem usou uma delas com dado real deve apagar
+  os dados do site `127.0.0.1` em `edge://settings/privacy/cookies/AllCookies`.
 
 `desktop/teste-lgpd.mjs` prova tudo isso a cada versão, no Windows, com dado pessoal falso: nada na tela,
-nos arquivos exportados, na memória, na rede, no endereço, no armazenamento nem no disco do navegador. O
-resultado sai em `teste-windows.txt`, na release.
+nos arquivos exportados, na memória, na rede, no endereço, no armazenamento nem no disco do navegador (nem o
+endereço do aplicativo). O resultado sai em `teste-windows.txt`, na release.
 
 ## Limites
 

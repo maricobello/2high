@@ -1,7 +1,7 @@
 /**
  * Página do módulo Rateio GD (tela inteira). A mesma página serve o site (/admin/rateio-gd, dados
  * pela API) e o aplicativo offline (desktop/), onde offline.js responde no lugar da API.
- * Sem tradutor nem corretor on-line do navegador: os dois mandam o texto da tela para fora.
+ * Sem tradutor, corretor nem sugestão de texto on-line do navegador: mandam o texto da tela para fora.
  */
 /** O próprio navegador barra envio para fora: a página só fala com quem a entregou (o site ou este computador). */
 const POLITICA =
@@ -16,11 +16,12 @@ export function paginaRateioGd({ v, offline = false }: { v: string; offline?: bo
 <meta http-equiv="Content-Security-Policy" content="${POLITICA}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="google" content="notranslate">
 <title>Rateio GD · gd·lab</title>
 <link rel="icon" href="${base}icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/rateio-gd/styles.css?v=${v}">
 </head>
-<body data-aferi="1" spellcheck="false">
+<body data-aferi="1" spellcheck="false" writingsuggestions="false">
 <div class="app collapsed" id="app">
   <header class="oh" id="oh">
     <button class="oh-menu" id="toggleSidebar" aria-label="Abrir menu">☰</button>
@@ -39,10 +40,10 @@ export function paginaRateioGd({ v, offline = false }: { v: string; offline?: bo
       <label class="top-select" id="empresaBox" title="Empresa do rateio (cadastro da base)"><span>Empresa</span>
         <select id="empresa" aria-label="Empresa do rateio"><option value="ALFA">ALFA</option></select>
       </label>
-      <div class="busca" id="busca" role="search">
+      <form class="busca" role="search" autocomplete="off">
         <input id="buscaQ" type="search" placeholder="Buscar usina, UC, concessão ou mês" aria-label="Buscar usina, UC, concessão ou mês" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="buscaRes" aria-autocomplete="list"><kbd aria-hidden="true">/</kbd>
         <div class="busca-res" id="buscaRes" role="listbox" hidden></div>
-      </div>
+      </form>
       <button type="button" class="rotina" id="rotina" title="Ver o log">Dados simulados</button>
       <div class="top-spacer"></div>
       <button class="btn sm discreto" id="btnAtualizar" title="Atualizar: recalcula a sugestão">↻ Atualizar</button>
