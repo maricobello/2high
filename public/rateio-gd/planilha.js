@@ -36,9 +36,14 @@ export function lerNumero(v) {
 /** Percentual em texto: um ponto só é decimal ("33.333" → 33,333), porque rateio não chega a mil. */
 const lerPercentual = (v) => (/^\d{1,3}\.\d{3}\s*%?$/.test(texto(v)) ? parseFloat(texto(v)) : lerNumero(v));
 
+/** Unidade de energia no fim do título: "k" em "Saldo (kWh)", "m" em "Contratada MWh/mês". Em "R$/kWh" não: é tarifa. */
+const UNIDADE = /(?<!\br) ([km])wh( mes)?$/;
+const unidade = (t) => semAcento(t).match(UNIDADE)?.[1];
+/** Campos em kWh. Só eles aceitam a unidade no título ("Rateio (kWh)" não é o percentual); em MWh, são convertidos. */
+const ENERGIA = new Set(['contratadaKwhMes', 'geradaMediaKwh', 'injetadaMediaKwh', 'faturaPeriodo', 'saldoKwh', 'compensavelKwhMes']);
 /** Título para comparar: sem acento, maiúscula, símbolo, "de/da/do" nem a unidade no fim ("% do Rateio" → "rateio",
- *  "Saldo (kWh)" → "saldo"). "R$/kWh" fica: é tarifa. */
-const chaveTitulo = (t) => semAcento(t).replace(/\bd[aeo]s? /g, '').replace(/(?<!\br) kwh( mes)?$/, '');
+ *  "Saldo (kWh)" → "saldo"). */
+const chaveTitulo = (t) => semAcento(t).replace(/\bd[aeo]s? /g, '').replace(UNIDADE, '');
 const TARIFA = ['tarifa', 'tarifa R$/kWh', 'R$/kWh', 'tarifa RS/kWh'];
 /** Títulos aceitos por campo; o primeiro é o do modelo Excel. */
 const COLUNAS_USINA = {
@@ -123,7 +128,10 @@ function separarColunas(titulos, alvo, mes) {
 function abrirAba(tipo, matriz) {
   const { colunas, essenciais, mes } = TIPOS[tipo];
   const campoDe = new Map(Object.entries(colunas).flatMap(([campo, nomes]) => nomes.map((n, ordem) => [chaveTitulo(n), { campo, ordem }])));
-  const alvo = (t) => campoDe.get(chaveTitulo(t));
+  const alvo = (t) => {
+    const a = campoDe.get(chaveTitulo(t)), u = unidade(t);
+    return !u || ENERGIA.has(a?.campo) || (u === 'k' && a?.campo === 'tarifaRsKwh') ? a : undefined;
+  };
   let l0 = 0, melhor = 0;
   matriz.slice(0, 30).forEach((l, i) => {
     const n = l.filter(alvo).length;
@@ -131,6 +139,7 @@ function abrirAba(tipo, matriz) {
   });
   const tabela = { tipo, ...separarColunas((matriz[l0] || []).map((t, i) => [i, t]), alvo, new RegExp(`^${mes} (\\d{1,2}) (\\d{4})$`)), titulo: (i) => texto(matriz[l0][i]), minimo: 2 };
   const { pos } = tabela;
+  tabela.emMwh = Object.keys(pos).filter((campo) => unidade(tabela.titulo(pos[campo])) === 'm');
   tabela.linhas = matriz.slice(l0 + 1).map((cel, i) => ({ aba: tabela, n: l0 + i + 2, cel, v: (campo) => (campo in pos ? cel[pos[campo]] ?? '' : '') }));
   tabela.faltas = essenciais.filter((g) => !g.some((c) => c in pos)).map(([c]) => ({ coluna: colunas[c][0], aceitos: colunas[c] }));
   // o que identifica a linha e mais uma essencial: é tabela desse tipo, mesmo faltando coluna
@@ -141,7 +150,7 @@ function abrirAba(tipo, matriz) {
 function abrirLista(tipo, itens, outras) {
   const chaves = [...new Set(itens.flatMap((x) => Object.keys(x ?? {})))].filter((k) => !outras.includes(k));
   const colunas = separarColunas(chaves.map((k) => [k, k]), (k) => (Object.hasOwn(TIPOS[tipo].colunas, k) ? { campo: k, ordem: 0 } : null), /^$/);
-  const tabela = { tipo, rotulo: tipo, ...colunas, titulo: (k) => k, minimo: 1 };
+  const tabela = { tipo, rotulo: tipo, ...colunas, emMwh: [], titulo: (k) => k, minimo: 1 };
   tabela.linhas = itens.map((x, i) => ({ aba: tabela, n: i + 1, cel: x ?? {}, v: (campo) => x?.[campo] ?? '' }));
   return tabela;
 }
@@ -206,6 +215,7 @@ const RESSALVAS = {
   P14: ['alerta', 'UC nova repetida, ou que já está em uma usina: contada uma vez'],
   P15: ['alerta', 'UC nova sem distribuidora: ficou de fora, não dá para saber a concessão'],
   P16: ['alerta', 'Linhas não somam o total da planilha: confira se o arquivo está inteiro'],
+  P17: ['info', 'Coluna em MWh: convertida para kWh'],
 };
 /** Falam das UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12'];
@@ -304,7 +314,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
   const numero = (l, campo) => {
     const v = l.v(campo), x = campo === 'pctAtual' ? lerPercentual(v) : lerNumero(v);
     if (x === null) conf.anotar(ESSENCIAIS.has(campo) ? 'P01' : 'P04', lugar(l, campo), l.n, texto(v));
-    return x ?? 0;
+    return l.aba.emMwh.includes(campo) ? +((x ?? 0) * 1000).toFixed(3) : x ?? 0;
   };
   const simNao = (l, campo, padrao) => {
     const v = semAcento(l.v(campo));
@@ -455,6 +465,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     for (const [campo, alternativa] of TIPOS[aba.tipo].essenciais) if (!alternativa && campo in aba.pos && aba.linhas.every((l) => texto(l.v(campo)) === '')) conf.anotar('P06', lugar({ aba }, campo));
     aba.pessoais.forEach((coluna) => conf.anotar('L02', `${aba.rotulo}:`, null, coluna));
     aba.semUso.forEach((coluna) => conf.anotar('P07', `${aba.rotulo}:`, null, coluna));
+    aba.emMwh.forEach((campo) => conf.anotar('P17', `${aba.rotulo}:`, null, aba.titulo(aba.pos[campo])));
   }
   const total = ucs.length, comCnpj = ucs.filter((u) => u.titularCnpjRaiz).length, contagem = `${plural(usinas.length, 'usina')} e ${plural(total, 'UC')}`;
   if (comCnpj < total) conf.anotar('L04', comCnpj ? `${total - comCnpj} de ${total} UCs sem CPF nem CNPJ` : 'a planilha não traz CPF nem CNPJ das UCs');

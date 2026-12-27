@@ -17,6 +17,7 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
    renomear aba nem coluna.
 2. A planilha das usinas, porque o export não traz contrato nem geração. Na primeira vez o app a monta com as
    usinas do export; falta preencher contratada, gerada média e, se tiver, a tarifa. Nas seguintes, importe os dois juntos.
+   Coluna com MWh no título é convertida para kWh (P17).
 3. Confira a leitura na aba *Foto vigente*: linhas, saldo e consumo de cada usina como estão na planilha, antes de
    qualquer cálculo. Arquivo cortado é apontado sozinho: as linhas têm que somar o *Totais* do export (P16).
 

@@ -99,6 +99,47 @@ describe("importação: colunas", () => {
   });
 });
 
+describe("importação: unidade no título", () => {
+  const titulos = (aba: Aba, i: number, titulo: string): Aba => [aba[0].map((t, j) => (j === i ? titulo : t)), ...aba.slice(1)];
+
+  it("coluna em MWh entra em kWh e é apontada", () => {
+    const u = [["Usina", "Distribuidora", "Energia Contratada (MWh/mês)", "Geração média (MWh)"], ["Usina Um", "ENEL RJ", "1,5", 1.2344], ["Usina Dois", "LIGHT", 2, "1.8"]];
+    const c = [["Instalação", "Usina", "% do Rateio", "Saldo MWh", "Consumo compensável (kWh)"], ["111", "Usina Um", 100, 5.25, 400], ["333", "Usina Dois", 100, 0, 900]];
+    const r = ler(u, c);
+    expect(r.usinas.map((x) => [x.contratadaKwhMes, x.geradaMediaKwh])).toEqual([[1500, 1234.4], [2000, 1800]]);
+    expect(r.ucs.map((x) => [x.saldoKwh, x.compensavelKwhMes])).toEqual([[5250, 400], [0, 900]]);
+    expect(r.foto.saldoKwh).toBe(5250);
+    expect(r.conferencia.find((x) => x.codigo === "P17")).toMatchObject({
+      severidade: "info",
+      detalhe: "Usinas: Energia Contratada (MWh/mês), Geração média (MWh) · UCs: Saldo MWh",
+    });
+  });
+
+  it("em kWh não tem o que apontar", () => {
+    expect(ler(titulos(usinas(), 3, "Contratada (kWh)")).conferencia.some((x) => x.codigo === "P17")).toBe(false);
+  });
+
+  it.each(["Rateio (kWh)", "Rateio MWh/mês", "Percentual kWh"])("%s é energia, não o percentual do rateio", (titulo) => {
+    expect(recusa(usinas(), titulos(ucs(), 2, titulo)).faltas.map((f) => f.coluna)).toEqual(["rateio atual"]);
+    const r = ler(usinas(), comColuna(ucs(), titulo, [600, 400, 900]));
+    expect(r.ucs.map((x) => x.pctAtual)).toEqual([60, 40, 100]);
+    expect(r.conferencia.find((x) => x.codigo === "P07")?.detalhe).toBe(`UCs: ${titulo}`);
+  });
+
+  it("tarifa em R$/MWh não vira R$/kWh", () => {
+    const r = ler(titulos(usinas(), 5, "Tarifa R$/MWh"));
+    expect(r.ucs.map((x) => x.tarifaRsKwh)).toEqual([0, 0, 0]);
+    expect(ler(titulos(usinas(), 5, "Tarifa R$/kWh")).ucs.map((x) => x.tarifaRsKwh)).toEqual([0.95, 0.95, 0.88]);
+  });
+
+  it("a linha Totais em MWh é comparada na unidade dela", () => {
+    const c = [["Instalação", "Usina", "Rateio", "Saldo (MWh)", "Compensável (MWh)"], ["111", 101, 100, 50, 40], ["333", 102, 100, 30, 90], ["Totais", "", "", 80, 130]];
+    expect(ler(usinas(), c).conferencia.some((x) => x.codigo === "P16")).toBe(false);
+    c[3][3] = 200;
+    expect(ler(usinas(), c).conferencia.find((x) => x.codigo === "P16")?.detalhe).toBe("UCs, Saldo (MWh): soma 80, total 200");
+  });
+});
+
 describe("importação: linhas", () => {
   it("a UC acha a usina pelo id ou pelo nome; sem usina é UC nova", () => {
     const c = ucs();
