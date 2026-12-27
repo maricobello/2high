@@ -68,6 +68,8 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     const d = dadosDoDossie({ res: cl, alt: ot, empresa: "ALFA" });
     const r = resumoExecutivo(d).join(" ");
     expect(r).toMatch(/fórmula clássica/);
+    expect(r).toMatch(/^Carteira com 5 usinas e 814 UCs no rateio atual/);
+    expect(resumoExecutivo(dadosDoDossie({ res: { ...cl, usinas: cl.usinas.slice(0, 1) }, alt: ot }))[0]).toMatch(/^Carteira com 1 usina e 814 UCs/);
     expect(r).toMatch(/otimizado/);
     const pr = prognostico(d);
     expect(pr.map((x: any) => x.k)).toEqual(["atual", "classico", "otimizado", null]);

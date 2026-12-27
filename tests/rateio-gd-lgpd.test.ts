@@ -297,7 +297,7 @@ describe("auditor LGPD: planilha", () => {
     expect(item(ler(usinas(), com(ucs(), "CNPJ", [CNPJ, CNPJ, CNPJ, ""])), "L04")?.detalhe).toMatch(/1 de 4 UCs/);
     const todas = ler(usinas(), com(ucs(), "CNPJ", [CNPJ, CNPJ, CNPJ, CNPJ]));
     expect(item(todas, "L04")).toBeUndefined();
-    expect(item(todas, "L00")).toMatchObject({ severidade: "ok", detalhe: expect.stringMatching(/CNPJ nas 4 UCs/) });
+    expect(item(todas, "L00")).toMatchObject({ severidade: "ok", detalhe: "titular com CNPJ: 4 UCs" });
   });
 
   it("resume a auditoria em números para o cartão da tela", () => {

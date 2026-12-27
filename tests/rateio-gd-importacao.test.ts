@@ -161,6 +161,14 @@ describe("importação: a mesma UC em mais de uma linha", () => {
   });
 });
 
+describe("importação: contagem no singular", () => {
+  it("uma usina e uma UC", () => {
+    const [titulos, , dois] = usinas(), [cabecalho, , , tres] = ucs();
+    const r = ler([[...titulos, "CNPJ", "tarifa"], [...dois, "12.345.678/0001-95", 0.9]], [[...cabecalho, "CNPJ"], [...tres, "12.345.678/0001-95"]]);
+    expect(r.conferencia.filter((c) => c.severidade === "ok").map((c) => [c.codigo, c.detalhe])).toEqual([["L00", "titular com CNPJ: 1 UC"], ["P00", "1 usina e 1 UC"]]);
+  });
+});
+
 describe("importação: UC nova (sem usina) e distribuidora", () => {
   const item = (r: ReturnType<typeof ler>, codigo: string) => r.conferencia.find((c) => c.codigo === codigo);
 

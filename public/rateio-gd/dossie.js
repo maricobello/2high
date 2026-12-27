@@ -4,6 +4,7 @@
 // Módulo puro (sem DOM): recebe jsPDF, autoTable e as fontes; usado pela tela e pelos testes.
 // Três cenários lado a lado: rateio atual (base), novo pela fórmula clássica e novo otimizado.
 import { curvaAgressoras } from './agressoras.js';
+import { plural } from './texto.js';
 
 // A4 retrato, mm
 const W = 210;
@@ -645,7 +646,7 @@ export function resumoExecutivo(d) {
   const { ka, kc, ko, p, curva, emUso } = d;
   const hz = p.horizonteMeses ?? 6;
   const out = [];
-  out.push(`Carteira com ${f0(d.res.usinas.length)} usinas e ${f0(ka.ucsAtual)} UCs no rateio atual: ${mwh(ka.contratadaKwhMes)} MWh/mês contratados e ${mwh(ka.injetadaKwhMes)} MWh/mês injetados (performance ${pct(d.performance)}; ${d.perfBaixa} usina(s) abaixo de ${pct(p.performanceMinima ?? 0.8)}).`);
+  out.push(`Carteira com ${plural(d.res.usinas.length, 'usina')} e ${plural(ka.ucsAtual, 'UC')} no rateio atual: ${mwh(ka.contratadaKwhMes)} MWh/mês contratados e ${mwh(ka.injetadaKwhMes)} MWh/mês injetados (performance ${pct(d.performance)}; ${d.perfBaixa} usina(s) abaixo de ${pct(p.performanceMinima ?? 0.8)}).`);
   out.push(`Carga dos contratos: ${pct(ka.cargaAtual)} no rateio atual, ${pct(kc?.cargaNova)} na fórmula clássica e ${pct(ko?.cargaNova)} no otimizado. Usinas abaixo do mínimo de ${pct(p.cargaMinima ?? 0.9)}: ${f0(d.abaixoAtual)} hoje e ${f0(emUso === 'otimizado' ? d.abaixoOt : d.abaixoCl)} no novo rateio.`);
   if (kc && ko) {
     const melhor = ko.eficienciaNova > kc.eficienciaNova + 1e-4 ? 'otimizado' : kc.eficienciaNova > ko.eficienciaNova + 1e-4 ? 'classico' : null;

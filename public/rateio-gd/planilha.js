@@ -5,7 +5,7 @@ import { TARIFA_MAX, TARIFA_MIN, TARIFA_PADRAO } from './agressoras.js';
 import { distribuidoraCanonica, distribuidoraDoNome } from './distribuidora.js';
 import { colunaPessoal, dadosPessoais, documento, mostravel, nomeSeguro, titularPessoa, tituloSeparado } from './lgpd.js';
 import { fotoVigente } from './foto.js';
-import { chaveUc, semAcento } from './texto.js';
+import { chaveUc, plural, semAcento } from './texto.js';
 
 /** Mês corrido de "AAAA-MM" e o "MM/AAAA" que fica k meses depois de `base`. */
 export const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
@@ -455,11 +455,11 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     aba.pessoais.forEach((coluna) => conf.anotar('L02', `${aba.rotulo}:`, null, coluna));
     aba.semUso.forEach((coluna) => conf.anotar('P07', `${aba.rotulo}:`, null, coluna));
   }
-  const total = ucs.length, comCnpj = ucs.filter((u) => u.titularCnpjRaiz).length;
+  const total = ucs.length, comCnpj = ucs.filter((u) => u.titularCnpjRaiz).length, contagem = `${plural(usinas.length, 'usina')} e ${plural(total, 'UC')}`;
   if (comCnpj < total) conf.anotar('L04', comCnpj ? `${total - comCnpj} de ${total} UCs sem CPF nem CNPJ` : 'a planilha não traz CPF nem CNPJ das UCs');
   return solta({
     usinas, ucs, foto,
-    conferencia: conf.itens({ L: comCnpj === total ? `CNPJ nas ${total} UCs` : `${usinas.length} usinas e ${total} UCs conferidas`, P: `${usinas.length} usinas e ${total} UCs` }),
+    conferencia: conf.itens({ L: comCnpj === total ? `titular com CNPJ: ${plural(total, 'UC')}` : `conferidas: ${contagem}`, P: contagem }),
     auditoria: { colunas: [...tabUsinas, ...tabUcs].reduce((n, aba) => n + aba.pessoais.length, 0), ocultos, fisicas, titularConferido: comCnpj, ucs: total },
   });
 }

@@ -8,7 +8,7 @@ import { buscar, indiceBusca } from './busca.js';
 import { ponteVigente } from './foto.js';
 import { nomeSeguro } from './lgpd.js';
 import { abrirExcel, lerJson, lerPlanilha, mesBR } from './planilha.js';
-import { semAcento } from './texto.js';
+import { plural, semAcento } from './texto.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -285,7 +285,7 @@ function render() {
   c.innerHTML = `
     <div class="page-head">
       <h1>${MODULO_NOVO}</h1>
-      <span class="sub">${esc(state.fonte === 'base' && state.banco?.empresa === '*' ? 'Todas as empresas' : state.entrada.usinas[0]?.cliente || '')} · ${compBR(r.competencia)} · ${r.usinas.length} usinas</span>
+      <span class="sub">${esc(state.fonte === 'base' && state.banco?.empresa === '*' ? 'Todas as empresas' : state.entrada.usinas[0]?.cliente || '')} · ${compBR(r.competencia)} · ${plural(r.usinas.length, 'usina')}</span>
       ${tab === 'vigente' && fotoVigente() ? `<span class="method-tag vigente" tabindex="0" title="${esc(`${importada() ? `Rateio em vigor como está em ${state.arquivo}, sem ajuste.` : `Rateio em vigor na base: foto ${compBR(state.banco.competenciaDados)}${state.banco.atualizadoEm ? `, lida em ${new Date(state.banco.atualizadoEm).toLocaleString('pt-BR')}` : ''}. Mesmos números do relatório Unidade Rateio GD da base, sem ajuste.`} As outras abas mostram a sugestão, que só vale depois de protocolada e aprovada pela distribuidora.`)}">Em vigor na ${importada() ? 'planilha' : 'base'}</span>` : `<span class="method-tag sugestao" tabindex="0" title="${metodoTxt} · projeção de ${r.params.horizonteMeses} meses · vale após protocolo e aprovação da distribuidora">Sugestão</span>`}
       <div class="actions">
         <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
@@ -1161,7 +1161,7 @@ async function importar(novos) {
     state.entrada = entrada;
     Object.assign(state, { fonte: 'arquivo', arquivo });
     state.analise = { ...state.analise, usina: '', page: 0 };
-    recalcular(`${arquivo}: ${nf0.format(entrada.usinas.length)} usinas, ${nf0.format(entrada.ucs.length)} linhas de UC${avisos ? ` · ${avisos} ${avisos === 1 ? 'aviso' : 'avisos'} da planilha em Atenção` : ''}`);
+    recalcular(`${arquivo}: ${plural(entrada.usinas.length, 'usina')}, ${plural(entrada.ucs.length, 'linha')} de UC${avisos ? ` · ${plural(avisos, 'aviso')} da planilha em Atenção` : ''}`);
     fecharRecusa();
     location.hash = '#/rateio/visao';
   } catch (err) {
@@ -1516,7 +1516,7 @@ async function trocarEmpresa(e) {
     await passo('Atualizando a rotina e os duplicados…');
     await carregarRotina();
     carregarDuplicados();
-    if (lido) { await passo('Calculando a sugestão de rateio…'); recalcular(`Empresa ${nomeEmpresa(e)} · ${nf0.format(state.entrada.usinas.length)} usinas`); }
+    if (lido) { await passo('Calculando a sugestão de rateio…'); recalcular(`Empresa ${nomeEmpresa(e)} · ${plural(state.entrada.usinas.length, 'usina')}`); }
     return lido;
   });
   if (ok || ok === null) return;

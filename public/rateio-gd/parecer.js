@@ -1,6 +1,7 @@
 // Parecer executivo do rateio: a manchete, os 4 números que decidem e as recomendações em ordem de
 // impacto (R$/mês primeiro). Módulo puro (sem DOM), usado pela Visão geral e pelos testes.
 // Tudo sai do resultado do motor e da curva de agressoras: nada aqui inventa número.
+import { plural } from './texto.js';
 
 const TOL_CARGA = 0.0005; // mesma tolerância do motor (0,05 p.p.)
 
@@ -10,7 +11,6 @@ const N1 = nf(1);
 const brl = (v) => `R$ ${N0.format(Math.round(v))}`;
 const pct = (x) => `${N1.format(x * 100 || 0)}%`;
 const mwh = (kwh) => N0.format(Math.round(kwh / 1000));
-const plural = (n, s, p = `${s}s`) => `${N0.format(n)} ${n === 1 ? s : p}`;
 
 /**
  * @param r resultado do motor (método em uso)
