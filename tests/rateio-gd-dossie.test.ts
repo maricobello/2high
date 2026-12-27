@@ -4,6 +4,7 @@ import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { extractText, getDocumentProxy } from "unpdf";
 import { beforeAll, describe, expect, it } from "vitest";
+import { curvaAgressoras } from "../public/rateio-gd/agressoras.js";
 import { cenarios, dadosDoDossie, exames, limpa, montarDossie, nomeArquivoDossie, numeroProntuario, prognostico, resumoExecutivo, triagemDaUsina } from "../public/rateio-gd/dossie.js";
 import { calcularRateio, gerarDemo, initSync } from "../public/rateio-gd/pkg/rateio_core.js";
 
@@ -50,10 +51,22 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(exames(d2).filter((l: any) => !l.grupo).find((l: any) => l.nome.startsWith("Eficiência")).v).toEqual(ef.v);
   });
 
+  it("recomenda o método que deixa menos a pagar à distribuidora, como a tela, mesmo com eficiência menor", () => {
+    const e = JSON.parse(gerarDemo(1)), roda = (metodo: string) => JSON.parse(calcularRateio(JSON.stringify({ ...e, params: { ...e.params, metodo } })));
+    const c = roda("classico"), pe = roda("personalizado"), pago = (r: any) => (curvaAgressoras(r) as any).total.semCreditoNovoRs;
+    expect(pe.kpis.eficienciaNova).toBeLessThan(c.kpis.eficienciaNova);
+    expect(pago(pe)).toBeLessThan(pago(c));
+    const ganho = `R$ ${Math.round(pago(c) - pago(pe)).toLocaleString("pt-BR")}/mês a menos`;
+    for (const d of [dadosDoDossie({ res: pe, alt: c }), dadosDoDossie({ res: c, alt: pe })]) expect(prognostico(d).at(-1)!.s).toContain(`Recomendado: método personalizado, ${ganho} pagos à distribuidora do que na fórmula clássica`);
+    // o contrário também: se a clássica paga menos, é ela
+    const trocado = (r: any, metodo: string) => ({ ...r, params: { ...r.params, metodo } });
+    expect(prognostico(dadosDoDossie({ res: trocado(pe, "classico"), alt: trocado(c, "personalizado") })).at(-1)!.s).toContain(`Recomendado: fórmula clássica, ${ganho} pagos à distribuidora do que no método personalizado`);
+  });
+
   it("métodos empatados: diz que a fórmula clássica basta, sem citar a empresa fictícia", () => {
-    const empate = { ...ot, kpis: { ...ot.kpis, eficienciaNova: cl.kpis.eficienciaNova } };
-    const frase = prognostico(dadosDoDossie({ res: cl, alt: empate, importada: true })).at(-1)!.s;
-    expect(frase).toMatch(/a fórmula clássica, a da planilha de rateio, basta\.$/);
+    const igual = { ...cl, params: { ...cl.params, metodo: "otimizado" } };
+    const frase = prognostico(dadosDoDossie({ res: cl, alt: igual, importada: true })).at(-1)!.s;
+    expect(frase).toMatch(/^Os dois métodos deixam o mesmo valor a pagar: a fórmula clássica, a da planilha de rateio, basta\.$/);
   });
 
   it("classificação de risco segue a curva e as regras do rateio", () => {
@@ -70,7 +83,7 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(Object.values(d.porTriagem).reduce((a: number, b: any) => a + b, 0)).toBe(cl.usinas.length);
   });
 
-  it("resumo e prognóstico citam os três cenários e recomendam o método de maior eficiência", () => {
+  it("resumo e prognóstico citam os três cenários e recomendam um método", () => {
     const d = dadosDoDossie({ res: cl, alt: ot, empresa: "ALFA" });
     const r = resumoExecutivo(d).join(" ");
     expect(r).toMatch(/fórmula clássica/);
@@ -79,8 +92,7 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     expect(r).toMatch(/otimizado/);
     const pr = prognostico(d);
     expect(pr.map((x: any) => x.k)).toEqual(["atual", "classico", "otimizado", null]);
-    const melhor = ot.kpis.eficienciaNova > cl.kpis.eficienciaNova ? /método otimizado/ : /fórmula clássica/;
-    expect(pr.at(-1)!.s).toMatch(melhor);
+    expect(pr.at(-1)!.s).toMatch(/^Recomendado: /);
   });
 
   it("número do prontuário é estável e o nome do arquivo é limpo", () => {
