@@ -124,9 +124,11 @@ describe("importação: linhas", () => {
   });
 });
 
-describe("importação: conferência dos valores", () => {
-  const ressalvas = (r: ReturnType<typeof ler>) => r.conferencia.filter((c) => c.severidade !== "ok");
+/** Ressalvas da leitura (P…); as do auditor LGPD (L…) têm os testes delas em rateio-gd-lgpd.test.ts. */
+const leitura = (r: ReturnType<typeof ler>) => r.conferencia.filter((c) => c.codigo.startsWith("P"));
+const ressalvas = (r: ReturnType<typeof ler>) => leitura(r).filter((c) => c.severidade !== "ok");
 
+describe("importação: conferência dos valores", () => {
   it("erro do Excel, texto e MWh em coluna essencial contam zero e viram erro, com coluna e linha", () => {
     const c = ucs();
     c[1][3] = "#N/A";
@@ -215,7 +217,7 @@ describe("importação: conferência dos valores", () => {
   });
 
   it("planilha limpa: uma conferência ok com o que foi lido", () => {
-    expect(ler().conferencia).toEqual([expect.objectContaining({ severidade: "ok", detalhe: expect.stringMatching(/2 usinas.*3 UCs/) })]);
+    expect(leitura(ler())).toEqual([expect.objectContaining({ severidade: "ok", detalhe: expect.stringMatching(/2 usinas.*3 UCs/) })]);
   });
 });
 
@@ -263,19 +265,19 @@ describe("importação: arquivo Excel (mesma biblioteca do app)", () => {
     c[2][3] = "a confirmar"; // 3ª linha da tabela; com a tabela a partir da linha 4, é a linha 6 do Excel
     const r = importar(excel({ Usinas: usinas(), UCs: c }, { origem: "B4" }));
     expect(r.usinas).toHaveLength(2);
-    expect(r.conferencia[0].detalhe).toMatch(/saldo.*linha 6/);
+    expect(ressalvas(r)[0].detalhe).toMatch(/saldo.*linha 6/);
   });
 
   it("célula com erro do Excel chega como erro, não vazia", () => {
     const r = importar(excel({ Usinas: usinas(), UCs: ucs() }, { ajustar: (ws) => (ws.UCs.D2 = { t: "e", v: 42, w: "#N/A" }) }));
-    expect(r.conferencia).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/saldo.*linha 2.*#N\/A/) })]);
+    expect(leitura(r)).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/saldo.*linha 2.*#N\/A/) })]);
   });
 
   it("fórmula sem valor guardado é apontada, não lida como zero; com valor guardado, vale o valor", () => {
     const comFormula = excel({ Usinas: usinas(), UCs: ucs() }, { ajustar: (ws) => (ws.UCs.D2 = { t: "n", v: 30, f: "10+20" }) });
     expect(importar(comFormula).ucs[0].saldoKwh).toBe(30);
     const r = importar(semValorGuardado(comFormula));
-    expect(r.conferencia).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/saldo.*linha 2.*=10\+20/) })]);
+    expect(leitura(r)).toEqual([expect.objectContaining({ severidade: "erro", detalhe: expect.stringMatching(/saldo.*linha 2.*=10\+20/) })]);
   });
 
   it("prefere a aba de nome exato e recusa o arquivo sem as duas abas", () => {

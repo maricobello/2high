@@ -43,6 +43,11 @@ jobs:
     needs: build
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            desktop
+            public/rateio-gd
       - uses: actions/download-artifact@v4
         with:
           name: RateioGD
@@ -78,10 +83,21 @@ jobs:
           & $edge --headless=new --disable-gpu --no-first-run --virtual-time-budget=40000 --window-size=1440,900 --screenshot="$PWD\tela-windows.png" "$base/#/rateio/visao" 2>$null | Out-Null
           if (-not (Test-Path tela-windows.png)) { Falha 'print não gerado' }
           Ok 'print da tela gerado'
+
+          # 3) LGPD: importa planilha com dado pessoal falso e procura o rastro da tela até o disco do navegador
+          $PSNativeCommandUseErrorActionPreference = $false
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          npm install --silent --no-audit --no-fund --prefix "$env:RUNNER_TEMP\pw" playwright-core@1.63.0
+          $env:PLAYWRIGHT = ([System.Uri]"$env:RUNNER_TEMP\pw\node_modules\playwright-core\index.mjs").AbsoluteUri
+          $env:CANAL = 'msedge'
+          $lgpd = & node desktop/teste-lgpd.mjs $base
+          $saida = $LASTEXITCODE
+          $lgpd | Where-Object { $_ } | ForEach-Object { $log.Add("LGPD: $_"); Write-Host "LGPD: $_" }
+          if ($saida -ne 0) { Falha 'a planilha importada deixou rastro (linhas LGPD acima)' }
           Stop-Process -Id $p.Id -Force
           Start-Sleep 1
 
-          # 3) uso normal: dois cliques abrem a janela do Edge em modo aplicativo
+          # 4) uso normal: dois cliques abrem a janela do Edge em modo aplicativo
           Remove-Item Env:RATEIO_GD_SEM_JANELA
           $p = Start-Process -FilePath $exe -PassThru
           $janela = $null
@@ -96,7 +112,7 @@ jobs:
           Invoke-WebRequest "$base/__vivo" -UseBasicParsing -TimeoutSec 5 | Out-Null
           Ok 'app segue aberto com a janela (25 s depois)'
 
-          # 4) abrir de novo com o app aberto: não duplica o servidor
+          # 5) abrir de novo com o app aberto: não duplica o servidor
           $p2 = Start-Process -FilePath $exe -PassThru
           Start-Sleep 3
           if (-not $p2.HasExited) { Falha 'segunda instância ficou aberta' }

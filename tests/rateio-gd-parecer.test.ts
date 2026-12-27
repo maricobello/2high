@@ -52,6 +52,15 @@ describe("parecer executivo", () => {
     expect(p.kpis[3].valor).toBe("Não");
   });
 
+  it("auditoria LGPD: texto apagado não impede protocolar; UC de pessoa física fora do cálculo, sim", () => {
+    const com = (codigo: string, severidade: string) => {
+      const r2 = { ...r, validacoes: [...r.validacoes, { codigo, severidade, descricao: "", detalhe: "" }] };
+      return (parecerExecutivo(r2, curvaAgressoras(r2, null)) as any).kpis[3].valor;
+    };
+    expect(com("L03", "alerta")).toBe("Sim");
+    expect(com("L01", "erro")).toBe("Não");
+  });
+
   it("usina abaixo da carga mínima vira recomendação de captar UCs", () => {
     const u = { ...r.usinas[0], cargaNova: 0.5, contratadaKwhMes: 100000 };
     const r2 = { ...r, usinas: [u, ...r.usinas.slice(1)] };

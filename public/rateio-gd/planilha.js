@@ -1,7 +1,9 @@
-// Leitura da planilha importada (abas Usinas e UCs) → entrada do motor.
+// Leitura da planilha importada (abas Usinas e UCs) ou do JSON → entrada do motor.
 // Módulo puro, sem tela: os testes rodam em cima das mesmas regras que o app usa.
+// Entra só o que o cálculo usa, e sem dado pessoal: cada titular e cada texto passa pelo auditor LGPD (lgpd.js).
+import { colunaPessoal, dadosPessoais, documento, mostravel, titularPessoa, tituloSeparado } from './lgpd.js';
+import { semAcento } from './texto.js';
 
-export const semAcento = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** Mês corrido de "AAAA-MM" e o "MM/AAAA" que fica k meses depois de `base`. */
 export const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
 export const mesBR = (base, k) => { const t = mesIdx(base) + k; return `${String((t % 12) + 1).padStart(2, '0')}/${Math.floor(t / 12)}`; };
@@ -31,7 +33,7 @@ const COLUNAS_USINA = {
   id: ['id', 'id usina', 'usina id', 'código'], nome: ['nome', 'usina', 'nome usina'], distribuidora: ['distribuidora', 'concessão', 'área de concessão'],
   contratadaKwhMes: ['contratada', 'energia contratada', 'contratada kWh/mês', 'contratada kWh'], geradaMediaKwh: ['gerada média', 'gerada', 'geração média', 'gerada média kWh', 'geração'],
   injetadaMediaKwh: ['injetada média', 'injetada', 'injeção média', 'injetada média kWh'], periodoMedia: ['período da média', 'período', 'período média'],
-  potenciaKw: ['potência kW', 'potência'], modalidade: ['modalidade'], titularCnpjRaiz: ['CNPJ raiz', 'CNPJ', 'titular'], cliente: ['cliente', 'empresa'],
+  potenciaKw: ['potência kW', 'potência'], modalidade: ['modalidade'], titularCnpjRaiz: ['CNPJ raiz', 'CNPJ', 'CNPJ da usina'], cliente: ['cliente', 'empresa'],
   faturaMeses: ['fatura meses'], faturaPeriodo: ['fatura período'],
 };
 const COLUNAS_UC = {
@@ -39,8 +41,11 @@ const COLUNAS_UC = {
   pctAtual: ['rateio atual', 'rateio', 'percentual', 'pct', 'pct rateio'], saldoKwh: ['saldo', 'saldo kWh', 'saldo de créditos'],
   compensavelKwhMes: ['consumo compensável', 'compensável', 'consumo compensável kWh/mês', 'compensável kWh/mês'], distribuidora: ['distribuidora'],
   ativa: ['ativa', 'status'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: ['tarifa', 'tarifa R$/kWh', 'tarifa RS/kWh'],
-  fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['CNPJ raiz', 'CNPJ', 'titular'],
+  fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['CNPJ raiz', 'CNPJ', 'CNPJ da UC'],
 };
+/** Colunas que dizem de quem é a UC ou a usina. Só servem para conferir se é empresa: da célula fica, no máximo, a raiz do CNPJ. */
+const DO_TITULAR = /\b(cpf|cnpj)\b|^(nome d[eo] |nome |documento d[eo] )?(titular|consumidor|cliente)$|^razao social$/;
+const DE_OUTRO = /\b(responsavel|contato|locador|locadora|locatari[oa]|proprietari[oa]|representante|gestor|usuario|cadastro|socio|procurador|sindic[oa]|fiador|inquilin[oa]|morador|distribuidora|concessionaria|fornecedor|usina|geradora?|consorcio)\b/;
 /** Sem estas o rateio sai errado sem ninguém notar (saldo que falta viraria "UC sem saldo"). Lista = basta uma. */
 const ESSENCIAIS_USINA = [['nome', 'id'], ['distribuidora'], ['contratadaKwhMes'], ['geradaMediaKwh']];
 const ESSENCIAIS_UC = [['instalacao'], ['usinaId'], ['pctAtual'], ['saldoKwh'], ['compensavelKwhMes']];
@@ -61,32 +66,62 @@ export class ErroPlanilha extends Error {
 
 const ehTotal = (v) => /^(sub ?)?total( geral)?$/.test(semAcento(v));
 
+const letra = (i) => (i > 25 ? letra(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
+/** Destino de cada coluna: campo do cálculo (`pos`), mês a mês, titular ou nenhum. Duas colunas para o mesmo campo: vale
+ *  o título que vem antes na lista de aceitos ("Apelido", e não "Nome"). Título com dado pessoal (arquivo sem linha de
+ *  títulos) aparece como "coluna C". `alvo(título)` = { campo, ordem } ou nada. */
+function separarColunas(aba, titulos, alvo, mes) {
+  const pos = {}, ordem = {}, meses = [], titulares = [], pessoais = [], semUso = [];
+  for (const [i, t] of titulos) {
+    const a = alvo(t);
+    if (a && a.campo !== 'titularCnpjRaiz' && !(ordem[a.campo] <= a.ordem)) { pos[a.campo] = i; ordem[a.campo] = a.ordem; }
+  }
+  titulos.forEach(([i, t], k) => {
+    const titulo = tituloSeparado(t), campo = alvo(t)?.campo, m = titulo.match(mes);
+    if (!titulo || (campo && pos[campo] === i)) return;
+    if (campo === 'titularCnpjRaiz') { titulares.push(i); return; }
+    if (m) { meses.push({ i, t: +m[2] * 12 + +m[1] - 1 }); return; }
+    const coluna = mostravel(t) ? texto(t) : `coluna ${letra(k)}`;
+    const doTitular = !campo && DO_TITULAR.test(titulo) && !DE_OUTRO.test(titulo);
+    if (doTitular) titulares.push(i);
+    if (colunaPessoal(t)) pessoais.push(doTitular && titulo.includes('cnpj') ? `${coluna} (fica só a raiz do CNPJ)` : coluna);
+    else if (!doTitular) semUso.push({ aba, coluna });
+  });
+  return { aba, pos, meses, titulares, pessoais, semUso };
+}
 /** Aba aberta: acha a linha dos títulos (a que reconhece mais colunas entre as 30 primeiras: relatório costuma
- *  ter cabeçalho em cima), a posição de cada campo e as colunas mês a mês "<prefixo> MM/AAAA". */
+ *  ter cabeçalho em cima) e o destino de cada coluna, com as colunas mês a mês "<prefixo> MM/AAAA". */
 function abrirAba(aba, matriz, colunas, prefixoMes) {
-  const mes = new RegExp(`^${prefixoMes} (\\d{1,2}) (\\d{4})$`);
-  const campoDe = new Map(Object.entries(colunas).flatMap(([campo, nomes]) => nomes.map((n) => [semAcento(n), campo])));
+  const campoDe = new Map(Object.entries(colunas).flatMap(([campo, nomes]) => nomes.map((n, ordem) => [semAcento(n), { campo, ordem }])));
+  const alvo = (t) => campoDe.get(semAcento(t));
   let l0 = 0, melhor = 0;
   matriz.slice(0, 30).forEach((l, i) => {
-    const n = l.filter((t) => campoDe.has(semAcento(t))).length;
+    const n = l.filter(alvo).length;
     if (n > melhor) { melhor = n; l0 = i; }
   });
-  const pos = {}, meses = [], semUso = [];
-  (matriz[l0] || []).forEach((t, i) => {
-    const titulo = semAcento(t), campo = campoDe.get(titulo), m = titulo.match(mes);
-    if (campo && !(campo in pos)) pos[campo] = i;
-    else if (m) meses.push({ i, t: +m[2] * 12 + +m[1] - 1 });
-    else if (titulo) semUso.push({ aba, coluna: texto(t) });
-  });
+  const a = separarColunas(aba, (matriz[l0] || []).map((t, i) => [i, t]), alvo, new RegExp(`^${prefixoMes} (\\d{1,2}) (\\d{4})$`));
   return {
-    aba, pos, meses, semUso, titulo: (i) => texto(matriz[l0][i]),
-    linhas: matriz.slice(l0 + 1).map((cel, i) => ({ n: l0 + i + 2, cel, v: (campo) => (campo in pos ? cel[pos[campo]] ?? '' : '') })),
-    faltas: (essenciais) => essenciais.filter((g) => !g.some((c) => c in pos)).map(([c]) => ({ aba, coluna: colunas[c][0], aceitos: colunas[c] })),
+    ...a, titulo: (i) => texto(matriz[l0][i]), minimo: 2,
+    linhas: matriz.slice(l0 + 1).map((cel, i) => ({ n: l0 + i + 2, cel, v: (campo) => (campo in a.pos ? cel[a.pos[campo]] ?? '' : '') })),
+    faltas: (essenciais) => essenciais.filter((g) => !g.some((c) => c in a.pos)).map(([c]) => ({ aba, coluna: colunas[c][0], aceitos: colunas[c] })),
   };
 }
+/** Lista do JSON com a mesma cara da aba aberta: cada chave é uma coluna e cada item é uma linha. */
+function abrirLista(aba, itens, colunas, outras) {
+  const chaves = [...new Set(itens.flatMap((x) => Object.keys(x ?? {})))].filter((k) => !outras.includes(k));
+  const a = separarColunas(aba, chaves.map((k) => [k, k]), (k) => (Object.hasOwn(colunas, k) ? { campo: k, ordem: 0 } : null), /^$/);
+  return { ...a, titulo: (k) => k, minimo: 1, linhas: itens.map((x, i) => ({ n: i + 1, cel: x ?? {}, v: (campo) => x?.[campo] ?? '' })) };
+}
 
-/** O que a planilha trouxe com ressalva, no formato das validações do motor: entra na mesma lista (tela, Excel e PDF). */
+/** O que o arquivo trouxe com ressalva, no formato das validações do motor: entra na mesma lista (tela, Excel e PDF).
+ *  L = auditoria LGPD; P = leitura da planilha. */
+const PESSOA = 'LGPD (Lei 13.709/2018), art. 5º, I: dado pessoal é o de pessoa natural';
+const NECESSARIO = 'LGPD (Lei 13.709/2018), art. 6º, III: só o necessário ao cálculo';
 const RESSALVAS = {
+  L01: ['erro', 'Titular pessoa física: fica fora do cálculo', PESSOA],
+  L02: ['info', 'Coluna com dado pessoal: descartada na leitura', NECESSARIO],
+  L03: ['alerta', 'Dado pessoal em texto: apagado na leitura', NECESSARIO],
+  L04: ['info', 'Titular não conferido: não dá para dizer se é empresa', PESSOA],
   P01: ['erro', 'Valor da planilha que não é número, contado como zero'],
   P02: ['erro', 'Usina repetida na planilha: vale a primeira linha'],
   P03: ['alerta', 'Linha da planilha sem instalação ou sem dados: ficou de fora'],
@@ -95,23 +130,35 @@ const RESSALVAS = {
   P06: ['alerta', 'Coluna da planilha sem nenhum valor preenchido'],
   P07: ['info', 'Coluna da planilha que o cálculo não usa'],
 };
+const SEM_RESSALVA = { L: ['L00', 'Nenhum dado pessoal nos campos usados', PESSOA], P: ['P00', 'Planilha importada lida por inteiro', ''] };
 const lista = (v, max) => v.slice(0, max).join(', ') + (v.length > max ? ` e mais ${v.length - max}` : '');
-function novaConferencia() {
-  const notas = new Map();
+/** Junta o que foi apontado por código e lugar. `anteriores` = ressalvas de um JSON que o app exportou: continuam valendo. */
+function novaConferencia([linha, linhas], anteriores = []) {
+  const notas = new Map(), antes = new Map();
+  for (const { codigo, detalhe } of anteriores) {
+    if (!Object.hasOwn(RESSALVAS, codigo) || codigo === 'L04') continue; // o L04 fala das UCs que ficaram: é refeito
+    const semExemplo = texto(detalhe).replace(/ \(([^)]*)\)/g, (t, exemplo) => (mostravel(exemplo) ? t : ''));
+    antes.set(codigo, semExemplo.split(' · ').filter((x) => !dadosPessoais(x, { nome: true }).length).join(' · '));
+  }
+  const detalhe = ([onde, n]) => {
+    const exemplos = [...n.exemplos];
+    if (!n.linhas.length) return exemplos.length ? `${onde} ${lista(exemplos, 12)}` : onde.replace(/:$/, '');
+    return `${onde} ${n.linhas.length > 1 ? linhas : linha} ${lista(n.linhas, 6)}${exemplos.length ? ` (${lista(exemplos, 3)})` : ''}`;
+  };
   return {
-    anotar(codigo, onde, linha, exemplo) {
+    anotar(codigo, onde, n, exemplo) {
       const porLugar = notas.get(codigo) || notas.set(codigo, new Map()).get(codigo);
-      const n = porLugar.get(onde) || porLugar.set(onde, { linhas: [], exemplos: new Set() }).get(onde);
-      if (linha) n.linhas.push(linha);
-      if (exemplo) n.exemplos.add(exemplo);
+      const nota = porLugar.get(onde) || porLugar.set(onde, { linhas: [], exemplos: new Set() }).get(onde);
+      if (n) nota.linhas.push(n);
+      if (exemplo && mostravel(exemplo)) nota.exemplos.add(exemplo);
     },
+    /** @param {{ L: string, P: string }} resumo o que dizer quando a auditoria (L) ou a leitura (P) não teve ressalva */
     itens(resumo) {
-      const r = Object.keys(RESSALVAS).filter((c) => notas.has(c)).map((codigo) => ({
-        codigo, descricao: RESSALVAS[codigo][1], severidade: RESSALVAS[codigo][0], fonte: '',
-        detalhe: [...notas.get(codigo)].map(([onde, n]) => [onde, n.linhas.length && `linha${n.linhas.length > 1 ? 's' : ''} ${lista(n.linhas, 6)}`, n.exemplos.size && `(${lista([...n.exemplos], 3)})`].filter(Boolean).join(' ')).join(' · '),
+      const r = Object.entries(RESSALVAS).filter(([c]) => notas.has(c) || antes.has(c)).map(([codigo, [severidade, descricao, fonte = '']]) => ({
+        codigo, descricao, severidade, detalhe: [antes.get(codigo), ...[...(notas.get(codigo) || [])].map(detalhe)].filter(Boolean).join(' · '), fonte,
       }));
-      const limpa = !r.some((x) => x.severidade !== 'info');
-      return limpa ? [{ codigo: 'P00', descricao: 'Planilha importada lida por inteiro', severidade: 'ok', detalhe: resumo, fonte: '' }, ...r] : r;
+      const ok = Object.entries(SEM_RESSALVA).filter(([tipo]) => !r.some((x) => x.codigo[0] === tipo && x.severidade !== 'info'));
+      return [...ok.map(([tipo, [codigo, descricao, fonte]]) => ({ codigo, descricao, severidade: 'ok', detalhe: resumo[tipo], fonte })), ...r];
     },
   };
 }
@@ -123,34 +170,21 @@ const NAO = /^(n|nao|false|falso|0|inativ[ao]|desativad[ao]|cancelad[ao]|encerra
 const identificador = (v) => (/^[#=]/.test(texto(v)) ? '' : texto(v));
 /** Id da planilha que serve de id no app: código curto. Ele aparece no endereço da página, que fica no histórico do navegador; nome, não. */
 const CODIGO = /^(?=.*\d)[\w./-]{1,20}$/;
+/** No lugar do id de uma usina de pessoa física: as UCs que apontam para ela também saem. */
+const FISICA = 'pessoa física';
 
 /**
- * Abas "Usinas" e "UCs" como matriz de células (linha i = linha i + 1 do Excel) → usinas e UCs da entrada do motor.
- * Sem coluna essencial lança ErroPlanilha: melhor não importar do que calcular com zero. O que entrou com ressalva
- * volta em `conferencia`, com a coluna e a linha.
- * @param {{ usinas: any[][], ucs: any[][] }} abas
- * @param {string} competencia AAAA-MM
- * @returns {{ usinas: any[], ucs: any[], conferencia: any[] }}
+ * Usinas (U) e UCs (C) abertas de um arquivo → entrada do motor, conferida e sem dado pessoal. O que entrou com ressalva
+ * volta em `conferencia`, com a coluna e a linha; `auditoria` é a parte LGPD em números.
+ * `doArquivo` = o que muda entre planilha e JSON: séries mês a mês, faturas da usina e rateio em fração.
  */
-export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competencia) {
-  const U = abrirAba('Usinas', matrizUsinas, COLUNAS_USINA, 'injetada prevista');
-  const C = abrirAba('UCs', matrizUcs, COLUNAS_UC, 'consumo');
-  const faltas = [...U.faltas(ESSENCIAIS_USINA), ...C.faltas(ESSENCIAIS_UC)];
-  if (faltas.length) throw new ErroPlanilha(faltas, [...U.semUso, ...C.semUso]);
-  const mes0 = mesIdx(competencia);
-  const conf = novaConferencia();
+function montar(U, C, conf, doArquivo) {
   const lugar = (aba, i) => `${aba.aba}, ${aba.titulo(i)}:`;
   const essenciais = new Set([...ESSENCIAIS_USINA, ...ESSENCIAIS_UC].flat());
   const numero = (aba, l, campo) => {
     const v = l.v(campo), x = lerNumero(v);
     if (x === null) conf.anotar(essenciais.has(campo) ? 'P01' : 'P04', lugar(aba, aba.pos[campo]), l.n, texto(v));
     return x ?? 0;
-  };
-  /** Coluna mês a mês: null = mês vazio (ou que não é número, apontado). */
-  const doMes = (aba, l, c) => {
-    const v = l.cel[c.i], x = texto(v) === '' ? null : lerNumero(v);
-    if (x === null && texto(v) !== '') conf.anotar('P04', lugar(aba, c.i), l.n, texto(v));
-    return x;
   };
   const simNao = (l, campo, padrao) => {
     const v = semAcento(l.v(campo));
@@ -160,64 +194,146 @@ export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competenci
   };
   /** Linhas de usina ou UC. Em branco e total saem caladas; sem identificação, ou só com ela (nota de rodapé), são apontadas. */
   const identificadas = (aba, id) => aba.linhas.filter((l) => {
-    const cheias = l.cel.filter((x) => texto(x) !== ''), v = id(l);
-    if (v && !ehTotal(v) && cheias.length > 1) return true;
+    const cheias = Object.values(l.cel).filter((x) => texto(x) !== ''), v = id(l);
+    if (v && !ehTotal(v) && cheias.length >= aba.minimo) return true;
     if (cheias.length && !cheias.some(ehTotal)) conf.anotar('P03', `${aba.aba}:`, l.n);
     return false;
   });
-
-  const usinas = [], porId = new Map(), porNome = new Map(); // id e nome na planilha → id no app
   const linhasUsina = identificadas(U, (l) => identificador(l.v('id')) || identificador(l.v('nome')));
+  const linhasUc = identificadas(C, (l) => { const v = identificador(l.v('instalacao')); return /\d/.test(v) ? v : ''; });
+
+  // ---- auditor LGPD: titular pessoa física sai do cálculo e dado pessoal em texto é apagado
+  let ocultos = 0, fisicas = 0;
+  /** De quem é a linha: a raiz do CNPJ ou, sem CNPJ, por que parece ser de pessoa física. */
+  const titular = (aba, l) => {
+    const celulas = aba.titulares.map((i) => l.cel[i]), docs = celulas.map(documento).filter(Boolean);
+    const cnpj = docs.find((d) => d.tipo === 'cnpj');
+    return { raiz: cnpj?.raiz ?? '', fisica: cnpj ? '' : docs.length ? 'CPF' : celulas.some(titularPessoa) ? 'nome no titular' : '' };
+  };
+  const deFora = (aba, l, porque) => { conf.anotar('L01', `${aba.aba}:`, l.n, porque); fisicas++; };
+  const apontar = (aba, l, campo, achados) => { if (achados.length) ocultos++; achados.forEach((tipo) => conf.anotar('L03', lugar(aba, aba.pos[campo]), l.n, tipo)); return achados.length > 0; };
+  /** Colunas em que muita célula parece nome de pessoa: saem inteiras, porque os nomes que o auditor não conhece passariam. */
+  const inteiras = new Set();
+  for (const [aba, linhas, campo] of [[U, linhasUsina, 'nome'], [U, linhasUsina, 'cliente'], [C, linhasUc, 'apelido']]) {
+    const cheias = linhas.map((l) => texto(l.v(campo))).filter(Boolean), nomes = cheias.filter((t) => dadosPessoais(t, { nome: true }).includes('nome')).length;
+    if (nomes < 3 || nomes < cheias.length * 0.2) continue;
+    inteiras.add(`${aba.aba} ${campo}`);
+    ocultos += cheias.length;
+    conf.anotar('L03', `${lugar(aba, aba.pos[campo])} coluna inteira (${nomes} de ${cheias.length} parecem nome de pessoa)`);
+  }
+  /** Texto que o cálculo ou a tela usam, sem dado pessoal: o que o auditor acha vira vazio. */
+  const limpo = (aba, l, campo) => {
+    const t = texto(l.v(campo));
+    return inteiras.has(`${aba.aba} ${campo}`) || apontar(aba, l, campo, dadosPessoais(t, { nome: true })) ? '' : t;
+  };
+  /** Da instalação com nome ou contato junto fica só o número (onze dígitos aqui são instalação, não CPF). */
+  const instalacao = (l) => {
+    const t = texto(l.v('instalacao'));
+    return apontar(C, l, 'instalacao', dadosPessoais(t, { nome: true }).filter((x) => x !== 'CPF')) ? t.match(/\d[\d./-]*/)[0] : t;
+  };
+
+  const usinas = [], porId = new Map(), porNome = new Map(); // id e nome no arquivo → id no app
+  const usados = new Set(linhasUsina.map((l) => identificador(l.v('id'))));
+  const idNeutro = () => { let k = usinas.length + 1; while (usados.has(`usina-${k}`)) k++; usados.add(`usina-${k}`); return `usina-${k}`; };
   for (const l of linhasUsina) {
-    const codigo = identificador(l.v('id')), nome = identificador(l.v('nome')) || codigo;
-    if (codigo ? porId.has(codigo) : porNome.has(semAcento(nome))) { conf.anotar('P02', `${nome}:`, l.n); continue; }
-    const id = CODIGO.test(codigo) ? codigo : `usina-${usinas.length + 1}`;
-    if (codigo) porId.set(codigo, id);
-    porNome.set(semAcento(nome), id);
-    // previsão: do mês seguinte à competência em diante, até o primeiro mês vazio
-    const previsao = [];
-    for (let k = 1; ; k++) {
-      const c = U.meses.find((x) => x.t === mes0 + k), x = c ? doMes(U, l, c) : null;
-      if (x === null) break;
-      previsao.push(x);
+    const codigo = identificador(l.v('id')), nome = identificador(l.v('nome')), chave = semAcento(nome || codigo);
+    const anterior = codigo ? porId.get(codigo) : porNome.get(chave), dono = titular(U, l);
+    if (dono.fisica || anterior === FISICA) {
+      deFora(U, l, dono.fisica || 'mesma usina');
+      if (codigo) porId.set(codigo, FISICA);
+      porNome.set(chave, FISICA);
+      continue;
     }
+    if (anterior) { conf.anotar('P02', `${usinas.find((u) => u.id === anterior).nome}:`, l.n); continue; }
+    const codigoLimpo = !nome || CODIGO.test(codigo) ? limpo(U, l, 'id') : '';
+    const id = CODIGO.test(codigoLimpo) ? codigoLimpo : idNeutro();
+    if (codigo) porId.set(codigo, id);
+    porNome.set(chave, id);
+    const previsao = doArquivo.previsao(l), faturaUsina = doArquivo.fatura(l, numero);
     usinas.push({
-      id, nome, distribuidora: texto(l.v('distribuidora')), cliente: texto(l.v('cliente')),
+      id, nome: (nome ? limpo(U, l, 'nome') : codigoLimpo) || `Usina ${usinas.length + 1}`, distribuidora: limpo(U, l, 'distribuidora'), cliente: limpo(U, l, 'cliente'),
       contratadaKwhMes: numero(U, l, 'contratadaKwhMes'), geradaMediaKwh: numero(U, l, 'geradaMediaKwh'), injetadaMediaKwh: numero(U, l, 'injetadaMediaKwh'),
-      periodoMedia: texto(l.v('periodoMedia')), potenciaKw: numero(U, l, 'potenciaKw'), modalidade: texto(l.v('modalidade')), titularCnpjRaiz: texto(l.v('titularCnpjRaiz')),
-      injetadaPrevistaKwh: previsao,
-      ...(texto(l.v('faturaMeses')) !== '' ? { faturaUsina: { meses: numero(U, l, 'faturaMeses'), periodo: numero(U, l, 'faturaPeriodo' in U.pos ? 'faturaPeriodo' : 'faturaMeses') } } : {}),
+      periodoMedia: limpo(U, l, 'periodoMedia'), potenciaKw: numero(U, l, 'potenciaKw'), modalidade: limpo(U, l, 'modalidade'), titularCnpjRaiz: dono.raiz,
+      ...(previsao ? { injetadaPrevistaKwh: previsao } : {}), ...(faturaUsina ? { faturaUsina } : {}),
     });
   }
 
-  // histórico: do mês mais antigo ao mais recente, até a competência; vazio = mês sem fatura
-  const mesesHist = C.meses.filter((x) => x.t <= mes0).sort((x, y) => x.t - y.t);
-  const linhasUc = identificadas(C, (l) => { const v = identificador(l.v('instalacao')); return /\d/.test(v) ? v : ''; });
-  const ucs = linhasUc.map((l) => {
-    const ref = texto(l.v('usinaId'));
-    const historico = mesesHist.map((c) => doMes(C, l, c));
+  const lidas = linhasUc.map((l) => {
+    const ref = texto(l.v('usinaId')), usina = porId.get(ref) ?? porNome.get(semAcento(ref)), dono = titular(C, l), pctAtual = numero(C, l, 'pctAtual');
+    if (dono.fisica || usina === FISICA) { deFora(C, l, dono.fisica || 'usina de pessoa física'); return { fora: true, usinaId: usina, pctAtual }; }
+    const historico = doArquivo.historico(l);
     return {
-      instalacao: texto(l.v('instalacao')), apelido: texto(l.v('apelido')), usinaId: !ref ? null : porId.get(ref) ?? porNome.get(semAcento(ref)) ?? ref,
-      pctAtual: numero(C, l, 'pctAtual'), saldoKwh: numero(C, l, 'saldoKwh'), compensavelKwhMes: numero(C, l, 'compensavelKwhMes'), distribuidora: texto(l.v('distribuidora')),
-      ativa: simNao(l, 'ativa', true), temFatura: simNao(l, 'temFatura', true), subgrupo: texto(l.v('subgrupo')), tarifaRsKwh: numero(C, l, 'tarifaRsKwh'),
-      fixaZero: simNao(l, 'fixaZero', false), titularCnpjRaiz: texto(l.v('titularCnpjRaiz')),
-      ...(historico.some((x) => x != null) ? { historicoCompensavelKwh: historico } : {}),
+      instalacao: instalacao(l), apelido: limpo(C, l, 'apelido'), usinaId: !ref ? null : usina ?? (limpo(C, l, 'usinaId') || 'usina sem cadastro'),
+      pctAtual, saldoKwh: numero(C, l, 'saldoKwh'), compensavelKwhMes: numero(C, l, 'compensavelKwhMes'), distribuidora: limpo(C, l, 'distribuidora'),
+      ativa: simNao(l, 'ativa', true), temFatura: simNao(l, 'temFatura', true), subgrupo: limpo(C, l, 'subgrupo'), tarifaRsKwh: numero(C, l, 'tarifaRsKwh'),
+      fixaZero: simNao(l, 'fixaZero', false), titularCnpjRaiz: dono.raiz, ...(historico ? { historicoCompensavelKwh: historico } : {}),
     };
   });
-  if (!usinas.length || !ucs.length) throw new Error(`a aba "${usinas.length ? 'UCs' : 'Usinas'}" não tem nenhuma ${usinas.length ? 'UC' : 'usina'} preenchida`);
-  // rateio em fração (0 a 1) → percentual, usina por usina
-  for (const { id } of usinas) {
-    const g = ucs.filter((l) => l.usinaId === id);
+  // rateio em fração (0 a 1) → percentual, usina por usina, ainda com as UCs que ficam de fora
+  for (const { id } of doArquivo.fracao ? usinas : []) {
+    const g = lidas.filter((l) => l.usinaId === id);
     const soma = g.reduce((a, l) => a + l.pctAtual, 0);
     if (soma > 0 && soma <= 1.0001) g.forEach((l) => (l.pctAtual *= 100));
+  }
+  const ucs = lidas.filter((l) => !l.fora);
+  if (!usinas.length || !ucs.length) {
+    const [aba, uma] = usinas.length ? ['UCs', 'UC'] : ['Usinas', 'usina'];
+    throw new Error(fisicas ? `nenhuma ${uma} de empresa na aba "${aba}": titular pessoa física fica fora do cálculo (LGPD)` : `a aba "${aba}" não tem nenhuma ${uma} preenchida`);
   }
 
   for (const [aba, linhas, exigidas] of [[U, linhasUsina, ESSENCIAIS_USINA], [C, linhasUc, ESSENCIAIS_UC]]) {
     // grupo com alternativa (nome ou id) fica de fora: basta um dos dois preenchido
-    for (const [campo, alternativa] of exigidas) if (!alternativa && linhas.every((l) => texto(l.v(campo)) === '')) conf.anotar('P06', lugar(aba, aba.pos[campo]));
+    for (const [campo, alternativa] of exigidas) if (!alternativa && campo in aba.pos && linhas.every((l) => texto(l.v(campo)) === '')) conf.anotar('P06', lugar(aba, aba.pos[campo]));
+    aba.pessoais.forEach((coluna) => conf.anotar('L02', `${aba.aba}:`, null, coluna));
     aba.semUso.forEach((x) => conf.anotar('P07', `${x.aba}:`, null, x.coluna));
   }
-  return { usinas, ucs, conferencia: conf.itens(`${usinas.length} usinas e ${ucs.length} UCs`) };
+  const total = ucs.length, comCnpj = ucs.filter((u) => u.titularCnpjRaiz).length;
+  if (comCnpj < total) conf.anotar('L04', comCnpj ? `${total - comCnpj} de ${total} UCs sem CPF nem CNPJ` : 'a planilha não traz CPF nem CNPJ das UCs');
+  return {
+    usinas, ucs,
+    conferencia: conf.itens({ L: comCnpj === total ? `CNPJ nas ${total} UCs` : `${usinas.length} usinas e ${total} UCs conferidas`, P: `${usinas.length} usinas e ${total} UCs` }),
+    auditoria: { colunas: U.pessoais.length + C.pessoais.length, ocultos, fisicas, titularConferido: comCnpj, ucs: total },
+  };
+}
+
+/**
+ * Abas "Usinas" e "UCs" como matriz de células (linha i = linha i + 1 do Excel) → usinas e UCs da entrada do motor.
+ * Sem coluna essencial lança ErroPlanilha: melhor não importar do que calcular com zero.
+ * @param {{ usinas: any[][], ucs: any[][] }} abas
+ * @param {string} competencia AAAA-MM
+ * @returns {{ usinas: any[], ucs: any[], conferencia: any[], auditoria: Record<string, number> }}
+ */
+export function lerPlanilha({ usinas: matrizUsinas, ucs: matrizUcs }, competencia) {
+  const U = abrirAba('Usinas', matrizUsinas, COLUNAS_USINA, 'injetada prevista');
+  const C = abrirAba('UCs', matrizUcs, COLUNAS_UC, 'consumo');
+  const faltas = [...U.faltas(ESSENCIAIS_USINA), ...C.faltas(ESSENCIAIS_UC)];
+  if (faltas.length) throw new ErroPlanilha(faltas, [...U.semUso, ...C.semUso]);
+  const mes0 = mesIdx(competencia), conf = novaConferencia(['linha', 'linhas']);
+  /** Coluna mês a mês: null = mês vazio (ou que não é número, apontado). */
+  const doMes = (aba, l, { i }) => {
+    const v = l.cel[i], x = texto(v) === '' ? null : lerNumero(v);
+    if (x === null && texto(v) !== '') conf.anotar('P04', `${aba.aba}, ${aba.titulo(i)}:`, l.n, texto(v));
+    return x;
+  };
+  const mesesHist = C.meses.filter((x) => x.t <= mes0).sort((x, y) => x.t - y.t);
+  return montar(U, C, conf, {
+    /** Do mês seguinte à competência em diante, até o primeiro mês vazio. */
+    previsao(l) {
+      const v = [];
+      for (let k = 1; ; k++) {
+        const c = U.meses.find((x) => x.t === mes0 + k), x = c ? doMes(U, l, c) : null;
+        if (x === null) return v;
+        v.push(x);
+      }
+    },
+    /** Do mês mais antigo ao mais recente, até a competência; vazio = mês sem fatura. */
+    historico(l) {
+      const v = mesesHist.map((c) => doMes(C, l, c));
+      return v.some((x) => x != null) ? v : null;
+    },
+    fatura: (l, numero) => (texto(l.v('faturaMeses')) === '' ? null : { meses: numero(U, l, 'faturaMeses'), periodo: numero(U, l, 'faturaPeriodo' in U.pos ? 'faturaPeriodo' : 'faturaMeses') }),
+    fracao: true,
+  });
 }
 
 /** Excel → abas Usinas e UCs como matriz de células, linha i = linha i + 1 do Excel. Erro (#N/A) e fórmula sem valor
@@ -242,11 +358,30 @@ export function abrirExcel(XLSX, bytes) {
   return { usinas: matriz(nomes.usinas), ucs: matriz(nomes.ucs) };
 }
 
-/** JSON de entrada (usinas, ucs, params) ou o que o app exporta (resultado com a `entrada` dentro). */
+/** JSON de entrada (usinas, ucs, params) ou o que o app exporta (resultado com a `entrada` dentro). Passa pela mesma
+ *  auditoria da planilha: entram os campos do cálculo e o que a auditoria anterior já tinha apontado, mais nada.
+ *  @returns {{ competencia?: string, usinas: any[], ucs: any[], params: Record<string, unknown>, conferencia: any[], auditoria: Record<string, number> }} */
 export function lerJson(conteudo) {
   let j;
   try { j = JSON.parse(conteudo); } catch { throw new Error('o arquivo não é um JSON válido'); }
   const e = j?.entrada ?? j;
-  if (!e?.usinas?.length || !e?.ucs?.length) throw new Error('o JSON não traz as usinas e UCs de entrada: exporte de novo em Exportar › JSON');
-  return e;
+  const itens = (v) => (Array.isArray(v) ? v : []);
+  if (!itens(e?.usinas).length || !itens(e?.ucs).length) throw new Error('o JSON não traz as usinas e UCs de entrada: exporte de novo em Exportar › JSON');
+  const serie = (v) => (Array.isArray(v) ? v.map((x) => (x === null ? null : lerNumero(x) ?? 0)) : null);
+  const lida = montar(
+    abrirLista('Usinas', e.usinas, COLUNAS_USINA, ['injetadaPrevistaKwh', 'faturaUsina']),
+    abrirLista('UCs', e.ucs, COLUNAS_UC, ['historicoCompensavelKwh']),
+    novaConferencia(['item', 'itens'], itens(e.conferencia).filter((x) => x && typeof x === 'object')),
+    {
+      previsao: (l) => serie(l.cel.injetadaPrevistaKwh),
+      historico: (l) => serie(l.cel.historicoCompensavelKwh),
+      fatura: (l) => (l.cel.faturaUsina ? { meses: lerNumero(l.cel.faturaUsina.meses) ?? 0, periodo: lerNumero(l.cel.faturaUsina.periodo) ?? 0 } : null),
+      fracao: false,
+    },
+  );
+  for (const k of ['colunas', 'ocultos', 'fisicas']) lida.auditoria[k] += Math.max(0, Math.trunc(Number(e.auditoria?.[k])) || 0);
+  return {
+    ...(/^\d{4}-(0[1-9]|1[0-2])$/.test(e.competencia) ? { competencia: e.competencia } : {}), ...lida,
+    params: Object.fromEntries(Object.entries(e.params ?? {}).filter(([k, v]) => typeof v === 'number' || typeof v === 'boolean' || (k === 'metodo' && /^[a-z]+$/.test(v)))),
+  };
 }

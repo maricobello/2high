@@ -32,6 +32,32 @@ Sai em `desktop/dist/RateioGD.exe`. Precisa do Rust com o alvo `x86_64-pc-window
 - A página tem uma política de segurança (CSP em `pagina.ts`) que faz o próprio navegador barrar
   qualquer envio para fora do endereço que a entregou.
 
+## LGPD
+
+O auditor (`public/rateio-gd/lgpd.js`) passa em tudo o que a planilha ou o JSON traz, antes do cálculo.
+O resultado fica no cartão "Auditoria LGPD" e na lista da aba Validação:
+
+| O que acha | O que faz | Código |
+|---|---|---|
+| Coluna de dado pessoal (CPF, e-mail, telefone, endereço, titular, responsável…) | descarta na leitura; de CPF/CNPJ fica só a raiz do CNPJ | L02 |
+| CPF, e-mail, telefone ou nome de pessoa num texto usado (apelido, usina…) | apaga o texto | L03 |
+| UC ou usina de pessoa física (CPF, ou nome de pessoa no titular sem CNPJ) | tira do cálculo e aponta como erro, com a linha | L01 |
+| UC sem CPF nem CNPJ | calcula, com o titular "por conferir" | L04 |
+
+Base: dado pessoal é o de **pessoa natural** (Lei 13.709/2018, art. 5º, I) e só entra o necessário ao
+cálculo (art. 6º, III). Para a [ANPD](https://www.gov.br/anpd/pt-br/perguntas-frequentes.pdf), dado de
+pessoa jurídica fica fora da lei.
+
+O que o auditor **não** garante, e por isso a palavra final é do encarregado de dados (DPO) da empresa:
+
+- Nome de pessoa é reconhecido por lista: os comuns são pegos, um nome raro pode passar.
+- CNPJ de MEI ou de empresário individual é de uma pessoa, e o número não mostra isso.
+- Dado de empresa fica fora da LGPD, mas pode ser sigiloso por contrato.
+
+`desktop/teste-lgpd.mjs` prova tudo isso a cada versão, no Windows, com dado pessoal falso: nada na tela,
+nos arquivos exportados, na memória, na rede, no endereço, no armazenamento nem no disco do navegador. O
+resultado sai em `teste-windows.txt`, na release.
+
 ## Limites
 
 - Sem o conector do Claude (MCP) e sem login: precisam do servidor.

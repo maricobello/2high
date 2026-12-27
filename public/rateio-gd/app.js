@@ -5,7 +5,9 @@ import init, { calcularRateio, gerarDemo, paramsPadrao, versao } from './pkg/rat
 import { curvaAgressoras, TARIFA_MIN, TARIFA_MAX, TARIFA_FATOR } from './agressoras.js';
 import { parecerExecutivo } from './parecer.js';
 import { buscar, indiceBusca } from './busca.js';
-import { abrirExcel, lerJson, lerPlanilha, mesBR, semAcento } from './planilha.js';
+import { nomeSeguro } from './lgpd.js';
+import { abrirExcel, lerJson, lerPlanilha, mesBR } from './planilha.js';
+import { semAcento } from './texto.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -986,16 +988,26 @@ function situacaoCurta(t = '') {
   return esc(curto ? curto[1] : t);
 }
 const linhaVal = (v) => `<tr><td class="mono">${v.codigo}${v.fonte ? ajuda(`Fundamento: ${v.fonte}`) : ''}</td><td><b>${esc(v.descricao)}</b></td><td>${sevPill(v.severidade)}</td><td class="wrap">${esc(v.detalhe)}</td></tr>`;
+/** Auditoria LGPD do arquivo importado: o que foi achado e tirado na leitura (planilha.js), e onde os dados estão.
+ *  Sem CNPJ não dá para dizer que a UC é de empresa: o selo só fica verde com todos os titulares conferidos. */
+function cardLgpd() {
+  const a = state.entrada.auditoria;
+  if (!importada() || !a) return '';
+  const semTitular = a.ucs - a.titularConferido;
+  const campos = [['Colunas descartadas', nf0.format(a.colunas)], ['Textos apagados', nf0.format(a.ocultos)], ['Pessoa física fora', nf0.format(a.fisicas)], ['UCs com CNPJ', `${nf0.format(a.titularConferido)} de ${nf0.format(a.ucs)}`], ['Gravação', 'Nenhuma, só na memória']];
+  return `<div class="card"><div class="card-h"><h2>Auditoria LGPD${ajuda('A LGPD protege dado de pessoa natural (Lei 13.709/2018, art. 5º, I); dado só de empresa fica fora dela. O auditor procura CPF, e-mail, telefone e nome de pessoa em tudo o que o arquivo traz e tira antes do cálculo. UC sem CNPJ na planilha fica com o titular por conferir. Nome é por lista e um menos comum pode escapar: a palavra final é do encarregado de dados da empresa.')}</h2><span class="pill ${semTitular ? 'info' : 'ok'}">${semTitular ? `i Titular por conferir em ${nf0.format(semTitular)} ${semTitular === 1 ? 'UC' : 'UCs'}` : '✓ Nenhum dado pessoal identificado em uso'}</span><div class="right"><button class="btn sm" id="btnApagar" title="Tira a planilha da memória e volta à carteira simulada">Apagar agora</button></div></div><div class="card-b"><div class="kv-linha">${campos.map(([k, v]) => `<span><small>${k}</small><b>${v}</b></span>`).join('')}</div></div></div>`;
+}
 function validacao(el) {
   const r = state.res;
   const n = (sev) => r.validacoes.filter((v) => v.severidade === sev).length;
-  el.innerHTML = `<div class="kpis">
+  el.innerHTML = `${cardLgpd()}<div class="kpis">
     ${kpi('Erros', nf0.format(n('erro')), n('erro') ? 'bloqueia o envio' : '', null, n('erro') ? 'critico' : '')}
     ${kpi('Alertas', nf0.format(n('alerta')), '', null, n('alerta') ? 'alerta' : '')}
     ${kpi('OK', nf0.format(n('ok')), `de ${nf0.format(r.validacoes.length)}`)}
   </div>
   <div class="card"><div class="card-h"><h2>Validação${ajuda('Critério de pronto: 0 erro; cada alerta explicado. Fundamentos extraídos das normas (Lei 14.300/2022 e REN ANEEL 1.000/2021 com a REN 1.059/2023); conferir no texto integral antes de usar em contestação. Passe o mouse no ⓘ de cada linha para ver o fundamento.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Código</th><th>Verificação</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>${r.validacoes.filter((v) => v.severidade !== 'ok').map(linhaVal).join('')}</tbody></table></div>
   ${n('ok') ? `<details class="card-b"><summary>${nf0.format(n('ok'))} OK</summary><table class="grid"><tbody>${r.validacoes.filter((v) => v.severidade === 'ok').map(linhaVal).join('')}</tbody></table></details>` : ''}</div>`;
+  if ($('#btnApagar', el)) $('#btnApagar', el).onclick = apagarImportada;
 }
 
 // ---------------------------------------------------------------- cadastros duplicados na base
@@ -1098,7 +1110,7 @@ function dados(el) {
     ${campo('mesesAteVigencia', 'Meses até valer', 1, 'Meses até o novo rateio valer. REN 1.000: ciclo seguinte ao pedido')}
     ${campo('reincluirSaldoMeses', 'Reincluir 0% até meses', 1, 'Reincluir UC 0% com saldo até N meses de energia consumida; 0 = desligado')}
   </div></div>
-  <div class="card"><div class="card-h"><h2>Importar${ajuda('Fonte única: export da base + base de faturas + tabela de contratos. Excel com as abas Usinas e UCs (baixe o modelo) ou JSON do contrato de dados. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
+  <div class="card"><div class="card-h"><h2>Importar${ajuda('Fonte única: export da base + base de faturas + tabela de contratos. Excel com as abas Usinas e UCs (baixe o modelo) ou JSON do contrato de dados. O auditor LGPD tira dado pessoal antes do cálculo. Fica só na memória: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
     <div class="drop" id="drop"><b>Arraste o arquivo</b> ou <a href="#" id="pick">escolha</a> <span class="note">· Excel ou JSON</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="btnModelo" title="${esc(MODELO)}">⇩ Modelo Excel</button><button class="btn" id="btnDemo" title="Recarregar dados fictícios">↻ Fictícios</button><label class="note" style="display:flex;align-items:center;gap:6px">semente <input type="number" id="seed" value="${state.seed}" style="width:70px" class="btn sm"></label></div>
   </div></div></div>`;
@@ -1123,7 +1135,7 @@ function dados(el) {
 
 // ---------------------------------------------------------------- importação
 async function importar(file) {
-  const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise };
+  const antes = { entrada: state.entrada, fonte: state.fonte, arquivo: state.arquivo, analise: state.analise }, arquivo = nomeSeguro(file.name);
   try {
     const { competencia, params } = state.entrada;
     let lida;
@@ -1135,13 +1147,13 @@ async function importar(file) {
     const entrada = { competencia, ...lida, params: { ...params, ...(lida.params || {}) } };
     const avisos = (entrada.conferencia || []).filter((c) => c.severidade === 'erro' || c.severidade === 'alerta').length;
     state.entrada = entrada;
-    Object.assign(state, { fonte: 'arquivo', arquivo: file.name });
+    Object.assign(state, { fonte: 'arquivo', arquivo });
     state.analise = { ...state.analise, usina: '', page: 0 };
-    recalcular(`${file.name}: ${nf0.format(entrada.usinas.length)} usinas, ${nf0.format(entrada.ucs.length)} linhas de UC${avisos ? ` · ${avisos} ${avisos === 1 ? 'aviso' : 'avisos'} da planilha em Atenção` : ''}`);
+    recalcular(`${arquivo}: ${nf0.format(entrada.usinas.length)} usinas, ${nf0.format(entrada.ucs.length)} linhas de UC${avisos ? ` · ${avisos} ${avisos === 1 ? 'aviso' : 'avisos'} da planilha em Atenção` : ''}`);
     location.hash = '#/rateio/visao';
   } catch (err) {
     if (state.entrada !== antes.entrada) { Object.assign(state, antes); recalcular(); }
-    abrirRecusa(file.name, err);
+    abrirRecusa(arquivo, err);
   }
 }
 /** Arquivo recusado: o que faltou e como resolver. Fica na tela até fechar; os dados de antes continuam. */
@@ -1409,7 +1421,7 @@ async function carregarAferi(comp, params, valido = () => true) {
     if (!j.entrada || !j.entrada.ucs.length) { state.banco = state.fonte === 'base' && state.banco ? { ...state.banco, disponiveis: j.disponiveis } : j; return false; }
     state.banco = j;
     state.entrada = { ...j.entrada, competencia: comp, params: params || state.entrada?.params || JSON.parse(paramsPadrao()) };
-    state.fonte = 'base';
+    Object.assign(state, { fonte: 'base', arquivo: '' });
     return true;
   } catch (e) {
     if (!vale()) return null;
@@ -1431,6 +1443,7 @@ async function trocarEmpresa(e) {
   if (coletando) { toast('Aguarde o rateio terminar para trocar de empresa.'); $('#empresa').value = state.empresa; return; }
   state.empresa = e;
   try { localStorage.setItem('rgd-empresa', e); } catch { /* sem armazenamento */ }
+  if (importada()) return apagarImportada();
   const ok = await comCarga($('#content'), `Montando a carteira da ${nomeEmpresa(e)}…`, async (passo) => {
     const lido = await carregarAferi(state.entrada.competencia, state.entrada.params);
     if (lido === null || state.empresa !== e) return null; // outra empresa foi escolhida no meio
@@ -1447,6 +1460,8 @@ async function trocarEmpresa(e) {
 async function carregarCiclos() {
   try { state.ciclos = (await api('/api/admin/rateio-gd/ciclos')).ciclos; } catch (e) { state.ciclos = { erro: e.message }; }
 }
+/** Sai da planilha importada. Recarregar a página é o que não deixa nada dela na memória (busca, índices, desenho, motor). */
+const apagarImportada = () => location.reload();
 /** Planilha importada na tela: qual é, onde fica e como sair dela. */
 const cardImportada = () => `<div class="card"><div class="card-h"><h2>Dados${ajuda('A planilha fica só na memória desta janela: nada é gravado nem enviado, e some ao fechar.')}</h2></div><div class="card-b stack">
     <div class="kv-linha"><span><small>Planilha</small><b>${esc(state.arquivo)}</b></span><span><small>Usinas</small><b>${nf0.format(state.entrada.usinas.length)}</b></span><span><small>UCs</small><b>${nf0.format(state.entrada.ucs.length)}</b></span><span><small>Gravação</small><b>Nenhuma, só na memória</b></span></div>
@@ -1474,8 +1489,8 @@ function cardAferi() {
 }
 function ligarCardAferi(el) {
   $$('[data-comp]', el).forEach((a) => (a.onclick = async (e) => { e.preventDefault(); if (await carregarAferi(a.dataset.comp)) recalcular(`Foto ${compBR(a.dataset.comp)} da base`); }));
+  if (importada()) { $('#btnRecarregarBase', el).onclick = apagarImportada; return; }
   $('#btnRecarregarBase', el).onclick = async () => { if (await carregarAferi(state.entrada.competencia)) recalcular('Dados da base recarregados'); else { toast('Sem UCs da base guardadas para esta competência.'); render(); } };
-  if (importada()) return;
   $('#btnColetar2', el).onclick = coletarAgora;
   $('#btnSalvar2', el).onclick = salvarRateio;
 }
