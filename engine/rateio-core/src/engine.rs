@@ -100,6 +100,33 @@ pub(crate) fn mesma_distribuidora(uc: &str, usina: &str) -> bool {
     a.is_empty() || b.is_empty() || a == b
 }
 
+/// Quem cada usina pode atender, pelo titular (CNPJ raiz). Sem o CNPJ de um dos lados não dá para conferir: atende.
+struct Titulares {
+    /// Dona de usina compartilhada ou EMUC → titulares das UCs que as usinas dela já atendem.
+    socios: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Titulares {
+    fn de(e: &Entrada) -> Self {
+        let dona: BTreeMap<&str, &str> =
+            e.usinas.iter().filter(|u| u.compartilha()).map(|u| (u.id.as_str(), u.titular_cnpj_raiz.trim())).collect();
+        let mut socios: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for uc in e.ucs.iter().filter(|u| !u.titular_cnpj_raiz.trim().is_empty()) {
+            if let Some(d) = uc.usina_id.as_deref().and_then(|id| dona.get(id)) {
+                socios.entry(d.to_string()).or_default().insert(uc.titular_cnpj_raiz.trim().to_string());
+            }
+        }
+        Titulares { socios }
+    }
+
+    /// No autoconsumo remoto, só o titular da usina. Na geração compartilhada e no EMUC (Lei 14.300/2022, art. 1º), também
+    /// quem as usinas da mesma dona já atendem: os outros não são do consórcio.
+    fn atende(&self, usina: &Usina, titular: &str) -> bool {
+        let (dona, t) = (usina.titular_cnpj_raiz.trim(), titular.trim());
+        dona.is_empty() || t.is_empty() || t == dona || (usina.compartilha() && self.socios.get(dona).is_none_or(|s| s.contains(t)))
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Membro {
     uc: Uc,
@@ -355,6 +382,7 @@ pub fn calcular(original: &Entrada) -> Resultado {
     };
     let p = &e.params;
     let ctx = Ctx { p, usinas: &e.usinas };
+    let titulares = Titulares::de(e);
 
     // ---------- 0. normalização
     let mut ucs: Vec<Uc> = e.ucs.clone();
@@ -640,17 +668,12 @@ pub fn calcular(original: &Entrada) -> Resultado {
                 continue;
             }
             let Some(cands) = pool.get_mut(&key) else { continue };
-            // mesma concessão (chave do pool), nunca volta à usina de origem e, no autoconsumo
-            // remoto, mesmo titular (CNPJ raiz) quando os dois lados informam
-            let tit = usina.titular_cnpj_raiz.trim();
+            // mesma concessão (chave do pool), nunca volta à usina de origem e de um titular que ela atende
             let elegiveis: Vec<usize> = (0..cands.len())
                 // a mesma UC pode estar em dois pools (ex.: 0% numa usina e nova na base): entra numa só
                 .filter(|&k| !ja_alocadas.contains(&cands[k].uc.instalacao))
                 .filter(|&k| cands[k].origem.as_deref() != Some(usina.id.as_str()))
-                .filter(|&k| {
-                    let tu = cands[k].uc.titular_cnpj_raiz.trim();
-                    tit.is_empty() || tu.is_empty() || tu == tit
-                })
+                .filter(|&k| titulares.atende(usina, &cands[k].uc.titular_cnpj_raiz))
                 .collect();
             if elegiveis.is_empty() {
                 continue;
@@ -759,7 +782,6 @@ pub fn calcular(original: &Entrada) -> Resultado {
             let atual = soma_h(&membros[&rec.id]);
             let falta = p.carga_minima * c - atual;
             let folga = teto * c - atual;
-            let tit = rec.titular_cnpj_raiz.trim();
             // melhor candidata entre todas as doadoras: a maior que caiba na falta; senão a menor que caiba no teto
             let mut melhor: Option<(usize, usize, f64, u8)> = None; // (doadora, índice, h, classe de estabilidade)
             for (id_, doa) in e.usinas.iter().enumerate() {
@@ -774,10 +796,10 @@ pub fn calcular(original: &Entrada) -> Resultado {
                 }
                 for (k, m) in membros[&doa.id].iter().enumerate() {
                     let h = m.uc.compensavel_kwh_mes;
-                    // autoconsumo remoto: o titular que conta é o da UC (o da doadora, se a UC não informa)
+                    // o titular que conta é o da UC (o da doadora, se a UC não informa)
                     let tu = m.uc.titular_cnpj_raiz.trim();
                     let tu = if tu.is_empty() { dt } else { tu };
-                    let livre = (tit.is_empty() || tu.is_empty() || tu == tit)
+                    let livre = titulares.atende(rec, tu)
                         && m.uc.saldo_kwh <= EPS
                         && m.origem == Origem::Permanece
                         && !multi.contains(&m.uc.instalacao)
@@ -856,7 +878,6 @@ pub fn calcular(original: &Entrada) -> Resultado {
             let c = usina.contratada_kwh_mes;
             let teto = if performance(usina) + EPS < p.performance_minima { p.carga_minima } else { p.carga_alvo_max };
             let Some(cands) = pool_saldo.get_mut(&concessao(usina)) else { continue };
-            let tit = usina.titular_cnpj_raiz.trim().to_string();
             let mut k = 0;
             while k < cands.len() {
                 let atual = soma_h(&membros[&usina.id]);
@@ -864,8 +885,7 @@ pub fn calcular(original: &Entrada) -> Resultado {
                     break;
                 }
                 let uc = &cands[k];
-                let tu = uc.titular_cnpj_raiz.trim();
-                let livre = !ja_alocadas.contains(&uc.instalacao) && (tit.is_empty() || tu.is_empty() || tu == tit);
+                let livre = !ja_alocadas.contains(&uc.instalacao) && titulares.atende(usina, &uc.titular_cnpj_raiz);
                 if livre && atual + uc.compensavel_kwh_mes <= teto * c + EPS {
                     let uc = cands.remove(k);
                     ja_alocadas.insert(uc.instalacao.clone());

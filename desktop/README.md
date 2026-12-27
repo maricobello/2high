@@ -17,6 +17,7 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
    renomear aba nem coluna.
 2. A planilha das usinas, porque o export não traz contrato nem geração. Na primeira vez o app a monta com as
    usinas do export; falta preencher contratada, gerada média e, se tiver, a tarifa. Nas seguintes, importe os dois juntos.
+   Com as colunas CNPJ e Modalidade, o app confere se cada UC é do titular da usina (V13); sem elas, diz que não conferiu.
    Coluna com MWh no título é convertida para kWh (P17). Valor em MWh sem dizer no título é apontado como erro (P18).
    Título que o app não conhece: ele mostra as colunas do arquivo, a pessoa diz qual é, e fica anotado (P19).
 3. A base de faturas do mês, se quiser que as UCs novas entrem sozinhas para completar a carga: pode ir junto, com uma

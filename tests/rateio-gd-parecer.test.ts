@@ -78,6 +78,11 @@ describe("parecer: ressalvas e casos vazios", () => {
     expect(p.kpis[3].valor).toBe("Com ressalvas");
     expect(p.kpis[3].apoio).toBe("V18");
   });
+  it("beneficiária de outro titular sem a modalidade da usina (V13) é ressalva: a distribuidora pode recusar", () => {
+    const r2 = { ...r, validacoes: [{ codigo: "V13", severidade: "alerta", descricao: "x", detalhe: "" }] };
+    expect(parecerExecutivo(r2, curvaAgressoras(r2)).kpis[3]).toMatchObject({ valor: "Com ressalvas", apoio: "V13" });
+  });
+
   it("alerta da planilha importada (linha de fora, situação desconhecida) também é ressalva; informação não", () => {
     const daPlanilha = [
       { codigo: "P03", severidade: "alerta", descricao: "x", detalhe: "" },

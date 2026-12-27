@@ -23,8 +23,8 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
   const p = r.params;
   const t = c.total;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro');
-  // alertas que pesam no envio: GD III (V14), concessão não conferida (V18) e planilha importada com ressalva (P…)
-  const ressalvas = r.validacoes.filter((v) => v.severidade === 'alerta' && /^(V14|V18|P\d\d)$/.test(v.codigo));
+  // alertas que pesam no envio: outro titular (V13), GD III (V14), concessão não conferida (V18) e planilha importada com ressalva (P…)
+  const ressalvas = r.validacoes.filter((v) => v.severidade === 'alerta' && /^(V13|V14|V18|P\d\d)$/.test(v.codigo));
   const minimo = p.cargaMinima ?? 0.9;
   const abaixoCarga = r.usinas.filter((u) => u.contratadaKwhMes > 0 && u.cargaNova + TOL_CARGA < minimo);
   const baixaPerf = r.usinas.filter((u) => u.abaixoPerformance);
@@ -69,7 +69,7 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
       unidade: '',
       apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? ressalvas.map((v) => v.codigo).join(' · ') : 'sem erros',
       tom: erros.length ? 'critico' : ressalvas.length ? 'atencao' : 'bom',
-      ajuda: 'Pronto para protocolar: sem erro de validação. Ressalvas = concessão não conferida (V18), GD III (V14) ou planilha importada com aviso (P).',
+      ajuda: 'Pronto para protocolar: sem erro de validação. Ressalvas = beneficiária de outro titular (V13), GD III (V14), concessão não conferida (V18) ou planilha importada com aviso (P).',
     },
   ];
 

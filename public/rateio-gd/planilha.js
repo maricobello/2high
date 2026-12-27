@@ -317,6 +317,9 @@ function novaConferencia([linha, linhas], anteriores = []) {
 const SIM = /^(s|sim|true|verdadeiro|1|x|ok|ativ[ao]|normal|regular|ligad[ao]|em operacao)\b/;
 const NAO = /^(n|nao|false|falso|0|inativ[ao]|desativad[ao]|cancelad[ao]|encerrad[ao]|desligad[ao]|cortad[ao]|suspens[ao]|baixad[ao])\b/;
 /** Id, nome ou instalação; erro do Excel e fórmula sem valor não identificam nada. */
+/** Modalidade nos nomes que o motor compara; a que o app não conhece fica como está, e o motor diz que não deu para conferir. */
+const MODALIDADES = [[/remoto/, 'autoconsumo_remoto'], [/compartilhada|consorcio|cooperativa/, 'compartilhada'], [/emuc|multiplas/, 'emuc']];
+const modalidadeDe = (t) => MODALIDADES.find(([re]) => re.test(semAcento(t)))?.[1] ?? t;
 const identificador = (v) => (/^(=|#(n\/[ad]|[\p{L}\d/_]+[!?]|erro|getting_data)$)/iu.test(texto(v)) ? '' : texto(v));
 /** Nome de usina sem o número que a base põe na frente ("#12 - ALFA … UFV CEDRO"). */
 const semNumero = (nome) => nome.replace(/^#\s*\d+\s*[-–—]\s*/, '');
@@ -475,7 +478,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
     usinas.push({
       id, nome: (nome ? semNumero(limpo(l, 'nome')) : codigoLimpo) || `Usina ${usinas.length + 1}`, distribuidora, cliente: limpo(l, 'cliente'),
       contratadaKwhMes: numero(l, 'contratadaKwhMes'), geradaMediaKwh: numero(l, 'geradaMediaKwh'), injetadaMediaKwh: numero(l, 'injetadaMediaKwh'),
-      periodoMedia: limpo(l, 'periodoMedia'), potenciaKw: numero(l, 'potenciaKw'), modalidade: limpo(l, 'modalidade'), titularCnpjRaiz: dono.raiz,
+      periodoMedia: limpo(l, 'periodoMedia'), potenciaKw: numero(l, 'potenciaKw'), modalidade: modalidadeDe(limpo(l, 'modalidade')), titularCnpjRaiz: dono.raiz,
       ...(previsao ? { injetadaPrevistaKwh: previsao } : {}), ...(faturaUsina ? { faturaUsina } : {}),
     });
   }
@@ -540,8 +543,12 @@ function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
 
   // base de faturas: entram as UCs que podem receber crédito das usinas e ainda não recebem; o motor escolhe entre elas
   const ficaram = new Map(), daBase = faturasPorUc(linhasFatura, chave);
-  /** Alguma usina da concessão pode atender: mesmo CNPJ, ou um dos dois sem CNPJ na planilha (a regra do motor). */
-  const atende = (distribuidora, raiz) => usinas.some((u) => u.distribuidora === distribuidora && (!raiz || !u.titularCnpjRaiz || u.titularCnpjRaiz === raiz));
+  /** Alguma usina da concessão pode atender, pela regra do motor: mesmo CNPJ, um dos dois sem CNPJ ou, na compartilhada, quem
+   *  as usinas da mesma dona já atendem. */
+  const donaDe = new Map(usinas.map((u) => [u.id, u.titularCnpjRaiz])), socios = new Map();
+  for (const { usinaId, titularCnpjRaiz: raiz } of ucs) if (raiz) socios.set(donaDe.get(usinaId), (socios.get(donaDe.get(usinaId)) ?? new Set()).add(raiz));
+  const compartilha = ({ modalidade, titularCnpjRaiz: dona }, raiz) => ['compartilhada', 'emuc'].includes(modalidade) && (socios.get(dona)?.has(raiz) ?? true);
+  const atende = (distribuidora, raiz) => usinas.some((u) => u.distribuidora === distribuidora && (!raiz || !u.titularCnpjRaiz || u.titularCnpjRaiz === raiz || compartilha(u, raiz)));
   const novas = daBase.flatMap(({ linha: l, faturas }) => {
     const k = chave(l), { raiz } = donos.get(l), escrita = distribuidoraCanonica(texto(l.v('distribuidora')));
     const cadastro = !raiz && pessoas.has(k) ? 'pessoa' : emUsina.has(k) ? 'emUsina' : vistas.has(k) ? 'naLista' : escrita && !concessoes.includes(escrita) ? 'concessao' : foraPelaFatura(l);

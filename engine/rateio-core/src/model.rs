@@ -95,6 +95,13 @@ pub struct Uc {
     pub historico_compensavel_kwh: Vec<Option<f64>>,
 }
 
+impl Usina {
+    /// Geração compartilhada (consórcio, cooperativa) ou EMUC: cada beneficiária tem o próprio titular.
+    pub fn compartilha(&self) -> bool {
+        matches!(self.modalidade.as_str(), "compartilhada" | "emuc")
+    }
+}
+
 /// Mínimo de meses com fatura para medir a estabilidade do consumo.
 pub const MESES_MIN_ESTABILIDADE: usize = 4;
 

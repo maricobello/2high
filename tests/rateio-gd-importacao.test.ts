@@ -235,6 +235,30 @@ describe("importação: a mesma UC em mais de uma linha", () => {
   });
 });
 
+describe("importação: modalidade da usina e mesmo titular", () => {
+  const lida = (modalidade: string) => ler(comColuna(usinas(), "Modalidade", [modalidade])).usinas[0].modalidade;
+
+  it("escrita por extenso vira a que o motor compara; a que o app não conhece fica como está", () => {
+    expect(["Autoconsumo remoto", "AUTOCONSUMO REMOTO (matriz e filiais)", "autoconsumo_remoto"].map(lida)).toEqual(Array(3).fill("autoconsumo_remoto"));
+    expect(["Geração Compartilhada", "Consórcio", "compartilhada"].map(lida)).toEqual(Array(3).fill("compartilhada"));
+    expect(["EMUC", "Múltiplas unidades consumidoras"].map(lida)).toEqual(Array(2).fill("emuc"));
+    expect(["Junto à carga", ""].map(lida)).toEqual(["Junto à carga", ""]);
+  });
+
+  it("beneficiária de outro CNPJ: erro no autoconsumo remoto, alerta sem a modalidade, e sem CNPJ não diz que está ok", async () => {
+    const m = await motor(), cnpj = (aba: Aba, ...valores: string[]) => comColuna(aba, "CNPJ", valores);
+    const v13 = (u: Aba, c: Aba) => {
+      const { usinas, ucs } = ler(u, c);
+      return m.calcular({ competencia: COMP, usinas, ucs, params: m.params() }).validacoes.find((v) => v.codigo === "V13")?.severidade;
+    };
+    const comDono = cnpj(usinas(), "12.345.678/0001-95", "12.345.678/0001-95"), deOutro = cnpj(ucs(), "12.345.678/0002-76", "11.222.333/0001-81", "12.345.678/0003-57");
+    expect(v13(comColuna(comDono, "Modalidade", ["Autoconsumo remoto", "Autoconsumo remoto"]), deOutro)).toBe("erro");
+    expect(v13(comDono, deOutro)).toBe("alerta");
+    expect(v13(comColuna(comDono, "Modalidade", ["Geração compartilhada", "Geração compartilhada"]), deOutro)).toBe("ok");
+    expect(v13(usinas(), ucs())).toBe("info");
+  });
+});
+
 describe("importação: contagem no singular", () => {
   it("uma usina e uma UC", () => {
     const [titulos, , dois] = usinas(), [cabecalho, , , tres] = ucs();

@@ -108,6 +108,16 @@ describe("base de faturas: quem pode entrar", () => {
     expect(item(r, "P20")?.detalhe).toBe("Faturas (faturas.xlsx): 3 de 4 UCs podem entrar; fora, 1 de outro titular");
   });
 
+  it("na geração compartilhada, a UC nova pode ser de quem a usina já atende", () => {
+    const base: Aba = [[...TITULOS, "CNPJ"], [...fatura("881001", 7100), "11.222.333/0001-81"], [...fatura("881002", 7100), "44.555.666/0001-04"]];
+    const usinas = USINAS.map((l, i) => [...l, i ? "12.345.678/0001-95" : "CNPJ", i ? "Geração compartilhada" : "Modalidade"]);
+    const ucs = UCS.map((l, i) => [...l, i ? "11.222.333/0002-62" : "CNPJ"]);
+    const r = ler(base, { usinas, ucs });
+    expect(novas(r).map((u) => u.instalacao)).toEqual(["881001"]);
+    expect(item(r, "P20")?.detalhe).toBe("Faturas (faturas.xlsx): 1 de 2 UCs pode entrar; fora, 1 de outro titular");
+    expect(novas(ler(base, { usinas, ucs: UCS })).map((u) => u.instalacao)).toEqual(["881001", "881002"]); // sem o CNPJ das que ela atende, não dá para saber
+  });
+
   it("situação da fatura (paga, em análise) não é a da UC: não tira nem alerta", () => {
     const r = ler(faturas(fatura("881001", 3100, { Status: "Paga" }), fatura("881002", 3100, { Status: "Em análise" })));
     expect(novas(r)).toHaveLength(2);

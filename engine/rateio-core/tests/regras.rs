@@ -508,6 +508,98 @@ fn carteira_da_concessao_respeita_o_titular_da_uc() {
     assert!(r.linhas.iter().filter(|l| l.usina_id == "2" && l.pct_novo > 0.0).all(|l| l.instalacao.starts_with('b')));
 }
 
+/// Uma usina do titular 11111111 com duas UCs: a "a", do mesmo titular, e a "b", do titular dado.
+fn duas_ucs(modalidade: &str, titular_usina: &str, titular_b: &str) -> Resultado {
+    let mut u = usina("1", "D", 1_000.0, 1_000.0);
+    u.modalidade = modalidade.into();
+    u.titular_cnpj_raiz = titular_usina.into();
+    let mut b = uc("b", Some("1"), 50.0, 0.0, 450.0, "D");
+    b.titular_cnpj_raiz = titular_b.into();
+    calcular(&entrada(vec![u], vec![uc("a", Some("1"), 50.0, 0.0, 450.0, "D"), b]))
+}
+
+#[test]
+fn titular_da_beneficiaria_so_e_ok_quando_deu_para_conferir() {
+    let v13 = |modalidade: &str, titular_usina: &str, titular_b: &str| {
+        let r = duas_ucs(modalidade, titular_usina, titular_b);
+        let v = validacao(&r, "V13");
+        (v.severidade, v.detalhe.clone())
+    };
+    assert_eq!(v13("autoconsumo_remoto", "11111111", "11111111"), (Severidade::Ok, "2 UCs conferidas".into()));
+    assert_eq!(v13("autoconsumo_remoto", "11111111", "22222222"), (Severidade::Erro, "CNPJ diferente do da usina: b".into()));
+    assert_eq!(v13("autoconsumo_remoto", "11111111", ""), (Severidade::Ok, "1 de 2 UCs conferidas, as outras sem CNPJ".into()));
+    assert_eq!(v13("autoconsumo_remoto", "", "22222222"), (Severidade::Info, "não conferido: falta o CNPJ da usina ou das UCs".into()));
+    // sem a modalidade, CNPJ diferente pode ser geração compartilhada: não é erro, mas também não é ok
+    assert_eq!(v13("", "11111111", "22222222"), (Severidade::Alerta, "sem a modalidade da usina e com CNPJ diferente do dela, só vale se for geração compartilhada: U1 (1 UC)".into()));
+    assert_eq!(v13("", "11111111", "11111111"), (Severidade::Ok, "2 UCs conferidas".into()));
+    assert_eq!(v13("compartilhada", "11111111", "22222222"), (Severidade::Ok, "não se aplica: geração compartilhada".into()));
+}
+
+#[test]
+fn gd3_diz_quando_nao_deu_para_conferir() {
+    let v14 = |modalidade: &str, potencia: f64, titular_uc: &str| {
+        let mut u = usina("1", "D", 1_000.0, 1_000.0);
+        u.modalidade = modalidade.into();
+        u.potencia_kw = potencia;
+        let mut a = uc("a", Some("1"), 100.0, 0.0, 950.0, "D");
+        a.titular_cnpj_raiz = titular_uc.into();
+        let r = calcular(&entrada(vec![u], vec![a]));
+        let v = validacao(&r, "V14");
+        (v.severidade, v.detalhe.clone())
+    };
+    assert_eq!(v14("autoconsumo_remoto", 0.0, ""), (Severidade::Ok, "nenhum enquadramento".into()));
+    assert_eq!(v14("compartilhada", 1_000.0, "22222222").0, Severidade::Alerta);
+    assert_eq!(v14("compartilhada", 300.0, "22222222"), (Severidade::Ok, "nenhum enquadramento".into()));
+    let falta = (Severidade::Info, "não conferido: falta a modalidade, a potência ou o CNPJ das UCs em U1".to_string());
+    assert_eq!(v14("", 0.0, "22222222"), falta);
+    assert_eq!(v14("", 1_000.0, "22222222"), falta);
+    assert_eq!(v14("compartilhada", 0.0, "22222222"), falta);
+    assert_eq!(v14("compartilhada", 1_000.0, ""), falta);
+    assert_eq!(v14("", 300.0, "22222222"), (Severidade::Ok, "nenhum enquadramento".into())); // até 500 kW não é GD III em nenhuma
+}
+
+#[test]
+fn compartilhada_recebe_uc_nova_de_quem_ja_e_beneficiario_dela() {
+    // a usina é do consórcio (11111111) e atende a consorciada 22222222
+    let entra = |modalidade: &str, titular_nova: &str| {
+        let mut u = usina("1", "D", 10_000.0, 9_500.0);
+        u.modalidade = modalidade.into();
+        let mut a = uc("a", Some("1"), 100.0, 0.0, 8_000.0, "D");
+        a.titular_cnpj_raiz = "22222222".into();
+        let mut nova = uc("nova", None, 0.0, 0.0, 1_000.0, "D");
+        nova.titular_cnpj_raiz = titular_nova.into();
+        calcular(&entrada(vec![u], vec![a, nova])).linhas.iter().any(|l| l.instalacao == "nova" && l.pct_novo > 0.0)
+    };
+    assert!(entra("compartilhada", "22222222"));
+    assert!(entra("emuc", "22222222"));
+    assert!(!entra("compartilhada", "33333333"), "quem não é do consórcio não entra");
+    assert!(!entra("autoconsumo_remoto", "22222222"), "no remoto, só o titular da usina");
+    assert!(entra("autoconsumo_remoto", "11111111"));
+}
+
+#[test]
+fn compartilhada_troca_ucs_entre_usinas_do_mesmo_consorcio() {
+    // a 1 tem consumo de sobra e a 2 está abaixo da carga: as duas do consórcio 11111111, com UCs das consorciadas
+    let caso = |modalidade: &str| {
+        let mut ucs = vec![];
+        for i in 0..12 {
+            let mut u = uc(&format!("a{i}"), Some("1"), 100.0 / 12.0, 0.0, 1_000.0, "D");
+            u.titular_cnpj_raiz = "22222222".into();
+            ucs.push(u);
+        }
+        for i in 0..6 {
+            let mut u = uc(&format!("b{i}"), Some("2"), 100.0 / 6.0, 0.0, 1_000.0, "D");
+            u.titular_cnpj_raiz = "33333333".into();
+            ucs.push(u);
+        }
+        let mut usinas = vec![usina("1", "D", 10_000.0, 9_500.0), usina("2", "D", 10_000.0, 9_500.0)];
+        usinas.iter_mut().for_each(|u| u.modalidade = modalidade.into());
+        calcular(&entrada(usinas, ucs)).usinas[1].realocadas_entrada
+    };
+    assert_eq!(caso("autoconsumo_remoto"), 0);
+    assert!(caso("compartilhada") > 0);
+}
+
 // ---------- releitura do motor: um teste por comportamento documentado no TDD (seção 9)
 
 #[test]

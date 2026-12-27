@@ -29,6 +29,21 @@ fn ok_ou(cond_ok: bool, sev_falha: Severidade) -> Severidade {
     }
 }
 
+/// Modalidade em que a usina e as beneficiárias têm o mesmo titular.
+const REMOTO: &str = "autoconsumo_remoto";
+
+/// "1 UC", "1.200 UCs".
+fn ucs(n: usize) -> String {
+    format!("{} UC{}", br(n as f64, 0), if n > 1 { "s" } else { "" })
+}
+
+/// Os 12 primeiros e quantos faltam: o aviso cabe na tela e no PDF.
+fn lista<T: AsRef<str>>(itens: &[T]) -> String {
+    let mostra: Vec<&str> = itens.iter().take(12).map(|x| x.as_ref()).collect();
+    let resto = itens.len() - mostra.len();
+    format!("{}{}", mostra.join(", "), if resto > 0 { format!(" e mais {}", br(resto as f64, 0)) } else { String::new() })
+}
+
 pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
     let p = &e.params;
     let mut out = vec![];
@@ -238,57 +253,63 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
         FONTE_METODO,
     ));
 
-    // V13 autoconsumo remoto: beneficiária com o mesmo CNPJ raiz da geradora
-    let tit_usina: BTreeMap<&str, (&str, &str)> = e
-        .usinas
-        .iter()
-        .map(|u| (u.id.as_str(), (u.modalidade.as_str(), u.titular_cnpj_raiz.as_str())))
-        .collect();
-    let tit_uc: BTreeMap<&str, &str> = e
-        .ucs
-        .iter()
-        .map(|u| (u.instalacao.as_str(), u.titular_cnpj_raiz.as_str()))
-        .collect();
-    let outro_titular: Vec<&str> = r
+    // V13 autoconsumo remoto: beneficiária com o mesmo CNPJ raiz da geradora. Só confere quando os dois lados informam
+    let usina_de: BTreeMap<&str, &Usina> = e.usinas.iter().map(|u| (u.id.as_str(), u)).collect();
+    let tit_uc: BTreeMap<&str, &str> = e.ucs.iter().map(|u| (u.instalacao.as_str(), u.titular_cnpj_raiz.trim())).collect();
+    // (linha com rateio, usina, titular da UC)
+    let atendidas: Vec<(&Linha, &Usina, &str)> = r
         .linhas
         .iter()
         .filter(|l| l.pct_novo > EPS)
-        .filter(|l| {
-            let (modal, tit) = tit_usina.get(l.usina_id.as_str()).copied().unwrap_or(("", ""));
-            let tu = tit_uc.get(l.instalacao.as_str()).copied().unwrap_or("");
-            modal == "autoconsumo_remoto" && !tit.is_empty() && !tu.is_empty() && tu != tit
-        })
-        .map(|l| l.instalacao.as_str())
+        .filter_map(|l| Some((l, *usina_de.get(l.usina_id.as_str())?, tit_uc.get(l.instalacao.as_str()).copied().unwrap_or(""))))
         .collect();
-    out.push(v(
-        "V13",
-        "Autoconsumo remoto: beneficiária com o mesmo CNPJ raiz da geradora",
-        ok_ou(outro_titular.is_empty(), Severidade::Erro),
-        if outro_titular.is_empty() { "ok".into() } else { outro_titular.join(", ") },
-        "Lei 14.300/2022 art. 1º; REN 1.000/2021 art. 655-B",
-    ));
+    let remotas: Vec<_> = atendidas.iter().filter(|(_, u, _)| !u.compartilha()).collect();
+    let conferidas: Vec<_> = remotas.iter().filter(|(_, u, t)| !t.is_empty() && !u.titular_cnpj_raiz.trim().is_empty()).collect();
+    let mut outro_titular: Vec<&str> = vec![];
+    let mut sem_modalidade: BTreeMap<&str, usize> = BTreeMap::new();
+    for (l, u, _) in conferidas.iter().filter(|(_, u, t)| *t != u.titular_cnpj_raiz.trim()) {
+        if u.modalidade == REMOTO { outro_titular.push(&l.instalacao) } else { *sem_modalidade.entry(&u.nome).or_default() += 1 }
+    }
+    let (sev, detalhe) = if !outro_titular.is_empty() {
+        (Severidade::Erro, format!("CNPJ diferente do da usina: {}", lista(&outro_titular)))
+    } else if !sem_modalidade.is_empty() {
+        let usinas: Vec<String> = sem_modalidade.iter().map(|(nome, n)| format!("{nome} ({})", ucs(*n))).collect();
+        (Severidade::Alerta, format!("sem a modalidade da usina e com CNPJ diferente do dela, só vale se for geração compartilhada: {}", lista(&usinas)))
+    } else if remotas.is_empty() && !atendidas.is_empty() {
+        (Severidade::Ok, "não se aplica: geração compartilhada".into())
+    } else if conferidas.is_empty() {
+        (Severidade::Info, "não conferido: falta o CNPJ da usina ou das UCs".into())
+    } else if conferidas.len() < remotas.len() {
+        (Severidade::Ok, format!("{} de {} conferidas, as outras sem CNPJ", br(conferidas.len() as f64, 0), ucs(remotas.len())))
+    } else {
+        (Severidade::Ok, format!("{} conferida{}", ucs(conferidas.len()), if conferidas.len() > 1 { "s" } else { "" }))
+    };
+    out.push(v("V13", "Autoconsumo remoto: beneficiária com o mesmo CNPJ raiz da geradora", sev, detalhe, "Lei 14.300/2022 art. 1º; REN 1.000/2021 art. 655-B"));
 
-    // V14 GD III: compartilhada > 500 kW com titular >= 25% dos créditos
+    // V14 GD III: compartilhada > 500 kW com titular >= 25% dos créditos. Até 500 kW não é, em nenhuma modalidade
     let mut gd3: Vec<String> = vec![];
-    for u in e.usinas.iter().filter(|u| u.modalidade == "compartilhada" && u.potencia_kw > 500.0) {
+    let mut sem_dados: Vec<&str> = vec![];
+    for u in e.usinas.iter().filter(|u| u.modalidade != REMOTO && u.modalidade != "emuc" && !(u.potencia_kw > 0.0 && u.potencia_kw <= 500.0)) {
         let mut por_tit: BTreeMap<&str, f64> = BTreeMap::new();
-        for l in r.linhas.iter().filter(|l| l.usina_id == u.id && l.pct_novo > EPS) {
-            let t = tit_uc.get(l.instalacao.as_str()).copied().unwrap_or("");
-            if !t.is_empty() {
-                *por_tit.entry(t).or_default() += l.pct_novo;
-            }
+        for (l, _, t) in atendidas.iter().filter(|(l, _, t)| l.usina_id == u.id && !t.is_empty()) {
+            *por_tit.entry(t).or_default() += l.pct_novo;
+        }
+        if !u.compartilha() || u.potencia_kw <= 0.0 || por_tit.is_empty() {
+            sem_dados.push(&u.nome);
+            continue;
         }
         for (t, s) in por_tit.iter().filter(|(_, s)| **s >= 25.0) {
             gd3.push(format!("{}: titular {} com {}%", u.nome, t, br(*s, 2)));
         }
     }
-    out.push(v(
-        "V14",
-        "GD III: titular com ≥ 25% em geração compartilhada > 500 kW",
-        ok_ou(gd3.is_empty(), Severidade::Alerta),
-        if gd3.is_empty() { "nenhum enquadramento".into() } else { format!("{} → custo de rede maior (100% Fio B + parte do Fio A)", gd3.join("; ")) },
-        "Lei 14.300/2022 art. 27 §1º",
-    ));
+    let (sev, detalhe) = if !gd3.is_empty() {
+        (Severidade::Alerta, format!("{} → custo de rede maior (100% Fio B + parte do Fio A)", gd3.join("; ")))
+    } else if !sem_dados.is_empty() {
+        (Severidade::Info, format!("não conferido: falta a modalidade, a potência ou o CNPJ das UCs em {}", lista(&sem_dados)))
+    } else {
+        (Severidade::Ok, "nenhum enquadramento".into())
+    };
+    out.push(v("V14", "GD III: titular com ≥ 25% em geração compartilhada > 500 kW", sev, detalhe, "Lei 14.300/2022 art. 27 §1º"));
 
     // V15 carga acima do teto em usina com performance baixa
     let estouro: Vec<String> = r
