@@ -4,7 +4,7 @@
 import { TARIFA_MAX, TARIFA_MIN, TARIFA_PADRAO } from './agressoras.js';
 import { distribuidoraCanonica, distribuidoraDoNome } from './distribuidora.js';
 import { colunaPessoal, dadosPessoais, documento, mostravel, nomeSeguro, titularPessoa, tituloSeparado } from './lgpd.js';
-import { semAcento } from './texto.js';
+import { chaveUc, semAcento } from './texto.js';
 
 /** Mês corrido de "AAAA-MM" e o "MM/AAAA" que fica k meses depois de `base`. */
 export const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
@@ -201,6 +201,8 @@ const RESSALVAS = {
   P10: ['info', 'Aba que o cálculo não usa'],
   P11: ['erro', 'Usina das UCs sem os dados dela: UCs fora do cálculo'],
   P12: ['alerta', 'Planilha sem tarifa: valor em R$ é estimado'],
+  P13: ['info', 'Instalação escrita de jeitos diferentes: é uma UC só'],
+  P14: ['alerta', 'UC nova repetida, ou que já está em uma usina: contada uma vez'],
 };
 /** Falam das UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12'];
@@ -357,14 +359,30 @@ function montar(tabUsinas, tabUcs, conf, doArquivo) {
     if (concessao.get(usina)) conf.anotar('P08', 'UCs: a da própria usina');
     return concessao.get(usina) ?? '';
   };
+  /** A mesma UC em mais de uma linha: uma grafia só, a primeira, para o motor não dar rateio a ela em duas usinas. */
+  const grafias = new Map();
+  const umaGrafia = (l) => {
+    const escrita = instalacao(l), k = chaveUc(escrita) || escrita;
+    if (!grafias.has(k)) grafias.set(k, escrita);
+    if (grafias.get(k) !== escrita) conf.anotar('P13', lugar(l, 'instalacao'), l.n);
+    return grafias.get(k);
+  };
+  // UC nova (sem usina) entra uma vez, e só se não estiver em nenhuma usina, com ou sem os dados dela
+  const chave = (l) => chaveUc(texto(l.v('instalacao'))), nova = (l) => texto(l.v('usinaId')) === '';
+  const vistas = new Set(linhasUc.filter((l) => !nova(l)).map(chave));
+  const semRepetir = linhasUc.filter((l) => {
+    if (!nova(l)) return true;
+    if (vistas.has(chave(l))) { conf.anotar('P14', `${l.aba.rotulo}:`, l.n); return false; }
+    return vistas.add(chave(l));
+  });
   const semDados = []; // UCs de usina que não está na tabela das usinas
-  const lidas = linhasUc.map((l) => {
+  const lidas = semRepetir.map((l) => {
     const ref = texto(l.v('usinaId')), usina = porId.get(ref) ?? porNome.get(semAcento(semNumero(ref))), dono = titular(l), pctAtual = numero(l, 'pctAtual');
     if (dono.fisica || usina === FISICA) { deFora(l, dono.fisica || 'usina de pessoa física'); return { fora: true, usinaId: usina, pctAtual }; }
     if (ref && !usina) { semDados.push(l); return { fora: true }; }
     const historico = doArquivo.historico(l);
     return {
-      instalacao: instalacao(l), apelido: limpo(l, 'apelido'), usinaId: usina ?? null,
+      instalacao: umaGrafia(l), apelido: limpo(l, 'apelido'), usinaId: usina ?? null,
       pctAtual, saldoKwh: numero(l, 'saldoKwh'), compensavelKwhMes: numero(l, 'compensavelKwhMes'), distribuidora: distribuidoraDaUc(l, usina),
       ativa: simNao(l, 'ativa', true), temFatura: simNao(l, 'temFatura', true), subgrupo: limpo(l, 'subgrupo'), tarifaRsKwh: numero(l, 'tarifaRsKwh') || tarifas.get(usina) || 0,
       fixaZero: simNao(l, 'fixaZero', false), titularCnpjRaiz: dono.raiz, ...(historico ? { historicoCompensavelKwh: historico } : {}),

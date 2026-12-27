@@ -22,6 +22,7 @@
  *    estimada do Relatório Gerencial do mesmo base (MWh → kWh) e a gerada da energia compensada
  *    nele; a injetada fica 0 para o motor usar o proxy 100% da gerada e sinalizar (V12).
  */
+import { chaveUc } from "../../../public/rateio-gd/texto.js";
 import { distribuidoraCanonica, distribuidoraDoNome } from "./distribuidora";
 import { empresaDoNome } from "./empresa";
 
@@ -176,7 +177,7 @@ const n = (v: unknown) => {
 };
 const r2 = (v: number) => Math.round(v * 100) / 100;
 /** Instalação só com dígitos e sem zeros à esquerda (mesma UC em grafias diferentes). */
-export const chaveUc = (s: string) => String(s || "").replace(/\D/g, "").replace(/^0+/, "");
+export { chaveUc };
 const mwhTxt = (kwh: number) => (kwh / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 /** "jan–nov/26" (ou "nov/26" com um mês só). */

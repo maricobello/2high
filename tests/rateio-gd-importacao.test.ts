@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
+import { motor } from "@/modules/rateio-gd/motor";
 import { abrirExcel, ErroPlanilha, lerJson, lerPlanilha } from "../public/rateio-gd/planilha.js";
 
 // Planilha importada: abas como matriz de células (linha i da matriz = linha i + 1 do Excel). Dados fictícios.
@@ -127,6 +128,38 @@ describe("importação: linhas", () => {
 /** Ressalvas da leitura (P…); as do auditor LGPD (L…) têm os testes delas em rateio-gd-lgpd.test.ts. */
 const leitura = (r: ReturnType<typeof ler>) => r.conferencia.filter((c) => c.codigo.startsWith("P"));
 const ressalvas = (r: ReturnType<typeof ler>) => leitura(r).filter((c) => c.severidade !== "ok");
+
+describe("importação: a mesma UC em mais de uma linha", () => {
+  const com = (...linhas: Aba) => ler(usinas(), [...ucs(), ...linhas]);
+  const item = (r: ReturnType<typeof ler>, codigo: string) => r.conferencia.find((c) => c.codigo === codigo);
+
+  it("escrita de dois jeitos é uma UC só: fica a grafia da primeira linha", () => {
+    const r = com(["00111111", 102, 5, 0, 400, "LIGHT"]);
+    expect(r.ucs.map((u) => [u.instalacao, u.usinaId])).toEqual([["11.111-1", "101"], ["22.222-2", "101"], ["33.333-3", "102"], ["11.111-1", "102"]]);
+    expect(item(r, "P13")).toMatchObject({ severidade: "info", detalhe: "UCs, instalacao: linha 5" });
+    expect(item(ler(), "P13")).toBeUndefined();
+  });
+
+  it("UC nova repetida entra uma vez só", () => {
+    const r = com(["44.444-4", "", 0, 0, 500, "LIGHT"], ["444444", "", 0, 0, 500, "LIGHT"]);
+    expect(r.ucs.slice(3).map((u) => [u.instalacao, u.usinaId])).toEqual([["44.444-4", null]]);
+    expect(item(r, "P14")).toMatchObject({ severidade: "alerta", detalhe: "UCs: linha 6" });
+  });
+
+  it("UC que já está em uma usina não entra de novo como nova, nem quando a usina está sem dados", () => {
+    const r = com(["22222-2", "", 0, 0, 300, "ENEL RJ"], ["55.555-5", 999, 100, 0, 700, "LIGHT"], ["55.555-5", "", 0, 0, 700, "LIGHT"]);
+    expect(r.ucs.map((u) => u.instalacao)).toEqual(["11.111-1", "22.222-2", "33.333-3"]);
+    expect(item(r, "P14")?.detalhe).toBe("UCs: linhas 5, 7");
+  });
+
+  it("no cálculo, a UC nova repetida recebe um rateio só", async () => {
+    const r = com(["44.444-4", "", 0, 0, 500, "LIGHT"], ["444444", "", 0, 0, 500, "LIGHT"]);
+    const m = await motor();
+    const { linhas } = m.calcular({ competencia: COMP, usinas: r.usinas, ucs: r.ucs, params: m.params() });
+    // a 11.111-1 tem saldo para 12,5 meses de consumo: sai pela regra dos 12 meses
+    expect((linhas as { instalacao: string; pctNovo: number }[]).filter((l) => l.pctNovo > 0).map((l) => l.instalacao).sort()).toEqual(["22.222-2", "33.333-3", "44.444-4"]);
+  });
+});
 
 describe("importação: conferência dos valores", () => {
   it("erro do Excel, texto e MWh em coluna essencial contam zero e viram erro, com coluna e linha", () => {
