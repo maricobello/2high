@@ -372,6 +372,14 @@ describe("importação: conferência dos valores", () => {
     expect(ressalvas(r)).toEqual([]);
   });
 
+  it("a coluna pode se chamar Situação: a UC desativada sai do rateio, não vira coluna sem uso", () => {
+    for (const titulo of ["Situação", "SITUAÇÃO DA UC", "Status da UC", "Situação da Unidade"]) {
+      const r = ler(usinas(), comColuna(ucs(), titulo, ["Ativa", "Desativada", "Ativa"]));
+      expect(r.ucs.map((u) => u.ativa), titulo).toEqual([true, false, true]);
+      expect(ressalvas(r), titulo).toEqual([]);
+    }
+  });
+
   it("nota de rodapé do relatório não vira usina nem UC", () => {
     const r = ler([...usinas(), ["Fonte: tabela de contratos"]], [...ucs(), ["Emitido em 01/12/2026", "", "", "", ""]]);
     expect(r.usinas).toHaveLength(2);

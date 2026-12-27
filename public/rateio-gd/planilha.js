@@ -59,14 +59,14 @@ const COLUNAS_UC = {
   apelido: ['apelido', 'apelido da unidade', 'nome da unidade', 'nome'], usinaId: ['usina', 'nome da usina', 'id da usina', 'usina id', 'usina GD', 'unidade geradora'],
   pctAtual: ['rateio atual', 'rateio', 'percentual', 'percentual do rateio', 'pct', 'pct rateio'], saldoKwh: ['saldo', 'saldo de créditos'],
   compensavelKwhMes: ['consumo compensável', 'compensável'], distribuidora: ['distribuidora', 'concessionária'],
-  ativa: ['ativa', 'status'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: TARIFA,
+  ativa: ['ativa', 'status', 'situação', 'status da UC', 'situação da UC', 'status da unidade', 'situação da unidade'], temFatura: ['tem fatura', 'fatura'], subgrupo: ['subgrupo'], tarifaRsKwh: TARIFA,
   fixaZero: ['fixa zero', 'travada'], titularCnpjRaiz: ['CNPJ raiz', 'CNPJ', 'CNPJ da UC'],
 };
 /** Base de faturas: uma linha por fatura. É de onde saem as UCs novas. */
 const COLUNAS_FATURA = {
   consumoKwh: ['kWh total', 'kWh', 'consumo total', 'consumo', 'consumo faturado', 'consumo medido', 'consumo do mês', 'energia consumida', 'média', 'consumo médio', 'média de consumo'],
   instalacao: COLUNAS_UC.instalacao, apelido: ['endereço ID', ...COLUNAS_UC.apelido], usinaId: COLUNAS_UC.usinaId, distribuidora: COLUNAS_UC.distribuidora,
-  mes: ['mês de referência', 'mês referência', 'referência', 'mês', 'competência'], ativa: ['status', 'situação', 'ativa'], mercado: ['mercado'],
+  mes: ['mês de referência', 'mês referência', 'referência', 'mês', 'competência'], ativa: COLUNAS_UC.ativa, mercado: ['mercado'],
   ligacao: ['classe tarifária', 'tipo de ligação', 'ligação', 'fases'], tensao: ['tipo de tensão', 'tipo tensão', 'tensão', 'subgrupo', 'grupo'],
   minimoKwh: ['consumo mínimo', 'cons. mín.', 'custo de disponibilidade'], compensavelKwhMes: COLUNAS_UC.compensavelKwhMes, saldoKwh: COLUNAS_UC.saldoKwh,
   tarifaRsKwh: TARIFA, titularCnpjRaiz: COLUNAS_UC.titularCnpjRaiz,
