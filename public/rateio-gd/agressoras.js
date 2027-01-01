@@ -272,10 +272,10 @@ export function acoesDaUsina(u, it, { cargaMin = 0.9, perfMin = 0.8, mesesSaldo 
   if (it.descobertoNovoKwh > 0.05 * Math.max(1, u.compensavelNovoKwh || 0))
     out.push({ regra: 'descoberto', texto: `${fmtMwh(it.descobertoNovoKwh)}/mês de consumo sem crédito: ${metodo === 'classico' ? 'usar o método personalizado ou ' : ''}liberar UCs para outra usina da concessão.` });
   if (!it.distribuidora)
-    out.push({ regra: 'cadastro', texto: 'Sem distribuidora na base: a usina fica fora de transferências; corrigir o cadastro.' });
+    out.push({ regra: 'cadastro', texto: 'Sem distribuidora: a usina fica fora de transferências; corrigir o cadastro.' });
   if (it.ucsTarifaCorrigida > 0)
-    out.push({ regra: 'dados', texto: `${it.ucsTarifaCorrigida} UC${it.ucsTarifaCorrigida > 1 ? 's' : ''} com tarifa implausível na base (média da base ${fmtTarifa(it.tarifabase)}/kWh): no cálculo usamos a mediana da distribuidora; conferir as faturas.` });
+    out.push({ regra: 'dados', texto: `${it.ucsTarifaCorrigida} UC${it.ucsTarifaCorrigida > 1 ? 's' : ''} com tarifa implausível (média informada: ${fmtTarifa(it.tarifabase)}/kWh): no cálculo usamos a mediana da distribuidora; conferir as faturas.` });
   if (u.injetadaProxy)
-    out.push({ regra: 'dados', texto: 'Injetada estimada pela gerada (sem fatura da usina): conferir na base.' });
+    out.push({ regra: 'dados', texto: 'Injetada estimada pela gerada (sem fatura da usina): conferir a injeção medida.' });
   return out;
 }

@@ -113,6 +113,11 @@ describe("conta conferível à mão", () => {
     expect(regras("1")).toEqual(expect.arrayContaining(["performance"]));
     // U2: carga 60% < 90%, saldo 2000 > 12 × 100, sobra 300 > 5% de 1000, 50 sem crédito > 5% de 600, sem distribuidora
     expect(regras("2")).toEqual(["carga", "saldo", "sobra", "descoberto", "cadastro"]);
+    // os dados podem ter vindo de uma planilha: o texto não diz "na base" nem "da base"
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const textos = acoesDaUsina({ contratadaKwhMes: 100, performance: 1, cargaNova: 1, injetadaProxy: true } as any, { distribuidora: "", ucsTarifaCorrigida: 2, tarifabase: 9 } as any).map((a: any) => a.texto);
+    expect(textos).toHaveLength(3);
+    textos.forEach((t: string) => expect(t).not.toMatch(/ [nd]a base/));
   });
 
   it("consumo sem crédito: na fórmula clássica, o personalizado resolve; com um otimizador em uso, só liberando UCs", () => {
