@@ -275,6 +275,9 @@ export const RESSALVAS = {
   P18: ['erro', 'Valores em escalas muito diferentes: confira se alguma coluna está em MWh'],
   P19: ['info', 'Coluna escolhida na importação'],
   P20: ['info', 'UCs novas tiradas da base de faturas'],
+  P21: ['alerta', 'UC de usina desativada na base de faturas: sai do rateio'],
+  P22: ['alerta', 'UC de usina no mercado livre, que não pode receber crédito de GD: confira'],
+  P23: ['alerta', 'UC de usina que não está na base de faturas do mês: confira se continua no rateio'],
 };
 /** Falam das usinas e UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12', 'P18'];
@@ -330,11 +333,34 @@ const NAO_ENTRA = {
   emUsina: 'já em usina', naLista: 'já na lista de UCs novas', concessao: 'de outra concessão', semDistribuidora: 'sem distribuidora', titular: 'de outro titular', livre: 'do mercado livre',
   desativada: ['desativada', 'desativadas'], semConsumo: 'sem consumo acima do mínimo', pessoa: 'de pessoa física',
 };
+const noMercadoLivre = (l) => /\blivre\b/.test(semAcento(`${texto(l.v('mercado'))} ${texto(l.v('tensao'))}`));
 /** O que a própria fatura diz: já recebe crédito, compra no mercado livre (não pode ter GD) ou está desligada. */
 function foraPelaFatura(l) {
-  const [mercado, tensao, situacao] = ['mercado', 'tensao', 'ativa'].map((campo) => semAcento(l.v(campo)));
+  const [tensao, situacao] = ['tensao', 'ativa'].map((campo) => semAcento(l.v(campo)));
   if (citada(l) || /\bgeracao distribuida\b/.test(tensao)) return 'emUsina';
-  return /\blivre\b/.test(`${mercado} ${tensao}`) ? 'livre' : NAO.test(situacao) ? 'desativada' : '';
+  return noMercadoLivre(l) ? 'livre' : NAO.test(situacao) ? 'desativada' : '';
+}
+/** Só o que fala da UC: "baixada", "cancelada" e "suspensa" podem ser da fatura, e zerar uma UC ativa é pior que não avisar. */
+const UC_DESLIGADA = /^(inativ|desativad|desligad|encerrad)[ao]\b/;
+/** O que a base de faturas diz das UCs que já estão nas usinas. Desativada está escrito na base: sai do rateio. Mercado livre e
+ *  falta de fatura viram aviso, porque a base pode ter erro ou ter sido filtrada: a pessoa decide. */
+function conferirPelasFaturas(ucs, usinas, faturaDe, conf) {
+  const usinaDe = new Map(usinas.map((u) => [u.id, u])), deUsina = ucs.filter((u) => usinaDe.has(u.usinaId)), avisos = new Map();
+  const concessao = (u) => usinaDe.get(u.usinaId).distribuidora, comFatura = (u) => faturaDe.has(chaveUc(u.instalacao));
+  // só dá para dizer que falta fatura onde a base traz a maioria das UCs da concessão
+  const contas = new Map();
+  for (const u of deUsina) { const c = contas.get(concessao(u)) ?? [0, 0]; contas.set(concessao(u), [c[0] + +comFatura(u), c[1] + 1]); }
+  const inteira = (u) => { const [com, todas] = contas.get(concessao(u)); return com > todas / 2; };
+  for (const u of deUsina) {
+    const l = faturaDe.get(chaveUc(u.instalacao)), motivo = l && (UC_DESLIGADA.test(semAcento(l.v('ativa'))) ? 'desativada' : noMercadoLivre(l) ? 'livre' : '');
+    const codigo = !l ? (inteira(u) ? 'P23' : '') : { desativada: 'P21', livre: 'P22' }[motivo];
+    if (!codigo) continue;
+    if (codigo === 'P21') u.ativa = false;
+    const k = `${codigo} ${u.usinaId}`;
+    if (!avisos.has(k)) avisos.set(k, { codigo, nome: usinaDe.get(u.usinaId).nome, instalacoes: [] });
+    avisos.get(k).instalacoes.push(u.instalacao);
+  }
+  for (const { codigo, nome, instalacoes } of avisos.values()) instalacoes.forEach((i) => conf.anotar(codigo, `${plural(instalacoes.length, 'UC')} de ${nome}:`, null, i));
 }
 /** Chave da usina citada que não está na tabela das usinas. O "?" não existe em id do app: as duas não se confundem. */
 const chaveCitada = (ref) => `?${semAcento(semNumero(ref))}`;
@@ -565,6 +591,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
     const fora = Object.entries(NAO_ENTRA).filter(([k]) => ficaram.has(k)).sort(([a], [b]) => ficaram.get(b) - ficaram.get(a))
       .map(([k, nome]) => `${inteiro(ficaram.get(k))} ${Array.isArray(nome) ? nome[+(ficaram.get(k) > 1)] : nome}`);
     conf.anotar('P20', `${lista(tabFaturas.map((aba) => aba.rotulo), 3)}: ${novas.length ? inteiro(novas.length) : 'nenhuma'} de ${plural(daBase.length, 'UC')} ${novas.length > 1 ? 'podem' : 'pode'} entrar${fora.length ? `; fora, ${fora.join(', ')}` : ''}`);
+    conferirPelasFaturas(ucs, usinas, new Map(daBase.map(({ linha }) => [chave(linha), linha])), conf);
     ucs.push(...novas);
   }
 

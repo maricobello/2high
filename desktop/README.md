@@ -24,6 +24,8 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
    linha por fatura (UC, distribuidora e consumo; ligação, mês, mercado e situação, se tiver). Do consumo sai o mínimo da
    ligação (30, 50 ou 100 kWh; média tensão, zero). A Validação conta quantas podem entrar e por que as outras ficam
    fora: já em usina, de outra concessão ou titular, do mercado livre, desativada, sem consumo ou de pessoa física (P20).
+   Das UCs que já estão nas usinas, a base também confere: desativada sai do rateio (P21); no mercado livre (P22) ou sem
+   fatura no mês (P23) o app só avisa, com a lista das UCs.
 4. Confira a leitura na aba *Foto vigente*: linhas, saldo e consumo de cada usina como estão na planilha, antes de
    qualquer cálculo. Arquivo cortado é apontado sozinho: as linhas têm que somar o *Totais* do export (P16).
 

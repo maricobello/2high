@@ -41,6 +41,46 @@ function recusa(f: () => unknown): ErroPlanilha & ErroSemUsinas {
   throw new Error("devia ter sido recusado");
 }
 
+describe("base de faturas: o que ela diz das UCs que já estão nas usinas", () => {
+  const UCS5: Aba = [UCS[0], ...["771001", "771002", "771003", "771004", "771005"].map((i): Celula[] => [i, "UFV CEDRO", 20, 0, 5000]), ["772001", "UFV OPALA", 100, 5400, 18000]];
+  const base = (...difere: Record<string, Celula>[]) => faturas(...difere.map((d, i) => fatura(`77100${i + 1}`, 5100, d)));
+
+  it("desativada sai do rateio, e a Validação diz qual é", () => {
+    initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
+    const r = ler(base({}, { Status: "Desligada" }, {}, {}, {}), { ucs: UCS5 });
+    expect(r.ucs.filter((u) => !u.ativa).map((u) => u.instalacao)).toEqual(["771002"]);
+    expect(item(r, "P21")).toMatchObject({ severidade: "alerta", detalhe: "1 UC de UFV CEDRO: 771002" });
+    const res = JSON.parse(calcularRateio(JSON.stringify({ competencia: COMP, usinas: r.usinas, ucs: r.ucs, params: JSON.parse(paramsPadrao()) })));
+    expect(res.linhas.find((l: { instalacao: string }) => l.instalacao === "771002")).toMatchObject({ acao: "Zerar", motivo: "desativada", pctNovo: 0 });
+  });
+
+  it("no mercado livre ou sem fatura só avisa: quem decide é a pessoa", () => {
+    const r = ler(base({}, {}, { Mercado: "Livre", Usina: "UFV CEDRO" }), { ucs: UCS5 });
+    expect(r.ucs.every((u) => u.ativa && u.temFatura)).toBe(true);
+    expect(item(r, "P22")).toMatchObject({ severidade: "alerta", detalhe: "1 UC de UFV CEDRO: 771003" });
+    expect(item(r, "P23")).toMatchObject({ severidade: "alerta", detalhe: "2 UCs de UFV CEDRO: 771004, 771005" });
+  });
+
+  it("fatura baixada, cancelada ou suspensa não quer dizer UC desativada: ninguém sai do rateio", () => {
+    const r = ler(base({ Status: "Baixada" }, { Status: "Cancelada" }, { Status: "Suspensa" }, {}, {}), { ucs: UCS5 });
+    expect(r.ucs.every((u) => u.ativa)).toBe(true);
+    expect(item(r, "P21")).toBeUndefined();
+  });
+
+  it("base que traz só parte das UCs da concessão foi filtrada: não diz que falta fatura", () => {
+    expect(item(ler(base({}, {}), { ucs: UCS5 }), "P23")).toBeUndefined();
+    expect(item(ler(faturas(fatura("881001", 3100)), { ucs: UCS5 }), "P23")).toBeUndefined();
+  });
+
+  it("vale a fatura mais nova, e os avisos continuam ao voltar do JSON", () => {
+    const r = ler(faturas(...["771001", "771002", "771003", "771004", "771005"].map((i) => fatura(i, 5100)), fatura("771002", 5100, { "Mês de Referência": "10/2026", Status: "Inativa" }), fatura("771001", 0, { "Mês de Referência": "12/2026", Status: "Inativa" })), { ucs: UCS5 });
+    expect(r.ucs.filter((u) => !u.ativa).map((u) => u.instalacao)).toEqual(["771001"]);
+    const volta = lerJson(JSON.stringify({ competencia: COMP, ...r, params: {} }));
+    expect(item(volta as Lida, "P21")?.detalhe).toBe("1 UC de UFV CEDRO: 771001");
+    expect(volta.ucs.filter((u) => !u.ativa).map((u) => u.instalacao)).toEqual(["771001"]);
+  });
+});
+
 describe("base de faturas: consumo compensável da UC nova", () => {
   it("é o consumo menos o mínimo da ligação; média tensão não tem mínimo, e sem a ligação vale o maior", () => {
     const r = ler(faturas(

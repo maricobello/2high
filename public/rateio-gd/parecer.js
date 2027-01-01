@@ -18,7 +18,7 @@ const faltaMwh = (kwh) => (kwh < 1000 ? N1.format(Math.max(0.1, kwh / 1000)) : m
  *  pode recusar e o que a leitura da planilha apontou (P…). */
 const RESSALVAS = new Map(Object.entries({
   P16: 'total não bate', V13: 'CNPJ diferente', V14: 'GD III, titular ≥ 25%', V18: 'sem distribuidora',
-  P09: 'aba ou arquivo de fora', P15: 'UC nova sem distribuidora', P03: 'linha sem dados', P04: 'valor que não é número',
+  P09: 'aba ou arquivo de fora', P15: 'UC nova sem distribuidora', P22: 'UC no mercado livre', P23: 'UC sem fatura', P21: 'UC desativada', P03: 'linha sem dados', P04: 'valor que não é número',
   P05: 'situação desconhecida', P14: 'UC nova repetida', P06: 'coluna vazia', P12: 'sem tarifa',
 }));
 const ehRessalva = (v) => v.severidade === 'alerta' && (RESSALVAS.has(v.codigo) || /^P\d\d$/.test(v.codigo));
