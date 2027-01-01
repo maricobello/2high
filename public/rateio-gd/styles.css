@@ -634,4 +634,4 @@ a.btn { color: var(--text); text-decoration: none; }
 
 /* Acompanhamento: o nome da usina quebra linha para o ganho caber no celular */
 table.grid.acomp td:first-child { white-space: normal; min-width: 9rem; }
-@media (max-width: 640px) { table.grid.acomp td:first-child { font-size: 12px; } table.grid:is(.acomp, .metodos) :is(th, td) { padding-left: 6px; padding-right: 6px; } }
+@media (max-width: 640px) { table.grid.acomp td:first-child { font-size: 12px; min-width: 6.2rem; } table.grid.acomp th { white-space: normal; } table.grid:is(.acomp, .metodos) :is(th, td) { padding-left: 6px; padding-right: 6px; } table.grid.acomp :is(th, td):not(:first-child) { padding-left: 4px; padding-right: 4px; } }
