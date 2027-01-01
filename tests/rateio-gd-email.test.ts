@@ -4,7 +4,7 @@ import path from "node:path";
 import JSZip from "jszip";
 import { beforeAll, describe, expect, it } from "vitest";
 import { calcularRateio, gerarDemo, initSync, paramsPadrao } from "../public/rateio-gd/pkg/rateio_core.js";
-import { emailDaConcessao, htmlDoEmail } from "../public/rateio-gd/email.js";
+import { emailDaConcessao, htmlDoEmail, observacoes } from "../public/rateio-gd/email.js";
 import { documentoDosEmails } from "../public/rateio-gd/email-word.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -97,6 +97,12 @@ describe("e-mail da concessão: o que ele diz", () => {
         { titulo: "Atendimento do contrato:", itens: ["Percentual de energia consumida pela contratada: 90,0% → 97,5%."] },
       ] },
     ]);
+  });
+
+  it("UC retirada por não ter consumo: diz isso, e não '0,0 MWh/mês'", () => {
+    const frase = (...saldos: number[]) => observacoes({ nome: "UFV X", cargaAtual: 1, cargaNova: 1 } as any, { ls: [], novas: [], ret: saldos.map((saldoKwh) => ({ motivo: "semConsumoCompensavel", compensavelKwhMes: 0, saldoKwh })) } as any)[0].itens[0];
+    expect(frase(0)).toBe("1 UC, sem consumo compensável e sem saldo de créditos.");
+    expect(frase(0, 2500)).toBe("2 UCs, sem consumo compensável e com 2,5 MWh de créditos.");
   });
 
   it("em qualquer usina, o que as observações contam explica a mudança do número de UCs", () => {

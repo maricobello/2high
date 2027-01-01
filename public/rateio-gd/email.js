@@ -19,7 +19,7 @@ export function gruposUsina(res, id) {
 export function observacoes(u, { ls, ret, novas }) {
   const consumo = (x) => `${mwh(soma(x, (l) => l.compensavelKwhMes))} MWh/mês`, saldo = (x) => soma(x, (l) => l.saldoKwh), creditos = (x) => (saldo(x) > 0 ? `${mwh(saldo(x))} MWh de créditos` : 'sem saldo de créditos');
   const de = (motivo) => ls.filter((l) => l.motivo === motivo), voltam = de('reativada'), entram = de('realocada'), dup = de('duplicidade'), blocos = [];
-  const comConsumo = (x) => `${nUcs(x.length)}, com ${consumo(x)} de consumo compensável e ${creditos(x)}.`;
+  const comConsumo = (x) => (soma(x, (l) => l.compensavelKwhMes) > 0 ? `${nUcs(x.length)}, com ${consumo(x)} de consumo compensável e ${creditos(x)}.` : `${nUcs(x.length)}, sem consumo compensável e ${saldo(x) > 0 ? 'com ' : ''}${creditos(x)}.`);
   if (ret.length) blocos.push({ titulo: 'UCs Retiradas:', texto: `${[...new Set(ret.map((l) => (MOTIVO[l.motivo] ?? l.motivo).toLowerCase()))].join(', ')}.`, itens: [comConsumo(ret)] });
   if (novas.length) blocos.push({ titulo: 'UCs adicionadas:', itens: [`${nUcs(novas.length, 'nova')}, com ${consumo(novas)} de consumo compensável.`] });
   if (voltam.length) blocos.push({ titulo: 'UCs Reincluídas, que estavam em 0%:', itens: [comConsumo(voltam)] });
