@@ -482,7 +482,7 @@ function cardEstavel(r) {
   const selo = Math.abs(dif) < 1 ? '' : `<span class="tag-ganho">${dif > 0 ? 'Estável' : 'Regra padrão'} +${brl.format(Math.abs(dif))}/mês</span>`;
   return `<div class="card comp"><div class="card-h"><h2>Cenário Estável${ajuda(`Rateio aplicado ao consumo real de ${periodo}; ${nf0.format(bt.ucsEstaveis)} de ${nf0.format(bt.ucsComHistorico)} UCs com consumo estável (variação ≤ ${pct(r.params.cvEstavel)}). ${leitura} Valores estimados: crédito do mês (rateio × injetada média da usina) compensado no consumo do próprio mês, pela tarifa de cada UC.`)}</h2>${selo}
     <button class="btn sm right" id="btnEstavel" data-v="${e.emUso ? '0' : '1'}">${e.emUso ? 'Voltar à regra padrão' : 'Usar Estável'}</button></div>
-    <div class="table-wrap"><table class="grid comp-tab"><thead><tr><th></th>${cols.map((c) => `<th class="num">${c.n}</th>`).join('')}</tr></thead>
+    <div class="table-wrap"><table class="grid comp-tab metodos"><thead><tr><th></th>${cols.map((c) => `<th class="num">${c.n}</th>`).join('')}</tr></thead>
     <tbody>${linhas.map(([n, fmt, f, dir, t]) => { const b = melhorIdx(f, dir); return `<tr><td${t ? ` title="${esc(t)}"` : ''}>${n}</td>${cols.map((c, i) => `<td class="num ${i === b ? 'melhor' : ''}">${fmt(c)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
 /** Parecer executivo: manchete, 4 números que decidem e recomendações em ordem de impacto. */

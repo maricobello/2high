@@ -630,7 +630,7 @@ tr[data-usina]:focus-visible { outline: 2px solid var(--rail-agrup); outline-off
 .metodo b { margin-bottom: 0; }
 .drop { padding: 16px; }
 a.btn { color: var(--text); text-decoration: none; }
-#tab > .card + .card, #tab > .card + .kpis { margin-top: 14px; }
+#tab > .card + .card, #tab > .card + .kpis, #tab > * + .card.comp { margin-top: 14px; }
 
 /* Acompanhamento: o nome da usina quebra linha para o ganho caber no celular */
 table.grid.acomp td:first-child { white-space: normal; min-width: 9rem; }
