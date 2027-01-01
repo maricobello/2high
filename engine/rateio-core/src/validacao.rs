@@ -239,7 +239,7 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
         "V11",
         "Performance da usina ≥ 80% do contratado",
         ok_ou(perf.is_empty(), Severidade::Alerta),
-        if perf.is_empty() { "todas ≥ 80%".into() } else { format!("{} → carga limitada a 90%", perf.join("; ")) },
+        if perf.is_empty() { "todas ≥ 80%".into() } else { format!("{} → carga limitada a {}%", perf.join("; "), br(p.teto_performance_baixa() * 100.0, 0)) },
         FONTE_METODO,
     ));
 
@@ -315,7 +315,7 @@ pub fn validar(e: &Entrada, r: &Resultado) -> Vec<Validacao> {
     let estouro: Vec<String> = r
         .usinas
         .iter()
-        .filter(|u| u.abaixo_performance && u.incluidas > 0 && u.carga_nova > p.carga_minima + TOL_CARGA)
+        .filter(|u| u.abaixo_performance && u.incluidas > 0 && u.carga_nova > p.teto_performance_baixa() + TOL_CARGA)
         .map(|u| format!("{} ({}%)", u.nome, br(u.carga_nova * 100.0, 1)))
         .collect();
     out.push(v(

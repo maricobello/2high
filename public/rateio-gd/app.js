@@ -1000,6 +1000,7 @@ function dados(el) {
     ${campo('cargaMinima', 'Carga mínima %', 1, 'Carga mínima (% do contrato). Contrato bilateral: 90%', 100)}
     ${campo('cargaAlvoMax', 'Teto da carga %', 1, 'Teto ao completar carga: UCs do pool entram até este teto', 100)}
     ${campo('performanceMinima', 'Performance mín. %', 1, 'Performance mínima: abaixo disso a carga fica no mínimo', 100)}
+    ${campo('folgaPerformanceBaixa', 'Folga perf. baixa p.p.', 1, 'Quanto a usina com performance baixa pode passar da carga mínima para cumpri-la: as UCs têm tamanho fixo e raramente fecham no mínimo exato. 0 = nunca passa', 100)}
     ${campo('saldoMesesMax', 'Zerar saldo > meses', 1, 'Zerar UC com saldo acima de N meses: a UC consome o próprio saldo')}
     ${campo('usoSaldoMensal', 'Uso do saldo L %', 1, 'Uso mensal do saldo, L: 30% do saldo por mês', 100)}
     ${campo('pisoDemanda', 'Piso M % de H', 1, 'Piso da demanda, M: 10% de H quando L > H', 100)}

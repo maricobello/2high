@@ -1058,3 +1058,33 @@ fn linha_repetida_na_mesma_usina_conta_uma_vez_e_avisa() {
     let v0 = r0.validacoes.iter().find(|v| v.codigo == "V19").expect("V19");
     assert_eq!(v0.severidade, Severidade::Ok);
 }
+
+/// Performance 70%, contrato 1000 (mínimo 900) e carga 850: as UCs novas têm 80, 120 e 300 kWh.
+fn baixa_perto_do_minimo(folga: f64) -> Resultado {
+    let mut ucs = vec![uc("A", Some("1"), 100.0, 0.0, 850.0, "LIGHT")];
+    ucs.extend([("N80", 80.0), ("N120", 120.0), ("N300", 300.0)].map(|(i, h)| uc(i, None, 0.0, 0.0, h, "LIGHT")));
+    let mut e = entrada(vec![usina("1", "LIGHT", 1000.0, 700.0)], ucs);
+    e.params.folga_performance_baixa = folga;
+    calcular(&e)
+}
+
+#[test]
+fn performance_baixa_so_passa_do_minimo_com_folga() {
+    let novas = |r: &Resultado| r.linhas.iter().filter(|l| l.instalacao.starts_with('N') && l.pct_novo > 0.0).map(|l| l.instalacao.clone()).collect::<Vec<_>>();
+    // padrão: nunca passa dos 90%, e fica abaixo
+    let r = baixa_perto_do_minimo(0.0);
+    assert!(novas(&r).is_empty());
+    assert!((r.usinas[0].carga_nova - 0.85).abs() < 1e-9);
+    // com folga de 5 p.p., entra só a menor que completa o mínimo
+    let r = baixa_perto_do_minimo(0.05);
+    assert_eq!(novas(&r), vec!["N80"]);
+    assert!((r.usinas[0].carga_nova - 0.93).abs() < 1e-9);
+    assert!(r.usinas[0].alertas.iter().any(|a| a.contains("carga limitada a 95% do contrato")), "{:?}", r.usinas[0].alertas);
+    assert!(r.validacoes.iter().any(|v| v.codigo == "V11" && v.detalhe.ends_with("carga limitada a 95%")));
+    assert!(r.validacoes.iter().all(|v| v.severidade != Severidade::Erro), "{:?}", r.validacoes);
+    // folga menor que a UC que falta: continua abaixo
+    assert!(novas(&baixa_perto_do_minimo(0.02)).is_empty());
+    // folga negativa ou inválida não baixa o limite
+    assert!((baixa_perto_do_minimo(-0.5).usinas[0].carga_nova - 0.85).abs() < 1e-9);
+    assert!((baixa_perto_do_minimo(f64::NAN).usinas[0].carga_nova - 0.85).abs() < 1e-9);
+}

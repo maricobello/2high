@@ -136,6 +136,9 @@ pub struct Params {
     pub carga_alvo_max: f64,
     /// Performance (gerada ÷ contratada) abaixo da qual a carga é limitada à carga mínima.
     pub performance_minima: f64,
+    /// Quanto a usina de performance baixa pode passar da carga mínima para cumpri-la (fração do contrato): as UCs
+    /// têm tamanho fixo e raramente fecham no mínimo exato. 0 = nunca passa (padrão).
+    pub folga_performance_baixa: f64,
     /// Saldo acima de N meses de consumo compensável → zerar (consome o próprio saldo).
     pub saldo_meses_max: f64,
     /// Fração do saldo que a UC consome por mês quando a carga excede a oferta (coluna L).
@@ -201,12 +204,20 @@ pub enum Metodo {
     Personalizado,
 }
 
+impl Params {
+    /// Limite de carga da usina de performance baixa: a carga mínima mais a folga.
+    pub fn teto_performance_baixa(&self) -> f64 {
+        self.carga_minima + self.folga_performance_baixa.max(0.0)
+    }
+}
+
 impl Default for Params {
     fn default() -> Self {
         Params {
             carga_minima: 0.90,
             carga_alvo_max: 1.00,
             performance_minima: 0.80,
+            folga_performance_baixa: 0.0,
             saldo_meses_max: 12.0,
             uso_saldo_mensal: 0.30,
             piso_demanda: 0.10,

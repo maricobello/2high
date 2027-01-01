@@ -680,9 +680,9 @@ pub fn calcular(original: &Entrada) -> Resultado {
             }
             let c = usina.contratada_kwh_mes;
             let baixa_perf = performance(usina) + EPS < p.performance_minima;
-            // regra padrão: só completar a carga mínima; performance baixa nunca passa dela
+            // regra padrão: só completar a carga mínima; performance baixa não passa dela (só até a folga, se houver)
             let alvo = p.carga_minima;
-            let teto = if baixa_perf { p.carga_minima } else { p.carga_alvo_max };
+            let teto = if baixa_perf { p.teto_performance_baixa() } else { p.carga_alvo_max };
             let atual = soma_h(&membros[&usina.id]);
             let falta_alvo = alvo * c - atual;
             let folga_teto = teto * c - atual;
@@ -778,7 +778,7 @@ pub fn calcular(original: &Entrada) -> Resultado {
             let rec = &e.usinas[ir];
             let c = rec.contratada_kwh_mes;
             let baixa_perf = performance(rec) + EPS < p.performance_minima;
-            let teto = if baixa_perf { p.carga_minima } else { p.carga_alvo_max };
+            let teto = if baixa_perf { p.teto_performance_baixa() } else { p.carga_alvo_max };
             let atual = soma_h(&membros[&rec.id]);
             let falta = p.carga_minima * c - atual;
             let folga = teto * c - atual;
@@ -876,7 +876,7 @@ pub fn calcular(original: &Entrada) -> Resultado {
         });
         for usina in ordem {
             let c = usina.contratada_kwh_mes;
-            let teto = if performance(usina) + EPS < p.performance_minima { p.carga_minima } else { p.carga_alvo_max };
+            let teto = if performance(usina) + EPS < p.performance_minima { p.teto_performance_baixa() } else { p.carga_alvo_max };
             let Some(cands) = pool_saldo.get_mut(&concessao(usina)) else { continue };
             let mut k = 0;
             while k < cands.len() {
@@ -1173,7 +1173,7 @@ fn resumir_usinas(ctx: &Ctx, linhas: &[Linha]) -> Vec<UsinaResultado> {
                     "Performance {}% < {:.0}%: carga limitada a {:.0}% do contrato",
                     br(perf * 100.0, 1),
                     p.performance_minima * 100.0,
-                    p.carga_minima * 100.0
+                    p.teto_performance_baixa() * 100.0
                 ));
             }
             if r.carga_nova + TOL_CARGA < p.carga_minima && u.contratada_kwh_mes > EPS {
