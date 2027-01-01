@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { calcularRateio, initSync, paramsPadrao } from "../public/rateio-gd/pkg/rateio_core.js";
+import { anexarMeses } from "../public/rateio-gd/faturas.js";
 import { ErroPlanilha, ErroSemUsinas, lerJson, lerPlanilha } from "../public/rateio-gd/planilha.js";
 
 // Base de faturas do mês, solta junto com o export das UCs e a planilha das usinas: dela saem as UCs novas. Dados fictícios.
@@ -78,6 +79,53 @@ describe("base de faturas: o que ela diz das UCs que já estão nas usinas", () 
     const volta = lerJson(JSON.stringify({ competencia: COMP, ...r, params: {} }));
     expect(item(volta as Lida, "P21")?.detalhe).toBe("1 UC de UFV CEDRO: 771001");
     expect(volta.ucs.filter((u) => !u.ativa).map((u) => u.instalacao)).toEqual(["771001"]);
+  });
+});
+
+describe("base de faturas com vários meses: consumo mês a mês de cada UC", () => {
+  const meses = (uc: string, kwh: Record<string, number>, difere: Record<string, Celula> = {}) => Object.entries(kwh).map(([m, v]) => fatura(uc, v, { ...difere, "Mês de Referência": m }));
+  const serieDe = (r: Pick<Lida, "ucs">, uc: string) => (r.ucs.find((u) => u.instalacao === uc) as { historicoCompensavelKwh?: (number | null)[] }).historicoCompensavelKwh;
+  // 771001: compensável 12.000 no export; faturas com média de 6.000 acima do mínimo → fator 2, e outubro sem fatura
+  const base = faturas(...meses("771001", { "07/2026": 4100, "08/2026": 6100, "09/2026": 8100, "11/2026": 6100 }), ...meses("881001", { "08/2026": 3100, "09/2026": 3100, "10/2026": 3100, "11/2026": 3100 }), ...meses("771002", { "10/2026": 9100, "11/2026": 9100 }));
+
+  it("vai do mês mais antigo à competência, com a média igual ao compensável do export e vazio no mês sem fatura", () => {
+    const r = ler(base);
+    expect(serieDe(r, "771001")).toEqual([8000, 12000, 16000, null, 12000]);
+    expect(serieDe(r, "881001")).toEqual([null, 3000, 3000, 3000, 3000]);
+    expect(r.ucs.find((u) => u.instalacao === "771001")?.compensavelKwhMes).toBe(12000);
+    expect(item(r, "P24")).toMatchObject({ severidade: "info", detalhe: "2 de 4 UCs, de 07/2026 a 11/2026" });
+  });
+
+  it("menos de 4 meses não é histórico; mês depois da competência e ano errado não entram", () => {
+    const r = ler(base);
+    expect(serieDe(r, "771002")).toBeUndefined();
+    expect(serieDe(r, "772001")).toBeUndefined();
+    expect(item(ler(faturas(fatura("771001", 9100))), "P24")).toBeUndefined();
+    const fora = ler(faturas(...meses("771001", { "07/2016": 9, "08/2026": 6100, "09/2026": 6100, "10/2026": 6100, "11/2026": 6100, "12/2026": 9100 })));
+    expect(serieDe(fora, "771001")).toEqual([12000, 12000, 12000, 12000]);
+  });
+
+  it("o mês a mês escrito na planilha das UCs vale mais que o das faturas", () => {
+    const ucs: Aba = [[...UCS[0], "Consumo 10/2026", "Consumo 11/2026"], [...UCS[1], 11000, 13000], [...UCS[2], 9000, 9000], [...UCS[3], 18000, 18000]];
+    const r = ler(base, { ucs });
+    expect(serieDe(r, "771001")).toEqual([11000, 13000]);
+    expect(serieDe(r, "881001")).toBeUndefined(); // séries de tamanhos diferentes não se misturam
+    expect(item(r, "P24")).toBeUndefined();
+  });
+
+  it("aguenta base grande: 12 mil UCs com 12 meses", () => {
+    const linha = (mes: number) => ({ aba: { pos: { compensavelKwhMes: 0 } }, mes });
+    const porMes = new Map(Array.from({ length: 12 }, (_, m) => [m + 1, linha(m + 1)]));
+    const ucs = Array.from({ length: 12000 }, () => ({ compensavelKwhMes: 100 }));
+    expect(anexarMeses(ucs, () => porMes, 12, () => 50)).toEqual({ ucs: 12000, inicio: 1 });
+  });
+
+  it("liga a comparação do cenário Estável, e volta igual do JSON", () => {
+    initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
+    const r = ler(base), calc = (ucs: Lida["ucs"]) => JSON.parse(calcularRateio(JSON.stringify({ competencia: COMP, usinas: r.usinas, ucs, params: JSON.parse(paramsPadrao()) })));
+    expect(calc(r.ucs).backtest).toMatchObject({ meses: 5, ucsComHistorico: 2 });
+    expect(calc(ler(faturas(fatura("881001", 3100))).ucs).backtest ?? null).toBeNull();
+    expect(serieDe(lerJson(JSON.stringify({ competencia: COMP, ...r, params: {} })), "771001")).toEqual([8000, 12000, 16000, null, 12000]);
   });
 });
 

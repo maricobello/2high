@@ -17,7 +17,7 @@ export function mesDe(v) {
 }
 
 /** Uma entrada por UC: `linha` = a da fatura mais nova, que vale para o cadastro; `faturas` = uma por mês (repetida no mês, a
- *  última; sem o mês na planilha, todas). */
+ *  última; sem o mês na planilha, todas); `porMes` = as que têm mês. */
 export function faturasPorUc(linhas, chave) {
   const ucs = new Map();
   linhas.forEach((l, i) => {
@@ -27,7 +27,7 @@ export function faturasPorUc(linhas, chave) {
     uc.faturas.set(mes ?? `linha ${i}`, l);
     if ((mes ?? 0) >= (uc.mes ?? 0)) Object.assign(uc, { linha: l, mes });
   });
-  return [...ucs.values()].map(({ linha, faturas }) => ({ linha, faturas: [...faturas.values()] }));
+  return [...ucs.values()].map(({ linha, faturas }) => ({ linha, faturas: [...faturas.values()], porMes: new Map([...faturas].filter(([mes]) => typeof mes === 'number')) }));
 }
 
 /** Mínimo da UC: o escrito na planilha ou o da ligação. Sem saber a ligação, o maior: melhor sobrar consumo do que faltar. */
@@ -38,8 +38,24 @@ function minimoDe(l, numero) {
   const ligacao = textos.map((t) => t.match(/\b(mono|bi|tri)/)?.[1]).find(Boolean);
   return MINIMO[ligacao ?? 'tri'];
 }
-/** Consumo compensável médio, mês a mês: o da planilha, se ela traz, ou o consumo menos o mínimo. */
-export function compensavelMedio(faturas, numero) {
-  const doMes = (l) => ('compensavelKwhMes' in l.aba.pos ? numero(l, 'compensavelKwhMes') : Math.max(0, numero(l, 'consumoKwh') - minimoDe(l, numero)));
-  return +(faturas.reduce((s, l) => s + doMes(l), 0) / faturas.length).toFixed(3);
+/** Consumo compensável do mês: o da planilha, se ela traz, ou o consumo menos o mínimo. */
+const compensavelDoMes = (l, numero) => ('compensavelKwhMes' in l.aba.pos ? numero(l, 'compensavelKwhMes') : Math.max(0, numero(l, 'consumoKwh') - minimoDe(l, numero)));
+export const compensavelMedio = (faturas, numero) => +(faturas.reduce((s, l) => s + compensavelDoMes(l, numero), 0) / faturas.length).toFixed(3);
+
+/** Com menos meses o motor não mede a estabilidade; com mais de dois anos, o consumo já é outro (e um ano errado não vira série). */
+const MESES_MIN = 4, MESES_MAX = 24;
+/** Consumo mês a mês das UCs: do mês mais antigo da base até a competência (`fim`, na conta de `mesDe`), vazio no
+ *  mês sem fatura. A média fica igual à do rateio, que é a que vale: as faturas só dizem como o consumo varia.
+ *  @returns {{ ucs: number, inicio: number } | null} quantas UCs ganharam histórico, e desde quando */
+export function anexarMeses(ucs, porMesDe, fim, numero) {
+  if (ucs.some((uc) => uc.historicoCompensavelKwh)) return null; // a planilha já traz: duas séries de tamanhos diferentes não se comparam
+  const series = ucs.flatMap((uc) => {
+    const doMes = new Map([...(porMesDe(uc) ?? [])].filter(([m]) => m <= fim && m > fim - MESES_MAX).map(([m, l]) => [m, compensavelDoMes(l, numero)]));
+    const soma = [...doMes.values()].reduce((s, v) => s + v, 0);
+    return doMes.size < MESES_MIN || !(soma > 0 && uc.compensavelKwhMes > 0) ? [] : [{ uc, doMes, fator: (uc.compensavelKwhMes * doMes.size) / soma }];
+  });
+  if (!series.length) return null;
+  const inicio = series.reduce((menor, { doMes }) => Math.min(menor, ...doMes.keys()), fim);
+  for (const { uc, doMes, fator } of series) uc.historicoCompensavelKwh = Array.from({ length: fim - inicio + 1 }, (_, i) => (doMes.has(inicio + i) ? +(doMes.get(inicio + i) * fator).toFixed(3) : null));
+  return { ucs: series.length, inicio };
 }

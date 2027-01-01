@@ -3,14 +3,15 @@
 // Entra só o que o cálculo usa, e sem dado pessoal: cada titular e cada texto passa pelo auditor LGPD (lgpd.js).
 import { TARIFA_MAX, TARIFA_MIN, TARIFA_PADRAO } from './agressoras.js';
 import { distribuidoraCanonica, distribuidoraDoNome } from './distribuidora.js';
-import { compensavelMedio, faturasPorUc } from './faturas.js';
+import { anexarMeses, compensavelMedio, faturasPorUc } from './faturas.js';
 import { colunaPessoal, dadosPessoais, documento, mostravel, nomeSeguro, titularPessoa, tituloSeparado } from './lgpd.js';
 import { fotoVigente } from './foto.js';
 import { chaveUc, plural, semAcento } from './texto.js';
 
 /** Mês corrido de "AAAA-MM" e o "MM/AAAA" que fica k meses depois de `base`. */
 export const mesIdx = (c) => { const [a, m] = c.split('-').map(Number); return a * 12 + m - 1; };
-export const mesBR = (base, k) => { const t = mesIdx(base) + k; return `${String((t % 12) + 1).padStart(2, '0')}/${Math.floor(t / 12)}`; };
+const mesDoIndice = (t) => `${String((t % 12) + 1).padStart(2, '0')}/${Math.floor(t / 12)}`;
+export const mesBR = (base, k) => mesDoIndice(mesIdx(base) + k);
 
 const texto = (v) => String(v ?? '').trim();
 /** Cópia sem ligação com o arquivo: no navegador, um pedaço de texto segura na memória o texto inteiro de onde saiu, com o
@@ -278,6 +279,7 @@ export const RESSALVAS = {
   P21: ['alerta', 'UC de usina desativada na base de faturas: sai do rateio'],
   P22: ['alerta', 'UC de usina no mercado livre, que não pode receber crédito de GD: confira'],
   P23: ['alerta', 'UC de usina que não está na base de faturas do mês: confira se continua no rateio'],
+  P24: ['info', 'Consumo mês a mês tirado da base de faturas'],
 };
 /** Falam das usinas e UCs que ficaram: na volta de um JSON são refeitas. */
 const REFEITAS = ['L04', 'P12', 'P18'];
@@ -593,6 +595,8 @@ function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
     conf.anotar('P20', `${lista(tabFaturas.map((aba) => aba.rotulo), 3)}: ${novas.length ? inteiro(novas.length) : 'nenhuma'} de ${plural(daBase.length, 'UC')} ${novas.length > 1 ? 'podem' : 'pode'} entrar${fora.length ? `; fora, ${fora.join(', ')}` : ''}`);
     conferirPelasFaturas(ucs, usinas, new Map(daBase.map(({ linha }) => [chave(linha), linha])), conf);
     ucs.push(...novas);
+    const porMes = new Map(daBase.map((uc) => [chave(uc.linha), uc.porMes])), serie = anexarMeses(ucs, (u) => porMes.get(chaveUc(u.instalacao)), doArquivo.mes0 + 1, numero);
+    if (serie) conf.anotar('P24', `${inteiro(serie.ucs)} de ${plural(ucs.length, 'UC')}, de ${mesDoIndice(serie.inicio - 1)} a ${mesDoIndice(doArquivo.mes0)}`);
   }
 
   escalasTrocadas(usinas, ucs).forEach((x) => conf.anotar('P18', x));
@@ -655,7 +659,7 @@ export function lerPlanilha(arquivos, competencia, escolhas = {}) {
       return v.some((x) => x != null) ? v : null;
     },
     fatura: (l, numero) => (texto(l.v('faturaMeses')) === '' ? null : { meses: numero(l, 'faturaMeses'), periodo: numero(l, 'faturaPeriodo' in l.aba.pos ? 'faturaPeriodo' : 'faturaMeses') }),
-    fracao: true,
+    fracao: true, mes0,
   }, faturas);
 }
 
