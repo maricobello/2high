@@ -16,9 +16,11 @@ export function mesDe(v) {
   return nome && MES.includes(nome[1]) ? ano(nome[2]) + MES.indexOf(nome[1]) + 1 : null;
 }
 
+const MESES_PARADA = 3;
 /** Uma entrada por UC: `linha` = a da fatura mais nova, que vale para o cadastro; `faturas` = uma por mês (repetida no mês, a
- *  última; sem o mês na planilha, todas); `porMes` = as que têm mês. */
-export function faturasPorUc(linhas, chave) {
+ *  última; sem o mês na planilha, todas); `porMes` = as que têm mês; `parada` = sem fatura nos 3 últimos
+ *  meses da base, que vai até o mês `ate` (um ou dois meses de atraso são comuns). */
+export function faturasPorUc(linhas, chave, ate = Infinity) {
   const ucs = new Map();
   linhas.forEach((l, i) => {
     const k = chave(l), mes = mesDe(l.v('mes'));
@@ -27,7 +29,9 @@ export function faturasPorUc(linhas, chave) {
     uc.faturas.set(mes ?? `linha ${i}`, l);
     if ((mes ?? 0) >= (uc.mes ?? 0)) Object.assign(uc, { linha: l, mes });
   });
-  return [...ucs.values()].map(({ linha, faturas }) => ({ linha, faturas: [...faturas.values()], porMes: new Map([...faturas].filter(([mes]) => typeof mes === 'number')) }));
+  // o fim da base é o mês mais novo até a competência: um mês errado, no futuro, não deixa as outras UCs antigas
+  const fim = [...ucs.values()].reduce((m, { faturas }) => [...faturas.keys()].reduce((x, mes) => (typeof mes === 'number' && mes <= ate && mes > x ? mes : x), m), 0);
+  return [...ucs.values()].map(({ linha, mes, faturas }) => ({ linha, parada: mes != null && fim - mes >= MESES_PARADA, faturas: [...faturas.values()], porMes: new Map([...faturas].filter(([mes]) => typeof mes === 'number')) }));
 }
 
 /** Mínimo da UC: o escrito na planilha ou o da ligação. Sem saber a ligação, o maior: melhor sobrar consumo do que faltar. */

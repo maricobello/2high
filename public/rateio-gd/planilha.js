@@ -278,7 +278,7 @@ export const RESSALVAS = {
   P20: ['info', 'UCs novas tiradas da base de faturas'],
   P21: ['alerta', 'UC de usina desativada na base de faturas: sai do rateio'],
   P22: ['alerta', 'UC de usina no mercado livre, que não pode receber crédito de GD: confira'],
-  P23: ['alerta', 'UC de usina que não está na base de faturas do mês: confira se continua no rateio'],
+  P23: ['alerta', 'UC de usina sem fatura recente na base: confira se continua no rateio'],
   P24: ['info', 'Consumo mês a mês tirado da base de faturas'],
 };
 /** Falam das usinas e UCs que ficaram: na volta de um JSON são refeitas. */
@@ -333,7 +333,7 @@ const citada = (l) => { const t = texto(l.v('usinaId')); return /[\p{L}\d]/u.tes
 /** Por que uma UC da base de faturas não pode entrar como nova, na ordem em que a contagem aparece. */
 const NAO_ENTRA = {
   emUsina: 'já em usina', naLista: 'já na lista de UCs novas', concessao: 'de outra concessão', semDistribuidora: 'sem distribuidora', titular: 'de outro titular', livre: 'do mercado livre',
-  desativada: ['desativada', 'desativadas'], semConsumo: 'sem consumo acima do mínimo', pessoa: 'de pessoa física',
+  desativada: ['desativada', 'desativadas'], parada: 'sem fatura nos 3 últimos meses', semConsumo: 'sem consumo acima do mínimo', pessoa: 'de pessoa física',
 };
 const noMercadoLivre = (l) => /\blivre\b/.test(semAcento(`${texto(l.v('mercado'))} ${texto(l.v('tensao'))}`));
 /** O que a própria fatura diz: já recebe crédito, compra no mercado livre (não pode ter GD) ou está desligada. */
@@ -348,14 +348,14 @@ const UC_DESLIGADA = /^(inativ|desativad|desligad|encerrad)[ao]\b/;
  *  falta de fatura viram aviso, porque a base pode ter erro ou ter sido filtrada: a pessoa decide. */
 function conferirPelasFaturas(ucs, usinas, faturaDe, conf) {
   const usinaDe = new Map(usinas.map((u) => [u.id, u])), deUsina = ucs.filter((u) => usinaDe.has(u.usinaId)), avisos = new Map();
-  const concessao = (u) => usinaDe.get(u.usinaId).distribuidora, comFatura = (u) => faturaDe.has(chaveUc(u.instalacao));
+  const concessao = (u) => usinaDe.get(u.usinaId).distribuidora, comFatura = (u) => faturaDe.get(chaveUc(u.instalacao))?.parada === false;
   // só dá para dizer que falta fatura onde a base traz a maioria das UCs da concessão
   const contas = new Map();
   for (const u of deUsina) { const c = contas.get(concessao(u)) ?? [0, 0]; contas.set(concessao(u), [c[0] + +comFatura(u), c[1] + 1]); }
   const inteira = (u) => { const [com, todas] = contas.get(concessao(u)); return com > todas / 2; };
   for (const u of deUsina) {
-    const l = faturaDe.get(chaveUc(u.instalacao)), motivo = l && (UC_DESLIGADA.test(semAcento(l.v('ativa'))) ? 'desativada' : noMercadoLivre(l) ? 'livre' : '');
-    const codigo = !l ? (inteira(u) ? 'P23' : '') : { desativada: 'P21', livre: 'P22' }[motivo];
+    const l = faturaDe.get(chaveUc(u.instalacao))?.linha, motivo = l && (UC_DESLIGADA.test(semAcento(l.v('ativa'))) ? 'desativada' : noMercadoLivre(l) ? 'livre' : '');
+    const codigo = { desativada: 'P21', livre: 'P22' }[motivo] ?? (!comFatura(u) && inteira(u) ? 'P23' : '');
     if (!codigo) continue;
     if (codigo === 'P21') u.ativa = false;
     const k = `${codigo} ${u.usinaId}`;
@@ -570,16 +570,16 @@ function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
   if (!ucs.length) throw fisicas ? soFisicas('UC', tabUcs) : new Error(`em ${tabUcs[0].rotulo}, as linhas estão sem usina e sem distribuidora: preencha uma das duas`);
 
   // base de faturas: entram as UCs que podem receber crédito das usinas e ainda não recebem; o motor escolhe entre elas
-  const ficaram = new Map(), daBase = faturasPorUc(linhasFatura, chave);
+  const ficaram = new Map(), daBase = faturasPorUc(linhasFatura, chave, (doArquivo.mes0 ?? Infinity) + 1);
   /** Alguma usina da concessão pode atender, pela regra do motor: mesmo CNPJ, um dos dois sem CNPJ ou, na compartilhada, quem
    *  as usinas da mesma dona já atendem. */
   const donaDe = new Map(usinas.map((u) => [u.id, u.titularCnpjRaiz])), socios = new Map();
   for (const { usinaId, titularCnpjRaiz: raiz } of ucs) if (raiz) socios.set(donaDe.get(usinaId), (socios.get(donaDe.get(usinaId)) ?? new Set()).add(raiz));
   const compartilha = ({ modalidade, titularCnpjRaiz: dona }, raiz) => ['compartilhada', 'emuc'].includes(modalidade) && (socios.get(dona)?.has(raiz) ?? true);
   const atende = (distribuidora, raiz) => usinas.some((u) => u.distribuidora === distribuidora && (!raiz || !u.titularCnpjRaiz || u.titularCnpjRaiz === raiz || compartilha(u, raiz)));
-  const novas = daBase.flatMap(({ linha: l, faturas }) => {
+  const novas = daBase.flatMap(({ linha: l, faturas, parada }) => {
     const k = chave(l), { raiz } = donos.get(l), escrita = distribuidoraCanonica(texto(l.v('distribuidora')));
-    const cadastro = !raiz && pessoas.has(k) ? 'pessoa' : emUsina.has(k) ? 'emUsina' : vistas.has(k) ? 'naLista' : escrita && !concessoes.includes(escrita) ? 'concessao' : foraPelaFatura(l);
+    const cadastro = !raiz && pessoas.has(k) ? 'pessoa' : emUsina.has(k) ? 'emUsina' : vistas.has(k) ? 'naLista' : escrita && !concessoes.includes(escrita) ? 'concessao' : foraPelaFatura(l) || (parada ? 'parada' : '');
     const distribuidora = cadastro ? '' : escrita || distribuidoraDaUc(l);
     const impedida = cadastro || (!distribuidora ? 'semDistribuidora' : atende(distribuidora, raiz) ? '' : 'titular');
     const compensavelKwhMes = impedida ? 0 : compensavelMedio(faturas, numero), porque = impedida || (compensavelKwhMes > 0 ? '' : 'semConsumo');
@@ -593,7 +593,7 @@ function montar(tabUsinas, tabUcs, conf, doArquivo, tabFaturas = []) {
     const fora = Object.entries(NAO_ENTRA).filter(([k]) => ficaram.has(k)).sort(([a], [b]) => ficaram.get(b) - ficaram.get(a))
       .map(([k, nome]) => `${inteiro(ficaram.get(k))} ${Array.isArray(nome) ? nome[+(ficaram.get(k) > 1)] : nome}`);
     conf.anotar('P20', `${lista(tabFaturas.map((aba) => aba.rotulo), 3)}: ${novas.length ? inteiro(novas.length) : 'nenhuma'} de ${plural(daBase.length, 'UC')} ${novas.length > 1 ? 'podem' : 'pode'} entrar${fora.length ? `; fora, ${fora.join(', ')}` : ''}`);
-    conferirPelasFaturas(ucs, usinas, new Map(daBase.map(({ linha }) => [chave(linha), linha])), conf);
+    conferirPelasFaturas(ucs, usinas, new Map(daBase.map((uc) => [chave(uc.linha), uc])), conf);
     ucs.push(...novas);
     const porMes = new Map(daBase.map((uc) => [chave(uc.linha), uc.porMes])), serie = anexarMeses(ucs, (u) => porMes.get(chaveUc(u.instalacao)), doArquivo.mes0 + 1, numero);
     if (serie) conf.anotar('P24', `${inteiro(serie.ucs)} de ${plural(ucs.length, 'UC')}, de ${mesDoIndice(serie.inicio - 1)} a ${mesDoIndice(doArquivo.mes0)}`);

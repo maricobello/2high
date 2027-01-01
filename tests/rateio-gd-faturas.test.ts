@@ -120,6 +120,18 @@ describe("base de faturas com vários meses: consumo mês a mês de cada UC", ()
     expect(anexarMeses(ucs, () => porMes, 12, () => 50)).toEqual({ ucs: 12000, inicio: 1 });
   });
 
+  it("UC sem fatura nos 3 últimos meses da base: a da usina vira aviso, a nova não entra", () => {
+    const todas = { "06/2026": 5100, "07/2026": 5100, "08/2026": 5100, "09/2026": 5100, "10/2026": 5100, "11/2026": 5100 };
+    const ate = (m: string) => Object.fromEntries(Object.entries(todas).filter(([x]) => x <= m));
+    const ucs: Aba = [UCS[0], ["771001", "UFV CEDRO", 40, 0, 5000], ["771002", "UFV CEDRO", 30, 0, 5000], ["771003", "UFV CEDRO", 30, 0, 5000], UCS[3]];
+    // mês errado no futuro não faz as outras parecerem antigas
+    const r = ler(faturas(...meses("771001", todas), ...meses("771002", ate("09/2026")), ...meses("771003", ate("08/2026")), ...meses("881001", ate("08/2026")), ...meses("881002", { ...ate("09/2026"), "11/2062": 5100 })), { ucs });
+    expect(item(r, "P23")?.detalhe).toBe("1 UC de UFV CEDRO: 771003");
+    expect(r.ucs.find((u) => u.instalacao === "771003")?.ativa).toBe(true);
+    expect(novas(r).map((u) => u.instalacao)).toEqual(["881002"]);
+    expect(item(r, "P20")?.detalhe).toBe("Faturas (faturas.xlsx): 1 de 5 UCs pode entrar; fora, 3 já em usina, 1 sem fatura nos 3 últimos meses");
+  });
+
   it("liga a comparação do cenário Estável, e volta igual do JSON", () => {
     initSync({ module: readFileSync(path.join(process.cwd(), "public/rateio-gd/pkg/rateio_core_bg.wasm")) });
     const r = ler(base), calc = (ucs: Lida["ucs"]) => JSON.parse(calcularRateio(JSON.stringify({ competencia: COMP, usinas: r.usinas, ucs, params: JSON.parse(paramsPadrao()) })));
