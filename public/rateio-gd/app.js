@@ -9,24 +9,12 @@ import { buscar, indiceBusca } from './busca.js';
 import { ponteVigente } from './foto.js';
 import { nomeSeguro } from './lgpd.js';
 import { abrirExcel, lerJson, lerPlanilha, mesBR } from './planilha.js';
-import { MOTIVO, nomeMetodo, plural, semAcento } from './texto.js';
+import { emailDaConcessao, gruposUsina, htmlDasObservacoes, htmlDoEmail, observacoes } from './email.js';
+import { MOTIVO, brl, chaveUc, compBR, esc, kwh, mwh, nf0, nf1, nf2, nomeMetodo, pct, plural, pp, semAcento } from './texto.js';
 import { FAVORITOS, GRUPOS, ICO, MODULO_NOVO, iconeCard, iconeGrupo, slug } from './modulos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// ---------------------------------------------------------------- formatação pt-BR
-// signDisplay 'negative': zero arredondado sai "0,0", nunca "-0,0"
-const nf0 = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', maximumFractionDigits: 0 });
-const nf1 = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const nf2 = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const brl = new Intl.NumberFormat('pt-BR', { signDisplay: 'negative', style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
-const kwh = (v) => nf0.format(v);
-const nUcs = (n, nova = '') => `${nf0.format(n)} ${nova && (n === 1 ? 'nova ' : 'novas ')}${n === 1 ? 'UC' : 'UCs'}`;
-const mwh = (v) => nf1.format(v / 1000);
-const pct = (v) => nf1.format(v * 100) + '%';
-const pp = (v) => nf2.format(v) + '%';
 
 // ---------------------------------------------------------------- estado
 const state = {
@@ -90,7 +78,6 @@ function recalcular(msg) {
   render();
 }
 
-const compBR = (c) => { const [a, m] = c.split('-'); return `${m}/${a}`; };
 const compISO = (b) => { const [m, a] = b.split('/'); return `${a}-${m.padStart(2, '0')}`; };
 let compAlvo = null;
 let pedidoComp = 0;
@@ -285,7 +272,7 @@ function render() {
         <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
           <div class="dropdown-menu" id="ddExportMenu" role="menu">
             <button role="menuitem" data-exp="dossie" title="Prontuário: rateio atual × fórmula clássica × método otimizador, gráficos e conduta">Dossiê (PDF)</button>
-            <button role="menuitem" data-exp="usinas" title="Uma planilha por usina, com as fórmulas: Resumo · Análise do Rateio · Notas. Em pastas por concessão">Planilhas por usina (zip)</button>
+            <button role="menuitem" data-exp="pacote" title="Uma planilha por usina, com as fórmulas, em pastas por concessão, e o e-mail de cada concessão em Word">Pacote do mês (zip)</button>
             <button role="menuitem" data-exp="planilha" title="Todas as usinas num arquivo só: Resumo · Análise do Rateio (com filtro) · Notas · Validação">Planilha única (Excel)</button>
             <button role="menuitem" data-exp="distribuidora" title="Uma aba por usina: instalação e percentual">Distribuidora (Excel)</button>
             <button role="menuitem" data-exp="json" title="Resultado completo, para integração e auditoria">JSON</button>
@@ -738,7 +725,7 @@ function telaUsina(id) {
   const r = state.res, p = r.params;
   const u = r.usinas.find((x) => x.id === id);
   if (!u) return telaUsinas(el);
-  const { ls, ret, novas, transf } = gruposUsina(r, id);
+  const grupos = gruposUsina(r, id), { ls, ret, transf } = grupos;
   const conc = r.concessoes.find((c) => c.distribuidora === u.distribuidora);
   const proj = r.projecoes.find((x) => x.escopo === id);
   const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
@@ -759,7 +746,7 @@ function telaUsina(id) {
   </div>
   <div class="grid-2" style="margin-top:14px">
     <div class="card"><div class="card-h"><h2>Saldo projetado · MWh${ajuda(`Saldo das UCs da usina em ${p.horizonteMeses} meses, rateio atual × novo.`)}</h2></div><div class="card-b" id="chUsina"></div></div>
-    <div class="card"><div class="card-h"><h2>Observações para o e-mail${ajuda('Formato aprovado para o e-mail à distribuidora.')}</h2><button class="btn sm right" id="copiarObs" title="Copiar com a formatação, para colar no e-mail">Copiar</button></div><div class="card-b" id="obsEmail" style="font-size:12.5px;line-height:1.6">${observacoes(u, ls, ret, novas, transf)}</div></div>
+    <div class="card"><div class="card-h"><h2>Observações para o e-mail${ajuda('Formato aprovado para o e-mail à distribuidora.')}</h2><button class="btn sm right" id="copiarObs" title="Copiar com a formatação, para colar no e-mail">Copiar</button></div><div class="card-b" id="obsEmail" style="font-size:12.5px;line-height:1.6">${htmlDasObservacoes(observacoes(u, grupos))}</div></div>
   </div>`;
   barras($('#chUsina'), proj.pontos.map((x) => x.mes), proj.pontos.map((x) => x.saldoAtualKwh), proj.pontos.map((x) => x.saldoNovoKwh), { div: 1000, unidade: 'MWh' });
   $('#verAnalise').onclick = () => { Object.assign(state.analise, { usina: id, acao: '', motivo: '', q: '', page: 0 }); location.hash = '#/rateio/analise'; };
@@ -779,83 +766,6 @@ async function copiarHtml(html) {
   } catch {
     toast('Não foi possível copiar: selecione o texto e use Ctrl+C.', 6000);
   }
-}
-/** Linhas da usina separadas como as observações do e-mail usam. */
-function gruposUsina(r, id) {
-  const ls = r.linhas.filter((l) => l.usinaId === id);
-  return {
-    ls,
-    ret: ls.filter((l) => l.acao === 'Zerar'),
-    novas: ls.filter((l) => l.motivo === 'novaSemSaldo'),
-    transf: ls.filter((l) => l.motivo === 'duplicidade' || l.motivo === 'liberadaPerformance' || l.motivo === 'transferidaExcedente' || l.motivo === 'realocada'),
-  };
-}
-/** E-mail da concessão no formato aprovado: tabela por usina com TOTAL, evolução do saldo e observações. */
-function emailConcessao(c) {
-  const r = state.res;
-  const us = r.usinas.filter((u) => u.distribuidora === c.distribuidora);
-  const g = new Map(us.map((u) => [u.id, gruposUsina(r, u.id)]));
-  const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
-  const ret = (u) => g.get(u.id).ret;
-  const distintas = (f) => new Set(r.linhas.filter((l) => g.has(l.usinaId) && f(l)).map((l) => chaveDup(l.instalacao))).size;
-  // no TOTAL, excluída é só quem sai da concessão: UC que fica ou foi transferida para outra usina dela não conta,
-  // e UC repetida conta uma vez; assim saldo atual − excluídas + entradas = saldo da situação futura
-  const fica = new Set(r.linhas.filter((l) => g.has(l.usinaId) && l.pctNovo > 0).map((l) => chaveDup(l.instalacao)));
-  const saem = [...new Map(us.flatMap(ret).filter((l) => !fica.has(chaveDup(l.instalacao))).map((l) => [chaveDup(l.instalacao), l])).values()];
-  const clientes = [...new Set(state.entrada.usinas.filter((x) => g.has(x.id)).map((x) => x.cliente).filter(Boolean))].join(' / ');
-  const B = 'border:1px solid #c8cdd2;padding:4px 8px;';
-  const cab = (t, cor = '#0F4C5C') => `<th style="${B}background:${cor};color:#fff;text-align:center">${t}</th>`;
-  const LINHAS = [
-    ['Energia contratada (kWh/mês)', (u) => kwh(u.contratadaKwhMes), kwh(c.contratadaKwhMes)],
-    ['Período da média', (u) => esc(u.periodoMedia), ''],
-    ['Energia gerada, média (kWh/mês)', (u) => kwh(u.geradaMediaKwh), kwh(soma(us, (u) => u.geradaMediaKwh))],
-    ['Energia injetada, média (kWh/mês)', (u) => kwh(u.injetadaMediaKwh) + (u.injetadaProxy ? ' (proxy)' : ''), kwh(c.injetadaKwhMes)],
-    ['UCs no rateio', (u) => u.ucsAtual, distintas((l) => l.pctAtual > 0)],
-    ['UCs no rateio, situação futura', (u) => u.ucsNovo, distintas((l) => l.pctNovo > 0), 1],
-    ['Consumo compensável (kWh/mês)', (u) => kwh(u.compensavelAtualKwh), kwh(c.compensavelAtualKwh)],
-    ['Consumo compensável, situação futura (kWh/mês)', (u) => kwh(u.compensavelNovoKwh), kwh(c.compensavelNovoKwh), 1],
-    ['Atendimento do contrato', (u) => pct(u.cargaAtual), pct(c.cargaAtual)],
-    ['Atendimento do contrato, situação futura', (u) => pct(u.cargaNova), pct(c.cargaNova), 1],
-    ['Saldo de créditos (kWh)', (u) => kwh(u.saldoAtualKwh), kwh(c.saldoAtualKwh)],
-    ['Saldo de créditos, situação futura (kWh)', (u) => kwh(u.saldoNovoKwh), kwh(c.saldoAberturaNovoKwh), 1],
-    ['UCs excluídas', (u) => ret(u).length, saem.length],
-    ['UCs excluídas: consumo compensável (kWh/mês)', (u) => kwh(soma(ret(u), (l) => l.compensavelKwhMes)), kwh(soma(saem, (l) => l.compensavelKwhMes))],
-    ['UCs excluídas: saldo de créditos (kWh)', (u) => kwh(soma(ret(u), (l) => l.saldoKwh)), kwh(soma(saem, (l) => l.saldoKwh))],
-  ];
-  const tabela = `<table style="border-collapse:collapse;font-size:10pt"><tr>${cab('')}${us.map((u) => cab(esc(u.nome))).join('')}${cab('TOTAL', '#E87722')}</tr>
-    ${LINHAS.map(([rot, f, tot, fut]) => `<tr><td style="${B}${fut ? 'font-weight:bold' : ''}">${rot}</td>${us.map((u) => `<td style="${B}text-align:right">${f(u)}</td>`).join('')}<td style="${B}text-align:right;font-weight:bold;background:${fut ? '#E2EFDA' : '#FCE4D6'}">${tot}</td></tr>`).join('')}</table>`;
-  const proj = r.projecoes.find((x) => x.escopo === c.distribuidora) || r.projecoes.find((x) => semAcento(x.escopo) === semAcento(c.distribuidora));
-  const pts = proj?.pontos || [];
-  const evolucao = pts.length ? `<p><b>Evolução do saldo de créditos em ${pts.length} meses (${pts[0].mes} a ${pts.at(-1).mes}): rateio atual × novo rateio (MWh)</b></p>
-    <table style="border-collapse:collapse;font-size:10pt"><tr>${cab('')}${pts.map((x) => cab(esc(x.mes))).join('')}</tr>
-    ${[['Rateio atual', 'saldoAtualKwh'], ['Novo rateio', 'saldoNovoKwh']].map(([rot, k]) => `<tr><td style="${B}">${rot}</td>${pts.map((x) => `<td style="${B}text-align:right">${mwh(x[k])}</td>`).join('')}</tr>`).join('')}</table>` : '';
-  const obs = us.map((u) => { const x = g.get(u.id); return `<p><b>${esc(u.nome)}</b><br>${observacoes(u, x.ls, x.ret, x.novas, x.transf)}</p>`; }).join('');
-  return `<p><b>Assunto:</b> Novo rateio GD${clientes ? ` · ${esc(clientes)}` : ''} · ${esc(c.distribuidora)} · competência ${compBR(r.competencia)}</p>
-    ${tabela}
-    <p style="font-size:9pt;color:#555">Saldo da situação futura = saldo atual − saldo das UCs excluídas + saldo das UCs que entram. No TOTAL, UC alocada em duas usinas conta uma vez, e UC transferida para outra usina da concessão não conta como excluída.</p>
-    ${evolucao}
-    <p><b>Observações</b></p>${obs}`;
-}
-function observacoes(u, ls, ret, novas, transf) {
-  const soma = (a, f) => a.reduce((s, x) => s + f(x), 0);
-  const out = [];
-  if (ret.length) {
-    const motivos = [...new Set(ret.map((l) => (MOTIVO[l.motivo] ?? l.motivo).toLowerCase()))].join(', ');
-    const s = soma(ret, (l) => l.saldoKwh);
-    out.push(`<b>UCs Retiradas:</b> ${esc(motivos)}.<br>&nbsp;&nbsp;– ${nUcs(ret.length)}, com ${mwh(soma(ret, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável e ${s > 0 ? mwh(s) + ' MWh de créditos' : 'sem saldo de créditos'}.`);
-  }
-  if (novas.length) out.push(`<b>UCs adicionadas:</b><br>&nbsp;&nbsp;– ${nUcs(novas.length, 'nova')}, com ${mwh(soma(novas, (l) => l.compensavelKwhMes))} MWh/mês de consumo compensável.`);
-  const entr = ls.filter((l) => l.motivo === 'realocada');
-  if (entr.length) out.push(`<b>UCs Transferidas, de outras usinas da concessão:</b><br>&nbsp;&nbsp;– ${nUcs(entr.length)}, com ${mwh(soma(entr, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, sem saldo de créditos.`);
-  const dup = ls.filter((l) => l.motivo === 'duplicidade');
-  if (dup.length) {
-    // formato aprovado: "N UCs, com X MWh/mês de energia compensável, sem saldo de créditos (ou com Y MWh), de A para B"
-    const destinos = [...new Set(dup.map((l) => l.motivoTexto.replace('Atendida pela usina ', '')))].join(', ');
-    const s = soma(dup, (l) => l.saldoKwh);
-    out.push(`<b>UCs Transferidas, em duplicidade de alocação em usinas:</b><br>&nbsp;&nbsp;– ${nUcs(dup.length)}, com ${mwh(soma(dup, (l) => l.compensavelKwhMes))} MWh/mês de energia compensável, ${s > 0 ? `com ${mwh(s)} MWh de créditos` : 'sem saldo de créditos'}, de ${esc(u.nome)} para ${esc(destinos)}.`);
-  }
-  out.push(`<b>Atendimento do contrato:</b><br>&nbsp;&nbsp;– Percentual de energia consumida pela contratada: ${pct(u.cargaAtual)} → ${pct(u.cargaNova)}.`);
-  return out.join('<br><br>');
 }
 
 function analise(el) {
@@ -953,10 +863,11 @@ function projecao(el) {
 function concessoes(el) {
   const r = state.res;
   el.innerHTML = `<div class="card"><div class="card-h"><h2>Concessões${ajuda('Totais por concessão. UC em duas usinas conta uma vez. Saldo em MWh: atual − saídas + entradas = abertura do novo rateio.')}</h2></div><div class="table-wrap"><table class="grid"><thead><tr><th>Concessão</th><th class="num">Usinas</th><th class="num" title="Contratada, MWh/mês">Contratada</th><th class="num" title="Injetada, MWh/mês">Injetada</th><th title="Carga atual → nova">Carga</th><th class="num" title="Saldo atual, MWh">Saldo</th><th class="num" title="Saídas de saldo, MWh">− Saídas</th><th class="num" title="Entradas de saldo, MWh">+ Entradas</th><th class="num" title="Abertura do novo rateio, MWh">= Abertura</th><th class="num" title="UCs novas alocadas">Novas</th><th class="num" title="UCs novas disponíveis (não alocadas)">Disponíveis</th><th class="num" title="Liberadas sem destino">Sem destino</th><th><span class="sr-only">E-mail</span></th></tr></thead><tbody>${r.concessoes
-    .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td><td><button type="button" class="btn sm" data-email="${esc(c.distribuidora)}" title="Copiar o e-mail desta concessão (tabela por usina, saldo e observações) para colar no Outlook">Copiar e-mail</button></td></tr>`)
+    .map((c) => `<tr><td><b>${esc(c.distribuidora)}</b></td><td class="num">${c.usinas}</td><td class="num">${mwh(c.contratadaKwhMes)}</td><td class="num">${mwh(c.injetadaKwhMes)}</td><td>${cargaBar(c.cargaAtual, c.cargaNova, r.params.cargaMinima)}<span class="note">${pct(c.cargaAtual)} → <b>${pct(c.cargaNova)}</b></span></td><td class="num">${mwh(c.saldoAtualKwh)}</td><td class="num">${mwh(c.saidasSaldoKwh)}</td><td class="num">${mwh(c.entradasSaldoKwh)}</td><td class="num"><b>${mwh(c.saldoAberturaNovoKwh)}</b></td><td class="num">${c.novasAlocadas}</td><td class="num">${c.novasDisponiveis - c.novasAlocadas}</td><td class="num">${c.liberadasSemDestino}</td><td><button type="button" class="btn sm" data-email="${esc(c.distribuidora)}" title="Copiar o e-mail desta concessão (tabela por usina, saldo e observações) para colar no Outlook">Copiar e-mail</button> <button type="button" class="btn sm" data-word="${esc(c.distribuidora)}" title="Baixar o e-mail desta concessão em Word, com o gráfico do saldo">⇩ Word</button></td></tr>`)
     .join('')}</tbody></table></div></div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Fora do rateio${ajuda('UCs da base de faturas fora do rateio: disponíveis para outros projetos ou recusadas pela regra.')}</h2><span class="count">${nf0.format(r.novasNaoAlocadas.length)}</span></div>${foraDoRateio(r)}</div>`;
-  el.querySelectorAll('[data-email]').forEach((b) => (b.onclick = () => copiarHtml(emailConcessao(r.concessoes.find((c) => c.distribuidora === b.dataset.email)))));
+  el.querySelectorAll('[data-word]').forEach((b) => (b.onclick = () => exportar('email', b.dataset.word)));
+  el.querySelectorAll('[data-email]').forEach((b) => (b.onclick = () => copiarHtml(htmlDoEmail(emailDaConcessao({ res: r, entrada: state.entrada, concessao: r.concessoes.find((c) => c.distribuidora === b.dataset.email) })))));
 }
 
 /** A base de faturas pode ter milhares de UCs fora do rateio: a tela mostra as maiores. */
@@ -1000,13 +911,12 @@ function validacao(el) {
 
 // ---------------------------------------------------------------- cadastros duplicados na base
 // UC com rateio > 0 em mais de uma usina na foto. A ferramenta só aponta: a correção é feita na base.
-const chaveDup = (inst) => String(inst).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 function duplicadosNaFoto() {
   const nomes = new Map(state.entrada.usinas.map((u) => [u.id, u.nome]));
   const por = new Map();
   for (const u of state.entrada.ucs) {
     if (!u.usinaId || !(u.pctAtual > 0)) continue;
-    const k = chaveDup(u.instalacao);
+    const k = chaveUc(u.instalacao);
     if (!k) continue;
     const g = por.get(k) || { chave: k, instalacao: u.instalacao, usinas: new Map() };
     g.usinas.set(u.usinaId, (g.usinas.get(u.usinaId) || 0) + u.pctAtual);
@@ -1060,7 +970,7 @@ function telaDuplicados(el) {
   const corrigidas = state.duplicados?.corrigidas || [];
   const data = (iso) => (iso ? new Date(iso).toLocaleDateString('pt-BR') : '—');
   const fica = (d) => {
-    const l = r.linhas.find((x) => chaveDup(x.instalacao) === d.chave && x.pctNovo > 0);
+    const l = r.linhas.find((x) => chaveUc(x.instalacao) === d.chave && x.pctNovo > 0);
     return l ? esc(r.usinas.find((u) => u.id === l.usinaId)?.nome || l.usinaId) : '<span class="note" title="Zerada por critério">nenhuma</span>';
   };
   const usinasTxt = (us) => us.map((u) => `${esc(u.nome)} <span class="note">(${nf2.format(u.pct)}%)</span>`).join('<br>');
@@ -1313,7 +1223,7 @@ function baixarXlsx(wb, nome) {
   } catch { /* sem o painel congelado, o arquivo segue válido */ }
   baixarArquivo(bytes, nome, TIPO_XLSX);
 }
-const TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', TIPO_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 function baixarArquivo(bytes, nome, tipo) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes], { type: tipo }));
@@ -1397,17 +1307,18 @@ async function exportarDossie() {
     if (bt) { bt.disabled = false; bt.textContent = antes; }
   }
 }
-/** Planilhas no modelo da equipe, com fórmulas: a de uma usina, ou todas num .zip. */
-async function exportarPorUsina(id) {
-  const { pacoteDePlanilhas, planilhaDaUsina } = await import('./planilha-usina.js');
-  const pedido = { res: state.res, entrada: state.entrada, comprimir: XLSX.CFB.utils._deflateRaw, aviso: importada() ? '' : 'dados fictícios' };
-  if (id !== undefined) { const { nome, bytes } = planilhaDaUsina({ ...pedido, id }); return baixarArquivo(bytes, nome, TIPO_XLSX); }
-  baixarArquivo(pacoteDePlanilhas(pedido), nomeArquivo('planilhas_por_usina', 'zip'), 'application/zip');
-  toast(`${plural(state.res.usinas.length, 'planilha pronta', 'planilhas prontas')}, em pastas por concessão`);
+/** Arquivos no modelo da equipe: a planilha de uma usina, o e-mail de uma concessão em Word, ou o pacote do mês com todos. */
+async function exportarModelo(tipo, qual) {
+  const { emailEmWord, pacoteDoMes } = await import('./pacote.js'), { planilhaDaUsina } = await import('./planilha-usina.js');
+  const r = state.res, pedido = { res: r, entrada: state.entrada, comprimir: XLSX.CFB.utils._deflateRaw, aviso: importada() ? '' : 'dados fictícios' };
+  if (tipo === 'usina') { const { nome, bytes } = planilhaDaUsina({ ...pedido, id: qual }); return baixarArquivo(bytes, nome, TIPO_XLSX); }
+  if (tipo === 'email') { const { nome, bytes } = emailEmWord({ ...pedido, concessao: r.concessoes.find((c) => c.distribuidora === qual) }); return baixarArquivo(bytes, nome, TIPO_DOCX); }
+  baixarArquivo(pacoteDoMes(pedido), nomeArquivo('pacote_do_mes', 'zip'), 'application/zip');
+  toast(`Pacote pronto: ${plural(r.usinas.length, 'planilha')} e ${plural(r.concessoes.length, 'e-mail')}`);
 }
-async function exportar(tipo, id) {
+async function exportar(tipo, qual) {
   if (tipo === 'dossie') return exportarDossie();
-  try { if (tipo !== 'json') await precisaXLSX(); await (tipo === 'usinas' || tipo === 'usina' ? exportarPorUsina(id) : exportarSemErro(tipo)); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
+  try { if (tipo !== 'json') await precisaXLSX(); await (['pacote', 'usina', 'email'].includes(tipo) ? exportarModelo(tipo, qual) : exportarSemErro(tipo)); } catch (e) { toast(`Não foi possível exportar: ${e.message}`, 8000); }
 }
 function exportarSemErro(tipo) {
   const r = state.res;

@@ -69,12 +69,12 @@ const textoXlsx = (bytes) => {
   const w = XLSX.read(bytes);
   return w.SheetNames.map((n) => `${n}\n${XLSX.utils.sheet_to_csv(w.Sheets[n])}`).join("\n");
 };
-/** Tudo o que há dentro de um .zip, com o nome de cada arquivo; as planilhas dentro dele também são abertas, com as propriedades. */
+/** Tudo o que há dentro de um .zip, com o nome de cada arquivo; as planilhas e os e-mails em Word dentro dele também são abertos, com as propriedades. */
 const textoZip = (bytes) => {
   const z = XLSX.CFB.read(bytes, { type: "buffer" });
   return z.FullPaths.map((nome, i) => {
     const dentro = Buffer.from(z.FileIndex[i].content || []);
-    return `${nome}\n${nome.endsWith(".xlsx") ? textoZip(dentro) : dentro.toString("utf8")}`;
+    return `${nome}\n${/\.(xlsx|docx)$/.test(nome) ? textoZip(dentro) : dentro.toString("utf8")}`;
   }).join("\n");
 };
 
@@ -214,13 +214,13 @@ conferir(/3 de 4 UCs podem entrar; fora, 1 de pessoa física/.test(validacao), "
 
 // 3) exportações: a pessoa guarda o que quiser, sem dado pessoal
 const nosArquivos = new Set();
-for (const [tipo, ler] of Object.entries({ usinas: textoZip, planilha: textoXlsx, distribuidora: textoXlsx, json: String })) {
+for (const [tipo, ler] of Object.entries({ pacote: textoZip, planilha: textoXlsx, distribuidora: textoXlsx, json: String })) {
   const texto = ler(await baixar("#btnExportar", `[data-exp="${tipo}"]`));
   achar(texto, PESSOAL).forEach((t) => nosArquivos.add(`${t} em ${tipo}`));
   if (!achar(texto, ["7770001"]).length) nosArquivos.add(`${tipo} saiu sem as UCs`);
-  if (tipo === "usinas" && !["UM", "DOIS"].every((n) => texto.includes(`UFV CANARINHO ${n} - rateio`))) nosArquivos.add("faltou planilha de usina no zip");
+  if (tipo === "pacote" && !["UFV CANARINHO UM - rateio", "UFV CANARINHO DOIS - rateio", "- e-mail 20", "Assunto: Novo rateio GD"].every((t) => texto.includes(t))) nosArquivos.add("faltou planilha ou e-mail no pacote");
 }
-conferir(!nosArquivos.size, "planilhas por usina, planilha única, lista da distribuidora e JSON sem dado pessoal", [...nosArquivos].slice(0, 4).join(" · "));
+conferir(!nosArquivos.size, "pacote do mês (planilhas e e-mails), planilha única, lista da distribuidora e JSON sem dado pessoal", [...nosArquivos].slice(0, 4).join(" · "));
 
 // 4) Salvar não grava planilha importada
 p.on("dialog", (d) => d.accept());

@@ -1,8 +1,8 @@
-// Planilha de cada usina no modelo da equipe (Resumo do rateio, Análise do Rateio e Notas), com as fórmulas vivas, e o .zip com
-// todas. Tudo na memória. Na Análise, as posições são as do modelo: G saldo, H compensável, L, M, N novo rateio, R ação, S motivo.
+// Planilha de cada usina no modelo da equipe (Resumo do rateio, Análise do Rateio e Notas), com as fórmulas vivas, montada na memória.
+// Na Análise, as posições são as do modelo: G saldo, H compensável, L, M, N novo rateio, R ação, S motivo.
 import { criarAba, montarLivro } from './livro.js';
-import { MOTIVO, chaveUc, nomeMetodo, plural, semAcento } from './texto.js';
-import { nomeDeArquivo, zipar } from './zip.js';
+import { MOTIVO, chaveConcessao, chaveUc, compBR, nomeMetodo, plural } from './texto.js';
+import { arquivosDasUsinas, zipar } from './zip.js';
 
 const RESUMO = 'Resumo do rateio', ANALISE = 'Análise do Rateio', NOTAS = 'Notas';
 /** Primeira linha de UC na Análise. */
@@ -38,12 +38,11 @@ const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
 /** ARRED do Excel: conta 15 algarismos, então 0,00015 em 4 casas é 0,0002 (na conta binária seria 0,0001). */
 const arred = (x, casas) => Math.round(Number((x * 10 ** casas).toPrecision(15))) / 10 ** casas;
 const ou = (cond, x) => (cond ? x : '–');
-const competencia = (c) => c.split('-').reverse().join('/');
 /** Largura da coluna para o maior texto, entre um mínimo e um máximo. */
 const largura = (textos, minimo, maximo) => Math.min(maximo, Math.max(minimo, ...textos.map((x) => String(x || '').length + 1)));
 /** Altura da linha para um texto que quebra (letra 10): sem ela, o texto sai cortado e o que vem depois muda de lugar. */
 const alturaDoTexto = (texto, larg) => { const n = Math.ceil(String(texto || '').length / (larg * 1.1)); return n > 1 ? 2 + 13 * n : 0; };
-const mesmaConcessao = (a, b) => semAcento(a.distribuidora) === semAcento(b.distribuidora);
+const mesmaConcessao = (a, b) => chaveConcessao(a.distribuidora) === chaveConcessao(b.distribuidora);
 
 /** Tudo o que a planilha de uma usina usa: as linhas dela, as UCs em 0% que o cálculo deixou de fora e a concessão. */
 function dados(res, entrada, id) {
@@ -63,7 +62,7 @@ function dados(res, entrada, id) {
   /** Conta cada UC da concessão uma vez, mesmo se ela está em duas usinas. */
   const distintas = (f) => new Set(daConcessao.filter(f).map((l) => chaveUc(l.instalacao)));
   const antes = distintas((l) => l.pctAtual > 0), depois = distintas((l) => l.pctNovo > 0);
-  const pontos = (escopo) => (res.projecoes.find((p) => p.escopo === escopo) || res.projecoes.find((p) => semAcento(p.escopo) === semAcento(escopo)))?.pontos || [];
+  const pontos = (escopo) => (res.projecoes.find((p) => p.escopo === escopo) || res.projecoes.find((p) => chaveConcessao(p.escopo) === chaveConcessao(escopo)))?.pontos || [];
   return {
     u, ls, fora, p: res.params, subgrupoDe: (l) => subgrupo.get(chaveUc(l.instalacao)) || '', competencia: res.competencia,
     concessao: {
@@ -73,7 +72,7 @@ function dados(res, entrada, id) {
     pontos: pontos(id),
   };
 }
-const subtitulo = (d, aviso) => [d.u.distribuidora, `competência ${competencia(d.competencia)}`, `método ${nomeMetodo(d.p.metodo)}`, aviso].filter(Boolean).join(' · ');
+const subtitulo = (d, aviso) => [d.u.distribuidora, `competência ${compBR(d.competencia)}`, `método ${nomeMetodo(d.p.metodo)}`, aviso].filter(Boolean).join(' · ');
 
 // ---------------------------------------------------------------- Análise do Rateio
 /** UC que estava em 0% e volta com saldo: o motor gasta o saldo dela em poucos meses, em vez dos 30% ao mês. */
@@ -120,7 +119,7 @@ function abaAnalise(d, aviso) {
   /** Linha do cabeçalho: rótulo, valor, relação e o que ela é. */
   const cabeca = (n, rotulo, valor, estilo, relacao, oQue = '') => a.faixa(`A${n}:D${n}`, rotulo, E.rotulo).por(`E${n}`, valor, estilo).por(`F${n}`, relacao, E.pct1).faixa(`G${n}:J${n}`, oQue, E.leitura);
   cabeca(4, 'Período da média', u.periodoMedia || '–', { ...celula, h: 'right' });
-  cabeca(5, 'Competência', competencia(d.competencia), { ...celula, h: 'right' });
+  cabeca(5, 'Competência', compBR(d.competencia), { ...celula, h: 'right' });
   cabeca(6, 'Energia contratada (kWh/mês)', contrato, E.muda);
   cabeca(7, 'Energia gerada (kWh/mês)', u.geradaMediaKwh, E.muda, { f: 'IF(E6>0,E7/E6,"–")', v: ou(contrato > 0, u.geradaMediaKwh / contrato) }, 'Gerada ÷ contratada');
   cabeca(8, 'Energia injetada (kWh/mês)', inj, E.muda, { f: 'IF(E6>0,E8/E6,"–")', v: ou(contrato > 0, inj / contrato) }, 'Injetada ÷ contratada');
@@ -252,23 +251,14 @@ function abaNotas(d) {
   return a;
 }
 
-// ---------------------------------------------------------------- arquivos
+// ---------------------------------------------------------------- arquivo
 /**
  * @typedef {{ res: any, entrada: any, comprimir?: (bytes: Uint8Array) => Uint8Array, quando?: Date, aviso?: string }} Pedido
  *   `res` = resultado do cálculo; `comprimir` = deflate sem cabeçalho; `aviso` = o que dizer dos dados ("dados fictícios")
  */
-/** Planilha de uma usina. @param {Pedido & { id: string }} pedido */
+/** Planilha de uma usina, com o nome que ela tem no pacote. @param {Pedido & { id: string }} pedido */
 export function planilhaDaUsina({ res, entrada, id, comprimir, quando = new Date(), aviso = '' }) {
   const d = dados(res, entrada, id);
   const partes = montarLivro({ titulo: `Rateio ${d.u.nome} ${res.competencia}`, abas: [abaResumo(d, aviso), abaAnalise(d, aviso), abaNotas(d)], quando });
-  return { nome: `${nomeDeArquivo(d.u.nome, 'Usina')} - rateio ${res.competencia}.xlsx`, bytes: zipar(partes, { comprimir, quando }) };
-}
-/** Todas as usinas num .zip, uma pasta por concessão. @param {Pedido} pedido */
-export function pacoteDePlanilhas(pedido) {
-  const { res, quando = new Date() } = pedido, pastas = new Map();
-  return zipar(res.usinas.map((u) => {
-    const pasta = nomeDeArquivo(u.distribuidora, 'Sem distribuidora'), usados = pastas.get(pasta.toLowerCase()) || new Set();
-    pastas.set(pasta.toLowerCase(), usados);
-    return { nome: `Planilhas/${pasta}/${nomeDeArquivo(u.nome, 'Usina', usados)} - rateio ${res.competencia}.xlsx`, dados: planilhaDaUsina({ ...pedido, id: u.id, quando }).bytes };
-  }), { quando });
+  return { nome: arquivosDasUsinas(res).get(id).arquivo, bytes: zipar(partes, { comprimir, quando }) };
 }

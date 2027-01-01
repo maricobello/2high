@@ -1,4 +1,4 @@
-// .zip na memória, com nome de arquivo em UTF-8: a biblioteca de Excel grava o nome em 7 bits ("São João" vira "Sco Joco").
+// .zip na memória e os nomes do que vai nele. O nome sai em UTF-8: a biblioteca de Excel grava o nome em 7 bits ("São João" vira "Sco Joco").
 
 const TABELA = Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
@@ -54,4 +54,15 @@ export function nomeDeArquivo(nome, reserva = 'arquivo', usados) {
   for (let k = 2; usados.has(livre.toLowerCase()); k++) livre = `${base} (${k})`;
   usados.add(livre.toLowerCase());
   return livre;
+}
+
+/** Pasta (concessão) e nome da planilha de cada usina no pacote. Nome repetido na mesma pasta ganha "(2)".
+ *  @returns {Map<string, { pasta: string, arquivo: string }>} */
+export function arquivosDasUsinas(res) {
+  const pastas = new Map();
+  return new Map(res.usinas.map((u) => {
+    const pasta = nomeDeArquivo(u.distribuidora, 'Sem distribuidora'), usados = pastas.get(pasta.toLowerCase()) || new Set();
+    pastas.set(pasta.toLowerCase(), usados);
+    return [u.id, { pasta, arquivo: `${nomeDeArquivo(u.nome, 'Usina', usados)} - rateio ${res.competencia}.xlsx` }];
+  }));
 }

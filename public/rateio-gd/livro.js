@@ -1,5 +1,6 @@
 // Livro do Excel com o que a biblioteca de leitura não grava: estilo, painel congelado, lista de opções, impressão e gráfico.
 // Só monta as partes do arquivo, na memória; quem junta é o zip.js.
+import { CABECALHO, NS, REL, arquivoDoOffice, ligacoes, noAtributo, noTexto, preserva } from './ooxml.js';
 
 /**
  * @typedef {{ negrito?: boolean, italico?: boolean, tam?: number, cor?: string, fundo?: string, borda?: string, fmt?: string, h?: string, v?: string, quebra?: boolean, recuo?: number }} Estilo
@@ -9,10 +10,6 @@
  * @typedef {{ colunas?: number[], congelar?: string, filtro?: string, semBotao?: string[], opcoes?: { faixa: string, lista: string[] }[], regras?: { faixa: string, formula: string, estilo: Estilo }[],
  *   textoNumerico?: string, repetir?: string, rodape?: string, grade?: boolean, zoom?: number, umaPagina?: boolean, grafico?: Grafico }} Opcoes
  */
-const NS = 'http://schemas.openxmlformats.org', REL = `${NS}/officeDocument/2006/relationships`;
-const CABECALHO = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-const noTexto = (s) => String(s).replace(/[\u0000-\u0008\u000b-\u001f\ufffe\uffff]/g, '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-const noAtributo = (s) => noTexto(s).replace(/"/g, '&quot;');
 const letra = (n) => (n > 26 ? letra(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26));
 /** "C3" → { c: 3, l: 3 } */
 const lugar = (ref) => {
@@ -95,7 +92,7 @@ function criarTextos() {
   let usos = 0;
   return {
     numero(s) { usos++; if (!ordem.has(s)) ordem.set(s, ordem.size); return ordem.get(s); },
-    xml: () => `${CABECALHO}<sst xmlns="${NS}/spreadsheetml/2006/main" count="${usos}" uniqueCount="${ordem.size}">${[...ordem.keys()].map((s) => `<si><t${/^\s|\s$|\s\s|[\n\t]/.test(s) ? ' xml:space="preserve"' : ''}>${noTexto(s.replace(/_(?=x[0-9a-f]{4}_)/gi, '_x005F_'))}</t></si>`).join('')}</sst>`,
+    xml: () => `${CABECALHO}<sst xmlns="${NS}/spreadsheetml/2006/main" count="${usos}" uniqueCount="${ordem.size}">${[...ordem.keys()].map((s) => `<si><t${preserva(s)}>${noTexto(s.replace(/_(?=x[0-9a-f]{4}_)/gi, '_x005F_'))}</t></si>`).join('')}</sst>`,
   };
 }
 
@@ -135,25 +132,26 @@ function xmlDaAba(aba, primeira, estilos, textos) {
     + `${o.grafico ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
 }
 
-const ligacoes = (...rels) => `${CABECALHO}<Relationships xmlns="${NS}/package/2006/relationships">${rels.map(([tipo, alvo], i) => `<Relationship Id="rId${i + 1}" Type="${tipo.startsWith('http') ? tipo : `${REL}/${tipo}`}" Target="${alvo}"/>`).join('')}</Relationships>`;
-
-/** Colunas agrupadas ligadas às células da própria aba, com os valores guardados para quem não recalcula. */
-function xmlDoGrafico(aba) {
-  const g = aba.opcoes.grafico, valor = ({ c, l }) => aba.linhas.get(l)?.get(c)?.v ?? '';
+/** Colunas agrupadas ligadas às células da aba, com os valores guardados para quem não recalcula.
+ *  @param {ReturnType<typeof criarAba>} aba @param {Omit<Grafico, 'de' | 'ate'>} g
+ *  @param {{ valoresNasColunas?: boolean, fim?: string }} [opcoes] `valoresNasColunas` = o valor em cima de cada coluna, sem eixo nem moldura (documento); `fim` = o que vem depois do desenho */
+export function xmlDoGrafico(aba, g, { valoresNasColunas = false, fim = '' } = {}) {
+  const valor = ({ c, l }) => aba.linhas.get(l)?.get(c)?.v ?? '';
   const pontos = (faixa) => { const p = [...lugares(faixa)].map(valor); return `<c:ptCount val="${p.length}"/>${p.map((x, i) => `<c:pt idx="${i}"><c:v>${noTexto(x)}</c:v></c:pt>`).join('')}`; };
   const texto = (faixa) => `<c:strRef><c:f>${noTexto(daAba(aba.nome, fixa(faixa)))}</c:f><c:strCache>${pontos(faixa)}</c:strCache></c:strRef>`;
-  const letras = (tam, cor, negrito = 0) => `<a:defRPr sz="${tam}" b="${negrito}"><a:solidFill><a:srgbClr val="${cor}"/></a:solidFill></a:defRPr>`;
+  const LETRA = '<a:latin typeface="Calibri"/>', letras = (tam, cor, negrito = 0) => `<a:defRPr sz="${tam}" b="${negrito}"><a:solidFill><a:srgbClr val="${cor}"/></a:solidFill>${LETRA}</a:defRPr>`;
   const eixoTexto = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr>${letras(900, '595F65')}</a:pPr><a:endParaRPr lang="pt-BR"/></a:p></c:txPr>`;
+  const rotulos = `<c:dLbls><c:numFmt formatCode="${noAtributo(g.fmt || '#,##0')}" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>${eixoTexto}<c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>`;
   const linha = (cor) => `<c:spPr><a:ln w="9525">${cor ? `<a:solidFill><a:srgbClr val="${cor}"/></a:solidFill>` : '<a:noFill/>'}</a:ln></c:spPr>`;
   return `${CABECALHO}<c:chartSpace xmlns:c="${NS}/drawingml/2006/chart" xmlns:a="${NS}/drawingml/2006/main" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart>`
-    + `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr>${letras(1100, '22282D', 1)}</a:pPr><a:r><a:rPr lang="pt-BR" sz="1100" b="1"><a:solidFill><a:srgbClr val="22282D"/></a:solidFill></a:rPr><a:t>${noTexto(g.titulo)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>`
+    + (g.titulo ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr>${letras(1100, '22282D', 1)}</a:pPr><a:r><a:rPr lang="pt-BR" sz="1100" b="1"><a:solidFill><a:srgbClr val="22282D"/></a:solidFill>${LETRA}</a:rPr><a:t>${noTexto(g.titulo)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>` : '<c:autoTitleDeleted val="1"/>')
     + '<c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>'
-    + g.series.map((s, i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx>${texto(s.nome)}</c:tx><c:spPr><a:solidFill><a:srgbClr val="${s.cor}"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/><c:cat>${texto(g.categorias)}</c:cat>`
+    + g.series.map((s, i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx>${texto(s.nome)}</c:tx><c:spPr><a:solidFill><a:srgbClr val="${s.cor}"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/>${valoresNasColunas ? rotulos : ''}<c:cat>${texto(g.categorias)}</c:cat>`
       + `<c:val><c:numRef><c:f>${noTexto(daAba(aba.nome, fixa(s.valores)))}</c:f><c:numCache><c:formatCode>General</c:formatCode>${pontos(s.valores)}</c:numCache></c:numRef></c:val></c:ser>`).join('')
     + '<c:gapWidth val="70"/><c:overlap val="-6"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart>'
     + `<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>${linha('B4BBC1')}${eixoTexto}<c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="0"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="1"/></c:catAx>`
-    + `<c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines>${linha('E3E7EA')}</c:majorGridlines><c:numFmt formatCode="${noAtributo(g.fmt || '#,##0')}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${linha()}${eixoTexto}<c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`
-    + `</c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/>${eixoTexto}</c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9DEE2"/></a:solidFill></a:ln></c:spPr></c:chartSpace>`;
+    + `<c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/></c:scaling><c:delete val="${valoresNasColunas ? 1 : 0}"/><c:axPos val="l"/>${valoresNasColunas ? '' : `<c:majorGridlines>${linha('E3E7EA')}</c:majorGridlines>`}<c:numFmt formatCode="${noAtributo(g.fmt || '#,##0')}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${linha()}${eixoTexto}<c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`
+    + `</c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/>${eixoTexto}</c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525">${valoresNasColunas ? '<a:noFill/>' : '<a:solidFill><a:srgbClr val="D9DEE2"/></a:solidFill>'}</a:ln></c:spPr>${fim}</c:chartSpace>`;
 }
 function xmlDoDesenho({ de, ate, titulo }) {
   const a = lugar(de), b = lugar(ate), canto = (t, c, l) => `<xdr:${t}><xdr:col>${c}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${l}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${t}>`;
@@ -163,10 +161,10 @@ function xmlDoDesenho({ de, ate, titulo }) {
 }
 
 /** Partes do arquivo .xlsx, para o `zipar`. A primeira aba é a que abre.
- *  @param {{ titulo: string, abas: ReturnType<typeof criarAba>[], quando?: Date }} livro @returns {{ nome: string, dados: string }[]} */
+ *  @param {{ titulo: string, abas: ReturnType<typeof criarAba>[], quando?: Date }} livro */
 export function montarLivro({ titulo, abas, quando = new Date() }) {
-  const estilos = criarEstilos(), textos = criarTextos(), partes = [], tipos = [];
-  const parte = (nome, dados, tipo) => { partes.push({ nome, dados }); if (tipo) tipos.push(`<Override PartName="/${nome}" ContentType="application/${tipo}+xml"/>`); };
+  const estilos = criarEstilos(), textos = criarTextos(), partes = [];
+  const parte = (nome, dados, tipo) => partes.push({ nome, dados, tipo });
   const EXCEL = 'vnd.openxmlformats-officedocument.spreadsheetml', DESENHO = 'vnd.openxmlformats-officedocument.drawing';
   let graficos = 0;
   abas.forEach((aba, i) => {
@@ -176,7 +174,7 @@ export function montarLivro({ titulo, abas, quando = new Date() }) {
     parte(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, ligacoes(['drawing', `../drawings/drawing${graficos}.xml`]));
     parte(`xl/drawings/drawing${graficos}.xml`, xmlDoDesenho(aba.opcoes.grafico), DESENHO);
     parte(`xl/drawings/_rels/drawing${graficos}.xml.rels`, ligacoes(['chart', `../charts/chart${graficos}.xml`]));
-    parte(`xl/charts/chart${graficos}.xml`, xmlDoGrafico(aba), `${DESENHO.replace('.drawing', '.drawingml')}.chart`);
+    parte(`xl/charts/chart${graficos}.xml`, xmlDoGrafico(aba, aba.opcoes.grafico), `${DESENHO.replace('.drawing', '.drawingml')}.chart`);
   });
   const nomes = abas.flatMap((a, i) => [
     a.opcoes.filtro && `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${noTexto(daAba(a.nome, fixa(a.opcoes.filtro)))}</definedName>`,
@@ -187,14 +185,5 @@ export function montarLivro({ titulo, abas, quando = new Date() }) {
   parte('xl/_rels/workbook.xml.rels', ligacoes(...abas.map((_, i) => ['worksheet', `worksheets/sheet${i + 1}.xml`]), ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml']));
   parte('xl/styles.xml', estilos.xml(), `${EXCEL}.styles`);
   parte('xl/sharedStrings.xml', textos.xml(), `${EXCEL}.sharedStrings`);
-  const hora = `${quando.toISOString().slice(0, 19)}Z`;
-  parte('docProps/core.xml', `${CABECALHO}<cp:coreProperties xmlns:cp="${NS}/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`
-    + `<dc:title>${noTexto(titulo)}</dc:title><dc:creator>AFERI</dc:creator><cp:lastModifiedBy>AFERI</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${hora}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${hora}</dcterms:modified></cp:coreProperties>`, 'vnd.openxmlformats-package.core-properties');
-  parte('docProps/app.xml', `${CABECALHO}<Properties xmlns="${NS}/officeDocument/2006/extended-properties"><Application>AFERI</Application></Properties>`, 'vnd.openxmlformats-officedocument.extended-properties');
-  // o índice dos tipos vem na frente: é por ele que os programas reconhecem o arquivo
-  return [
-    { nome: '[Content_Types].xml', dados: `${CABECALHO}<Types xmlns="${NS}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${tipos.join('')}</Types>` },
-    { nome: '_rels/.rels', dados: ligacoes(['officeDocument', 'xl/workbook.xml'], [`${NS}/package/2006/relationships/metadata/core-properties`, 'docProps/core.xml'], ['extended-properties', 'docProps/app.xml']) },
-    ...partes,
-  ];
+  return arquivoDoOffice({ partes, principal: 'xl/workbook.xml', titulo, quando });
 }

@@ -27,10 +27,14 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
 4. Confira a leitura na aba *Foto vigente*: linhas, saldo e consumo de cada usina como estão na planilha, antes de
    qualquer cálculo. Arquivo cortado é apontado sozinho: as linhas têm que somar o *Totais* do export (P16).
 
-5. **Exportar › Planilhas por usina (zip)**: uma planilha por usina, em pastas por concessão, com *Resumo do rateio*
-   (atual × novo × total da concessão), *Análise do Rateio* com as fórmulas e *Notas*. Mudar uma célula amarela ou a Ação
-   refaz a conta no Excel. No método clássico a fórmula chega sozinha no rateio; nos outros, a coluna *Ajuste* traz a
-   diferença. O botão *Planilha*, na página de cada usina, baixa só a dela.
+5. **Exportar › Pacote do mês (zip)**, tudo do mesmo cálculo:
+   - *Planilhas/*: uma por usina, em pastas por concessão, com *Resumo do rateio* (atual × novo × total da concessão),
+     *Análise do Rateio* com as fórmulas e *Notas*. Mudar uma célula amarela ou a Ação refaz a conta no Excel. No método
+     clássico a fórmula chega sozinha no rateio; nos outros, a coluna *Ajuste* traz a diferença.
+   - *Emails/*: o e-mail de cada concessão em Word (tabela por usina com TOTAL, gráfico do saldo, observações e o nome
+     dos anexos) e um arquivo com todos.
+
+   Avulsos: o botão *Planilha*, na página da usina, e *Copiar e-mail* e *Word*, na aba Concessões.
 
 Também servem o modelo Excel (Parâmetros) e o JSON que o app exporta. O que a planilha não traz:
 

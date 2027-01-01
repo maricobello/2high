@@ -5,7 +5,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { beforeAll, describe, expect, it } from "vitest";
 import { calcularRateio, gerarDemo, initSync, paramsPadrao } from "../public/rateio-gd/pkg/rateio_core.js";
-import { pacoteDePlanilhas, planilhaDaUsina } from "../public/rateio-gd/planilha-usina.js";
+import { planilhaDaUsina } from "../public/rateio-gd/planilha-usina.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const XLSX = createRequire(import.meta.url)("../public/rateio-gd/vendor/xlsx.full.min.js");
@@ -287,13 +287,5 @@ describe("planilhas de todas as usinas", () => {
         if (metodo === "classico") for (let i = 0; i < ls.length; i++) expect(Math.abs(v(a, `T${17 + i}`))).toBeLessThanOrEqual(0.01);
       }
     }
-  });
-
-  it("um .zip com uma pasta por concessão e um arquivo por usina, sem nome repetido nem símbolo proibido", async () => {
-    const base = { usinas: [usina("u1", "UFV Água/Boa"), usina("u2", "UFV ÁGUA BOA"), usina("u3", "UFV Rio", { distribuidora: "ENEL SP" })], ucs: [uc("0010001", "u1", 100, 0, 9000), uc("0010002", "u2", 100, 0, 9000), uc("0010003", "u3", 100, 0, 9000, { distribuidora: "ENEL SP" })] };
-    const { entrada, res } = rodar(base, "classico");
-    const z = await JSZip.loadAsync(pacoteDePlanilhas({ res, entrada, comprimir, quando: QUANDO }), { checkCRC32: true });
-    expect(Object.keys(z.files)).toEqual(["Planilhas/LIGHT/UFV Água Boa - rateio 2026-12.xlsx", "Planilhas/LIGHT/UFV ÁGUA BOA (2) - rateio 2026-12.xlsx", "Planilhas/ENEL SP/UFV Rio - rateio 2026-12.xlsx"]);
-    expect(v(ler(await z.file("Planilhas/ENEL SP/UFV Rio - rateio 2026-12.xlsx")!.async("uint8array"), R), "A1")).toBe("UFV Rio");
   });
 });
