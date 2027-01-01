@@ -39,6 +39,7 @@ describe("pacote do mês", () => {
     expect(Object.keys(z.files)).toEqual([
       "Planilhas/LIGHT/UFV Água Boa - rateio 2026-12.xlsx", "Planilhas/LIGHT/UFV ÁGUA BOA (2) - rateio 2026-12.xlsx", "Planilhas/ENEL SP/UFV Rio - rateio 2026-12.xlsx",
       "Emails/Todas as concessões - e-mails 2026-12.docx", "Emails/Por concessão/LIGHT - e-mail 2026-12.docx", "Emails/Por concessão/ENEL SP - e-mail 2026-12.docx",
+      "Controle/Controle do rateio 2026-12.xlsx",
     ]);
     const wb = XLSX.read(await z.file("Planilhas/ENEL SP/UFV Rio - rateio 2026-12.xlsx")!.async("uint8array"));
     expect(wb.Sheets["Resumo do rateio"].A1.v).toBe("UFV Rio");
@@ -46,7 +47,7 @@ describe("pacote do mês", () => {
 
   it("com uma concessão só não repete o e-mail", async () => {
     const z = await abrir(pacoteDoMes(pedido([usina("u1", "UFV A")], [uc("0010001", "u1")])));
-    expect(Object.keys(z.files)).toEqual(["Planilhas/LIGHT/UFV A - rateio 2026-12.xlsx", "Emails/Por concessão/LIGHT - e-mail 2026-12.docx"]);
+    expect(Object.keys(z.files)).toEqual(["Planilhas/LIGHT/UFV A - rateio 2026-12.xlsx", "Emails/Por concessão/LIGHT - e-mail 2026-12.docx", "Controle/Controle do rateio 2026-12.xlsx"]);
   });
 
   it("o arquivo avulso é igual ao do pacote, com o mesmo nome", async () => {

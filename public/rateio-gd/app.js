@@ -272,7 +272,7 @@ function render() {
         <div class="dropdown" id="ddExport"><button class="btn primary" id="btnExportar" aria-haspopup="true" aria-expanded="false" aria-controls="ddExportMenu">⇩ Exportar ▾</button>
           <div class="dropdown-menu" id="ddExportMenu" role="menu">
             <button role="menuitem" data-exp="dossie" title="Prontuário: rateio atual × fórmula clássica × método otimizador, gráficos e conduta">Dossiê (PDF)</button>
-            <button role="menuitem" data-exp="pacote" title="Uma planilha por usina, com as fórmulas, em pastas por concessão, e o e-mail de cada concessão em Word">Pacote do mês (zip)</button>
+            <button role="menuitem" data-exp="pacote" title="Uma planilha por usina, com as fórmulas, em pastas por concessão, o e-mail de cada concessão em Word e o controle com a validação">Pacote do mês (zip)</button>
             <button role="menuitem" data-exp="planilha" title="Todas as usinas num arquivo só: Resumo · Análise do Rateio (com filtro) · Notas · Validação">Planilha única (Excel)</button>
             <button role="menuitem" data-exp="distribuidora" title="Uma aba por usina: instalação e percentual">Distribuidora (Excel)</button>
             <button role="menuitem" data-exp="json" title="Resultado completo, para integração e auditoria">JSON</button>
@@ -1314,7 +1314,7 @@ async function exportarModelo(tipo, qual) {
   if (tipo === 'usina') { const { nome, bytes } = planilhaDaUsina({ ...pedido, id: qual }); return baixarArquivo(bytes, nome, TIPO_XLSX); }
   if (tipo === 'email') { const { nome, bytes } = emailEmWord({ ...pedido, concessao: r.concessoes.find((c) => c.distribuidora === qual) }); return baixarArquivo(bytes, nome, TIPO_DOCX); }
   baixarArquivo(pacoteDoMes(pedido), nomeArquivo('pacote_do_mes', 'zip'), 'application/zip');
-  toast(`Pacote pronto: ${plural(r.usinas.length, 'planilha')} e ${plural(r.concessoes.length, 'e-mail')}`);
+  toast(`Pacote pronto: ${plural(r.usinas.length, 'planilha')}, ${plural(r.concessoes.length, 'e-mail')} e o controle`);
 }
 async function exportar(tipo, qual) {
   if (tipo === 'dossie') return exportarDossie();

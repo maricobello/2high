@@ -33,6 +33,8 @@ Arraste os arquivos para a janela, ou Dados › Importar planilha:
      clássico a fórmula chega sozinha no rateio; nos outros, a coluna *Ajuste* traz a diferença.
    - *Emails/*: o e-mail de cada concessão em Word (tabela por usina com TOTAL, gráfico do saldo, observações e o nome
      dos anexos) e um arquivo com todos.
+   - *Controle/*: resumo por usina, funil por concessão (UCs, consumo e saldo), ações por UC e por concessão e a
+     validação, refeita por fórmula sobre as ações. Esperado: tudo *OK*.
 
    Avulsos: o botão *Planilha*, na página da usina, e *Copiar e-mail* e *Word*, na aba Concessões.
 

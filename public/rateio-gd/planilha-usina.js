@@ -12,7 +12,7 @@ const INICIO = 17;
 const KWH = '#,##0;-#,##0;"–"', MWH = '#,##0.0;-#,##0.0;"–"', PCT = '0.00%;-0.00%;"–"', MESES = '0.0;-0.0;"–"', PP = '+0.00;-0.00;"–"';
 const ESCURO = '0F4C5C', TEXTO = '22282D', CINZA = '595F65', borda = 'D9DEE2';
 const letra = { tam: 10, cor: TEXTO, v: 'center' }, celula = { ...letra, borda }, numero = { ...celula, h: 'right' };
-const E = {
+export const E = {
   titulo: { tam: 14, negrito: true, cor: 'FFFFFF', fundo: ESCURO, v: 'center', recuo: 1, h: 'left' },
   sub: { tam: 10, cor: CINZA, v: 'center', recuo: 1, h: 'left' },
   coluna: { tam: 10, negrito: true, cor: 'FFFFFF', fundo: ESCURO, borda, h: 'center', v: 'center', quebra: true },
@@ -39,9 +39,9 @@ const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
 const arred = (x, casas) => Math.round(Number((x * 10 ** casas).toPrecision(15))) / 10 ** casas;
 const ou = (cond, x) => (cond ? x : '–');
 /** Largura da coluna para o maior texto, entre um mínimo e um máximo. */
-const largura = (textos, minimo, maximo) => Math.min(maximo, Math.max(minimo, ...textos.map((x) => String(x || '').length + 1)));
+export const largura = (textos, minimo, maximo) => Math.min(maximo, Math.max(minimo, ...textos.map((x) => String(x || '').length + 1)));
 /** Altura da linha para um texto que quebra (letra 10): sem ela, o texto sai cortado e o que vem depois muda de lugar. */
-const alturaDoTexto = (texto, larg) => { const n = Math.ceil(String(texto || '').length / (larg * 1.1)); return n > 1 ? 2 + 13 * n : 0; };
+export const alturaDoTexto = (texto, larg) => { const n = Math.ceil(String(texto || '').length / (larg * 1.1)); return n > 1 ? 2 + 13 * n : 0; };
 const mesmaConcessao = (a, b) => chaveConcessao(a.distribuidora) === chaveConcessao(b.distribuidora);
 
 /** Tudo o que a planilha de uma usina usa: as linhas dela, as UCs em 0% que o cálculo deixou de fora e a concessão. */

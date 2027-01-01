@@ -218,7 +218,7 @@ for (const [tipo, ler] of Object.entries({ pacote: textoZip, planilha: textoXlsx
   const texto = ler(await baixar("#btnExportar", `[data-exp="${tipo}"]`));
   achar(texto, PESSOAL).forEach((t) => nosArquivos.add(`${t} em ${tipo}`));
   if (!achar(texto, ["7770001"]).length) nosArquivos.add(`${tipo} saiu sem as UCs`);
-  if (tipo === "pacote" && !["UFV CANARINHO UM - rateio", "UFV CANARINHO DOIS - rateio", "- e-mail 20", "Assunto: Novo rateio GD"].every((t) => texto.includes(t))) nosArquivos.add("faltou planilha ou e-mail no pacote");
+  if (tipo === "pacote" && !["UFV CANARINHO UM - rateio", "UFV CANARINHO DOIS - rateio", "- e-mail 20", "Controle do rateio", "Assunto: Novo rateio GD"].every((t) => texto.includes(t))) nosArquivos.add("faltou planilha ou e-mail no pacote");
 }
 conferir(!nosArquivos.size, "pacote do mês (planilhas e e-mails), planilha única, lista da distribuidora e JSON sem dado pessoal", [...nosArquivos].slice(0, 4).join(" · "));
 
