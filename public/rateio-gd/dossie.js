@@ -5,6 +5,7 @@
 // Três cenários lado a lado: rateio atual (base), novo pela fórmula clássica e novo por um método otimizador.
 import { curvaAgressoras } from './agressoras.js';
 import { escala } from './eixo.js';
+import { resumoDasRessalvas } from './parecer.js';
 import { plural } from './texto.js';
 
 // A4 retrato, mm
@@ -647,7 +648,9 @@ export function resumoExecutivo(d) {
   out.push(`Consumo pago à distribuidora sem crédito: ${brl(curva.total.semCreditoAtualRs)}/mês hoje${curvaCl ? `, ${brl(curvaCl.total.semCreditoNovoRs)} na fórmula clássica` : ''}${curvaOt ? ` e ${brl(curvaOt.total.semCreditoNovoRs)} no ${nomeOt}` : ''}; economia estimada do novo rateio de ${brl(curvaCl?.total.recuperavelRs)}/mês (clássico) e ${brl(curvaOt?.total.recuperavelRs)}/mês (${nomeOt}), média dos ${hz} meses projetados; boa parte vem do saldo acumulado sendo usado, que diminui com o tempo.`);
   out.push(`Perda evitável (consumo pago enquanto sobra crédito na mesma usina): ${brl(curva.total.perdaAtualRs)}/mês hoje e ${brl(curva.total.perdaNovoRs)}/mês com o novo rateio; ${curva.concentracao.usinasA} usina(s) somam ${pct(curva.concentracao.fracaoPerda)} dela. Falta de geração de ${mwh(curva.total.faltaGeracaoAtualKwh)} MWh/mês não é resolvida pelo rateio.`);
   const erros = emUso === 'otimizado' ? d.errosOt : d.errosCl;
-  out.push(erros ? `Validação: ${erros} erro(s) a corrigir antes do envio à distribuidora.` : 'Validação: nenhum erro; lote apto para envio à distribuidora (alertas explicados na seção de validação).');
+  const ressalvas = resumoDasRessalvas(d.res.validacoes);
+  out.push(erros ? `Validação: ${plural(erros, 'erro')} a corrigir antes do envio à distribuidora.`
+    : ressalvas ? `Validação: nenhum erro, mas confira antes do envio à distribuidora: ${ressalvas} (detalhe na seção de validação).` : 'Validação: nenhum erro; lote apto para envio à distribuidora.');
   return out;
 }
 

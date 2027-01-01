@@ -22,8 +22,9 @@ const RESSALVAS = new Map(Object.entries({
   P05: 'situação desconhecida', P14: 'UC nova repetida', P06: 'coluna vazia', P12: 'sem tarifa',
 }));
 const ehRessalva = (v) => v.severidade === 'alerta' && (RESSALVAS.has(v.codigo) || /^P\d\d$/.test(v.codigo));
-/** As duas primeiras, e quantas mais. */
-function resumoDas(ressalvas) {
+/** O que conferir antes do envio, mesmo sem erro: as duas primeiras ressalvas, e quantas mais ('' = nada). */
+export function resumoDasRessalvas(validacoes) {
+  const ressalvas = validacoes.filter(ehRessalva);
   const ordem = [...RESSALVAS.keys()], nomes = [...ressalvas].sort((a, b) => ordem.indexOf(a.codigo) - ordem.indexOf(b.codigo)).map((v) => RESSALVAS.get(v.codigo) || v.descricao);
   return [...nomes.slice(0, 2), ...(nomes.length > 2 ? [`mais ${nomes.length - 2}`] : [])].join(' · ');
 }
@@ -39,7 +40,7 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
   const p = r.params;
   const t = c.total;
   const erros = r.validacoes.filter((v) => v.severidade === 'erro');
-  const ressalvas = r.validacoes.filter(ehRessalva);
+  const ressalvas = resumoDasRessalvas(r.validacoes);
   const minimo = p.cargaMinima ?? 0.9;
   const abaixoCarga = r.usinas.filter((u) => u.contratadaKwhMes > 0 && u.cargaNova + TOL_CARGA < minimo);
   const baixaPerf = r.usinas.filter((u) => u.abaixoPerformance);
@@ -80,11 +81,11 @@ export function parecerExecutivo(r, c, { importada = false } = {}) {
     {
       k: 'validacao',
       rotulo: 'Protocolar',
-      valor: erros.length ? 'Não' : ressalvas.length ? 'Com ressalvas' : 'Sim',
+      valor: erros.length ? 'Não' : ressalvas ? 'Com ressalvas' : 'Sim',
       unidade: '',
-      apoio: erros.length ? plural(erros.length, 'erro') : ressalvas.length ? resumoDas(ressalvas) : 'sem erros',
-      ...(erros.length || ressalvas.length ? { aba: 'validacao' } : {}),
-      tom: erros.length ? 'critico' : ressalvas.length ? 'atencao' : 'bom',
+      apoio: erros.length ? plural(erros.length, 'erro') : ressalvas || 'sem erros',
+      ...(erros.length || ressalvas ? { aba: 'validacao' } : {}),
+      tom: erros.length ? 'critico' : ressalvas ? 'atencao' : 'bom',
       ajuda: 'Sim = sem erro de validação. Com ressalvas = nada impede o envio, mas confira antes o que está escrito embaixo: o detalhe fica na aba Validação.',
     },
   ];

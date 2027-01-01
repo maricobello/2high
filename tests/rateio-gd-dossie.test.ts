@@ -88,6 +88,11 @@ describe("dossiê do rateio (prontuário em PDF)", () => {
     const r = resumoExecutivo(d).join(" ");
     expect(r).toMatch(/fórmula clássica/);
     expect(r).toMatch(/^Carteira com 5 usinas e 814 UCs no rateio atual/);
+    // a última frase diz o mesmo que "Protocolar" na tela: sim, com ressalvas ou não
+    const envio = (...vs: [string, string][]) => resumoExecutivo(dadosDoDossie({ res: { ...cl, validacoes: vs.map(([codigo, severidade]) => ({ codigo, severidade, descricao: codigo, detalhe: "", fonte: "" })) }, alt: ot })).at(-1);
+    expect(envio(["V01", "ok"])).toBe("Validação: nenhum erro; lote apto para envio à distribuidora.");
+    expect(envio(["V13", "alerta"], ["V11", "alerta"])).toBe("Validação: nenhum erro, mas confira antes do envio à distribuidora: CNPJ diferente (detalhe na seção de validação).");
+    expect(envio(["V02", "erro"], ["V13", "alerta"])).toBe("Validação: 1 erro a corrigir antes do envio à distribuidora.");
     expect(resumoExecutivo(dadosDoDossie({ res: { ...cl, usinas: cl.usinas.slice(0, 1) }, alt: ot }))[0]).toMatch(/^Carteira com 1 usina e 814 UCs/);
     expect(r).toMatch(/otimizado/);
     const pr = prognostico(d);
